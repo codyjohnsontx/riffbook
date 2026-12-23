@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/api/" />
+  <Folder Name="/api/src/">
+    <Project Path="api/src/Riffbook.Api/Riffbook.Api.csproj" />
+  </Folder>
+  <Folder Name="/api/tests/">
+    <Project Path="api/tests/Riffbook.Api.Tests/Riffbook.Api.Tests.csproj" />
+  </Folder>
+</Solution>
