@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 using Riffbook.Api.Data;
 
@@ -78,11 +77,11 @@ public static class SignIn
 
     public static void MapSignIn(this WebApplication app)
     {
-        app.MapGet("/api/auth/login", async (string? returnPath, IAuthenticationSchemeProvider schemes) =>
+        app.MapGet("/api/auth/login", async (IAuthenticationSchemeProvider schemes) =>
             await schemes.GetSchemeAsync(GoogleDefaults.AuthenticationScheme) is null
                 ? Results.Problem("Google sign-in is not configured.", statusCode: StatusCodes.Status503ServiceUnavailable)
                 : Results.Challenge(
-                    new AuthenticationProperties { RedirectUri = LocalPathOrRoot(returnPath), IsPersistent = true },
+                    new AuthenticationProperties { RedirectUri = "/", IsPersistent = true },
                     [GoogleDefaults.AuthenticationScheme]))
             .AllowAnonymous();
 
@@ -101,10 +100,6 @@ public static class SignIn
         return Task.CompletedTask;
     }
 
-    // Only printable ASCII: anything else cannot be sent in a Location header.
-    private static string LocalPathOrRoot(string? path) =>
-        path is ['/', ..] && RedirectHttpResult.IsLocalUrl(path) && path.All(c => c is > ' ' and <= '~') ? path : "/";
-
     /// <summary>Runs after Google has confirmed who the person is, before the session cookie is issued.</summary>
     private static async Task FinishSignInAsync(TicketReceivedContext context)
     {
@@ -118,8 +113,8 @@ public static class SignIn
         var email = google.FindFirstValue(ClaimTypes.Email);
         var verified = bool.TryParse(google.FindFirstValue(EmailVerifiedClaim), out var value) && value;
 
-        if (string.IsNullOrEmpty(subject) || string.IsNullOrEmpty(email) || !verified
-            || !await MaySignInAsync(db, configuration, email, cancel))
+        if (string.IsNullOrEmpty(subject) || string.IsNullOrEmpty(email)
+            || !await MaySignInAsync(db, configuration, email, verified, cancel))
         {
             context.Response.Redirect("/sign-in?error=not-allowed");
             context.HandleResponse();
@@ -142,7 +137,7 @@ public static class SignIn
     }
 
     private static async Task<bool> MaySignInAsync(
-        RiffbookDbContext db, IConfiguration configuration, string email, CancellationToken cancel)
+        RiffbookDbContext db, IConfiguration configuration, string email, bool verified, CancellationToken cancel)
     {
         // Read on every sign-in. Anything other than "Open" keeps the allow list on.
         if (string.Equals(configuration["SignUpMode"], "Open", StringComparison.OrdinalIgnoreCase))
@@ -159,6 +154,6 @@ public static class SignIn
         }
 
         var lowerEmail = email.ToLowerInvariant();
-        return await db.AllowedUsers.AnyAsync(allowed => allowed.Email.ToLower() == lowerEmail, cancel);
+        return verified && await db.AllowedUsers.AnyAsync(allowed => allowed.Email.ToLower() == lowerEmail, cancel);
     }
 }

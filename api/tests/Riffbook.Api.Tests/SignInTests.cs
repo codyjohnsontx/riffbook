@@ -65,20 +65,29 @@ public class SignInTests(PostgresDatabase database) : IClassFixture<PostgresData
     }
 
     [Theory]
-    [InlineData("AllowList", false)]
-    [InlineData("AllowList", null)]
-    [InlineData("Open", false)]
-    [InlineData("Open", null)]
-    public async Task Email_that_Google_has_not_verified_is_refused(string mode, bool? verified)
+    [InlineData("AllowList", false, false)]
+    [InlineData("AllowList", null, false)]
+    [InlineData("Open", false, true)]
+    [InlineData("Open", null, true)]
+    public async Task Unverified_email_is_admitted_only_when_sign_up_is_open(string mode, bool? verified, bool admitted)
     {
+        var subject = $"unverified-{mode}-{verified}";
         await AllowAsync("unverified@example.com");
         google.Account = verified is null
-            ? new { sub = "unverified", email = "unverified@example.com" }
-            : Account("unverified", "unverified@example.com", verified.Value);
+            ? new { sub = subject, email = "unverified@example.com" }
+            : Account(subject, "unverified@example.com", verified.Value);
         await using var app = CreateApp(("SignUpMode", mode));
         using var client = CreateClient(app);
 
-        await AssertRefusedAsync(client, "unverified");
+        if (!admitted)
+        {
+            await AssertRefusedAsync(client, subject);
+            return;
+        }
+
+        using var callback = await FakeGoogle.SignInAsync(client);
+        AssertRedirect("/", callback);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/me"));
     }
 
     [Fact]
@@ -115,32 +124,6 @@ public class SignInTests(PostgresDatabase database) : IClassFixture<PostgresData
         var user = await db.Users.SingleAsync(u => u.GoogleSubject == "returning", Cancel);
         Assert.Equal("after@example.com", user.Email);
         Assert.Equal(DateTime.UtcNow, user.CreatedAtUtc, TimeSpan.FromMinutes(5));
-    }
-
-    [Theory]
-    [InlineData("/tabs/1?view=score#bar-3", "/tabs/1?view=score#bar-3")]
-    [InlineData(null, "/")]
-    [InlineData("", "/")]
-    [InlineData("tabs/1", "/")]
-    [InlineData("~/tabs/1", "/")]
-    [InlineData("https://evil.example/", "/")]
-    [InlineData("javascript:alert(1)", "/")]
-    [InlineData("//evil.example/", "/")]
-    [InlineData("/\\evil.example/", "/")]
-    [InlineData("\\\\evil.example/", "/")]
-    [InlineData("\\/evil.example/", "/")]
-    [InlineData("/\t/evil.example/", "/")]
-    [InlineData("/tabs/\u00e9", "/")]
-    public async Task Sign_in_returns_only_to_a_local_path(string? returnPath, string expected)
-    {
-        google.Account = Account("traveller", "traveller@example.com");
-        await using var app = CreateApp(("SignUpMode", "Open"));
-        using var client = CreateClient(app);
-
-        using var callback = await FakeGoogle.SignInAsync(
-            client, returnPath is null ? "/api/auth/login" : $"/api/auth/login?returnPath={Uri.EscapeDataString(returnPath)}");
-
-        AssertRedirect(expected, callback);
     }
 
     [Fact]

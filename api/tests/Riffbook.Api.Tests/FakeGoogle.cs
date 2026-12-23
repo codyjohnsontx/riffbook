@@ -34,9 +34,9 @@ public sealed class FakeGoogle : HttpMessageHandler
         });
 
     /// <summary>Goes from the login endpoint through the callback, as a browser would.</summary>
-    public static async Task<HttpResponseMessage> SignInAsync(HttpClient client, string loginUrl = "/api/auth/login")
+    public static async Task<HttpResponseMessage> SignInAsync(HttpClient client)
     {
-        using var login = await client.GetAsync(loginUrl, TestContext.Current.CancellationToken);
+        using var login = await client.GetAsync("/api/auth/login", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.Redirect, login.StatusCode);
         Assert.Equal("accounts.google.com", login.Headers.Location!.Host);
 
