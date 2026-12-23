@@ -1,0 +1,164 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.Google;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.EntityFrameworkCore;
+using Riffbook.Api.Data;
+
+namespace Riffbook.Api.Auth;
+
+public static class SignIn
+{
+    private const string EmailVerifiedClaim = "email_verified";
+
+    public static void AddSignIn(this WebApplicationBuilder builder)
+    {
+        var authentication = builder.Services
+            .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+            .AddCookie(options =>
+            {
+                options.Cookie.Name = "Riffbook";
+                options.Cookie.HttpOnly = true;
+                options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+                options.Cookie.SameSite = SameSiteMode.Lax;
+
+                // The API answers with status codes; the front end decides where to go.
+                options.Events.OnRedirectToLogin = context => Answer(context, StatusCodes.Status401Unauthorized);
+                options.Events.OnRedirectToAccessDenied = context => Answer(context, StatusCodes.Status403Forbidden);
+            });
+
+        // The Google handler throws on every request when it has no client, so it is only
+        // added once both settings exist. Until then nobody can sign in.
+        var clientId = builder.Configuration["Authentication:Google:ClientId"];
+        var clientSecret = builder.Configuration["Authentication:Google:ClientSecret"];
+        if (!string.IsNullOrWhiteSpace(clientId) && !string.IsNullOrWhiteSpace(clientSecret))
+        {
+            authentication.AddGoogle(options =>
+            {
+                options.ClientId = clientId;
+                options.ClientSecret = clientSecret;
+                options.CallbackPath = "/api/auth/signin-google";
+                options.CorrelationCookie.SameSite = SameSiteMode.Lax;
+                options.ClaimActions.MapJsonKey(EmailVerifiedClaim, "email_verified");
+                options.Events.OnTicketReceived = FinishSignInAsync;
+
+                // For example when the person cancels on Google's page. The handler logs the reason.
+                options.Events.OnRemoteFailure = context =>
+                {
+                    context.Response.Redirect("/sign-in?error=failed");
+                    context.HandleResponse();
+                    return Task.CompletedTask;
+                };
+            });
+        }
+
+        // Every route needs a session unless it opts out.
+        builder.Services.AddAuthorizationBuilder()
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
+    }
+
+    /// <summary>
+    /// Refuses state-changing requests without the X-Riffbook header. Another site cannot
+    /// send it: a custom header needs a CORS preflight, and the API allows no other origin.
+    /// </summary>
+    public static void UseRiffbookHeaderRule(this WebApplication app) =>
+        app.Use((context, next) =>
+        {
+            var method = context.Request.Method;
+            var readOnly = HttpMethods.IsGet(method) || HttpMethods.IsHead(method)
+                || HttpMethods.IsOptions(method) || HttpMethods.IsTrace(method);
+
+            return readOnly || context.Request.Headers.ContainsKey("X-Riffbook")
+                ? next(context)
+                : Results.Problem("The X-Riffbook header is required.", statusCode: StatusCodes.Status400BadRequest)
+                    .ExecuteAsync(context);
+        });
+
+    public static void MapSignIn(this WebApplication app)
+    {
+        app.MapGet("/api/auth/login", async (string? returnPath, IAuthenticationSchemeProvider schemes) =>
+            await schemes.GetSchemeAsync(GoogleDefaults.AuthenticationScheme) is null
+                ? Results.Problem("Google sign-in is not configured.", statusCode: StatusCodes.Status503ServiceUnavailable)
+                : Results.Challenge(
+                    new AuthenticationProperties { RedirectUri = LocalPathOrRoot(returnPath), IsPersistent = true },
+                    [GoogleDefaults.AuthenticationScheme]))
+            .AllowAnonymous();
+
+        app.MapPost("/api/auth/logout", async (HttpContext context) =>
+        {
+            await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Results.NoContent();
+        });
+
+        app.MapGet("/api/me", (ClaimsPrincipal user) => Results.Ok(new { email = user.FindFirstValue(ClaimTypes.Email) }));
+    }
+
+    private static Task Answer(RedirectContext<CookieAuthenticationOptions> context, int statusCode)
+    {
+        context.Response.StatusCode = statusCode;
+        return Task.CompletedTask;
+    }
+
+    // Only printable ASCII: anything else cannot be sent in a Location header.
+    private static string LocalPathOrRoot(string? path) =>
+        path is ['/', ..] && RedirectHttpResult.IsLocalUrl(path) && path.All(c => c is > ' ' and <= '~') ? path : "/";
+
+    /// <summary>Runs after Google has confirmed who the person is, before the session cookie is issued.</summary>
+    private static async Task FinishSignInAsync(TicketReceivedContext context)
+    {
+        var services = context.HttpContext.RequestServices;
+        var db = services.GetRequiredService<RiffbookDbContext>();
+        var configuration = services.GetRequiredService<IConfiguration>();
+        var cancel = context.HttpContext.RequestAborted;
+
+        var google = context.Principal!;
+        var subject = google.FindFirstValue(ClaimTypes.NameIdentifier);
+        var email = google.FindFirstValue(ClaimTypes.Email);
+        var verified = bool.TryParse(google.FindFirstValue(EmailVerifiedClaim), out var value) && value;
+
+        if (string.IsNullOrEmpty(subject) || string.IsNullOrEmpty(email) || !verified
+            || !await MaySignInAsync(db, configuration, email, cancel))
+        {
+            context.Response.Redirect("/sign-in?error=not-allowed");
+            context.HandleResponse();
+            return;
+        }
+
+        // One statement, so two first sign-ins at the same moment still make one user.
+        var ids = await db.Database.SqlQuery<Guid>(
+            $"""
+            INSERT INTO "User" ("Id", "GoogleSubject", "Email", "CreatedAtUtc")
+            VALUES ({Guid.CreateVersion7()}, {subject}, {email}, {DateTime.UtcNow})
+            ON CONFLICT ("GoogleSubject") DO UPDATE SET "Email" = excluded."Email"
+            RETURNING "Id"
+            """).ToListAsync(cancel);
+
+        // The session holds Riffbook's own user id, not Google's claims.
+        context.Principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, ids.Single().ToString()), new Claim(ClaimTypes.Email, email)],
+            CookieAuthenticationDefaults.AuthenticationScheme));
+    }
+
+    private static async Task<bool> MaySignInAsync(
+        RiffbookDbContext db, IConfiguration configuration, string email, CancellationToken cancel)
+    {
+        // Read on every sign-in. Anything other than "Open" keeps the allow list on.
+        if (string.Equals(configuration["SignUpMode"], "Open", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Seeded here and not at startup, so the app can start without a database.
+        var ownerEmail = configuration["OwnerEmail"]?.Trim().ToLowerInvariant();
+        if (!string.IsNullOrEmpty(ownerEmail))
+        {
+            await db.Database.ExecuteSqlAsync(
+                $"""INSERT INTO "AllowedUser" ("Email") VALUES ({ownerEmail}) ON CONFLICT DO NOTHING""", cancel);
+        }
+
+        var lowerEmail = email.ToLowerInvariant();
+        return await db.AllowedUsers.AnyAsync(allowed => allowed.Email.ToLower() == lowerEmail, cancel);
+    }
+}

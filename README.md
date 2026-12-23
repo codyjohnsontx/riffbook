@@ -1,6 +1,6 @@
 # Riffbook
 
-An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). The API has its database layer but only a health endpoint, and the front end is an empty skeleton for now.
+An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). The API has its database layer and sign-in, and the front end is an empty skeleton for now.
 
 ## Requirements
 
@@ -39,6 +39,18 @@ until docker exec riffbook-db pg_isready -h localhost -U postgres; do sleep 1; d
 PGHOST=127.0.0.1 PGPORT=5433 dotnet test
 docker stop riffbook-db
 ```
+
+### Sign-in
+
+People sign in with Google. The API reads these environment variables; keep the values out of the repository.
+
+| Name | Meaning |
+|---|---|
+| `Authentication__Google__ClientId`, `Authentication__Google__ClientSecret` | The Google OAuth client. Until both are set the API runs, but nobody can sign in. |
+| `OwnerEmail` | Added to the allow list at the next sign-in attempt. |
+| `SignUpMode` | `AllowList` (default) admits only emails in the `AllowedUser` table. `Open` admits anyone. |
+
+The callback path to register with Google is `/api/auth/signin-google`. State-changing requests must carry an `X-Riffbook` header.
 
 ## Web app
 
