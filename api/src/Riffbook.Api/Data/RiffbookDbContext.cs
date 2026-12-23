@@ -34,7 +34,8 @@ public class RiffbookDbContext(DbContextOptions<RiffbookDbContext> options)
             allowed.ToTable("AllowedUser");
             allowed.HasIndex(a => a.Email).IsUnique();
 
-            // Rows are added by hand in SQL, so an email alone must be enough.
+            // Sign-in will seed the owner's email from configuration; other rows are
+            // added in SQL, so an email alone must be enough.
             allowed.Property(a => a.Id).HasDefaultValueSql("gen_random_uuid()");
             allowed.Property(a => a.AddedAtUtc).HasDefaultValueSql("now()");
         });
