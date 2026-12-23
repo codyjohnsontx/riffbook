@@ -25,7 +25,11 @@ function isStatus(error: unknown, status: number) {
   return error instanceof ApiError && error.status === status;
 }
 
-/** Loads the signed-in user from GET /api/me and shares it with the screens. */
+/**
+ * Loads the signed-in user from GET /api/me and shares it with the screens.
+ * Sign-in on the API (PR 3) must meet this contract: GET /api/me answers
+ * { "email": string } for a signed-in user and 401 for anyone else.
+ */
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);

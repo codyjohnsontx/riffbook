@@ -3,7 +3,8 @@ import { useSearchParams } from 'react-router';
 /**
  * The sign-in screen. Sign-in is a full page load of the API's Google
  * challenge, so the button is a plain link and not a client-side route.
- * The API sends a refused account back here with ?error=not-allowed.
+ * Sign-in on the API (PR 3) must meet this contract: it redirects a refused
+ * account to /sign-in?error=not-allowed.
  */
 export function SignIn() {
   const [params] = useSearchParams();

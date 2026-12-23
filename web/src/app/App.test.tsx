@@ -65,14 +65,14 @@ test('a signed-in user gets the layout frame with no tab open', async () => {
   expect(screen.queryByLabelText('Transport')).toBeNull();
 });
 
-test('the tab route shows the tab screen with a way back to the library', async () => {
+test('the tab route shows the tab screen, and the Riffbook link closes the tab', async () => {
   answers['/api/me'] = signedIn;
   renderAt('/tabs/5f0c');
 
   expect(await screen.findByLabelText('Transport')).toBeDefined();
   expect(screen.getByRole('complementary', { name: 'Library' })).toBeDefined();
 
-  fireEvent.click(screen.getByRole('link', { name: 'Library' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
   expect(screen.getByRole('main').textContent).toBe('No tab open.');
 });
 

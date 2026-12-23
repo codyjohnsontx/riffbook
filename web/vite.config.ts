@@ -2,14 +2,11 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 
-// The API the dev and preview servers forward /api to. It listens on 5010 by default.
-const apiTarget = process.env.RIFFBOOK_API_URL ?? 'http://localhost:5010';
-
 export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: apiTarget,
+        target: 'http://localhost:5010',
         configure(proxy) {
           // Answer 502 when the API is not running, as a gateway in front of a sleeping host does.
           proxy.on('error', (_error, _request, response) => {

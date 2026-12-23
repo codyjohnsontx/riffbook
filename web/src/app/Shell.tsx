@@ -1,15 +1,11 @@
 import { useState } from 'react';
-import { Link, Outlet, useParams } from 'react-router';
+import { Link, Outlet } from 'react-router';
 import { ServerNotice } from './ServerNotice.tsx';
 import { useSession } from './session.tsx';
 
-/**
- * The layout A frame: the library sidebar on the left and the open tab on the
- * right. On a phone the two are separate screens, chosen by the route.
- */
+/** The layout A frame: the library sidebar on the left and the open tab on the right. */
 export function Shell() {
   const { state, signOut } = useSession();
-  const { tabId } = useParams();
   const [signOutFailed, setSignOutFailed] = useState(false);
 
   async function handleSignOut() {
@@ -22,7 +18,7 @@ export function Shell() {
   }
 
   return (
-    <div className={tabId ? 'frame tab-open' : 'frame'}>
+    <div className="frame">
       <ServerNotice />
       <div className="columns">
         <aside className="sidebar" aria-label="Library">
@@ -63,9 +59,7 @@ export function TabScreen() {
     <>
       <main className="tab-view">
         <header className="tab-head">
-          <Link className="button back" to="/">
-            Library
-          </Link>
+          <p className="placeholder">The title and buttons will appear here.</p>
         </header>
         <p className="placeholder">The tab will be drawn here.</p>
       </main>

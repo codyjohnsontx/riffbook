@@ -22,7 +22,7 @@ export class ApiError extends Error {
   }
 }
 
-/** The API gave no usable answer: no connection, or it never finished waking. */
+/** The API gave no usable answer: no connection, an unreadable body, or it never finished waking. */
 export class ServerUnreachableError extends Error {
   constructor() {
     super('The API did not answer');
@@ -101,7 +101,7 @@ function wait(ms: number, signal: AbortSignal) {
   });
 }
 
-async function readAnswer(response: Response): Promise<unknown> {
+async function readAnswer(response: Response, caller?: AbortSignal): Promise<unknown> {
   if (response.status === 401) {
     unauthorizedListeners.forEach((listener) => listener());
   }
@@ -109,7 +109,17 @@ async function readAnswer(response: Response): Promise<unknown> {
     throw new ApiError(response.status);
   }
   const type = response.headers.get('Content-Type') ?? '';
-  return type.includes('json') ? response.json() : undefined;
+  if (!type.includes('json')) {
+    return undefined;
+  }
+  try {
+    return await response.json();
+  } catch {
+    if (caller?.aborted) {
+      throw caller.reason;
+    }
+    throw new ServerUnreachableError();
+  }
 }
 
 /**
@@ -157,7 +167,7 @@ export async function api(path: string, options: ApiOptions = {}): Promise<unkno
         throw caller.reason;
       }
       if (response && !NOT_READY.has(response.status)) {
-        return await readAnswer(response);
+        return await readAnswer(response, caller);
       }
       if (controller.signal.aborted || method !== 'GET') {
         throw new ServerUnreachableError();

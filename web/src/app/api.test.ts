@@ -20,6 +20,18 @@ function sentHeaders(call = 0) {
   return new Headers(fetchMock.mock.calls[call][1]?.headers);
 }
 
+/** Answers with headers and half a JSON body, which then hangs until the request is aborted. */
+const hangingBody: typeof fetch = async (_input, init) =>
+  new Response(
+    new ReadableStream({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode('{"email":'));
+        init?.signal?.addEventListener('abort', () => stream.error(new DOMException('Aborted', 'AbortError')));
+      },
+    }),
+    { headers: { 'Content-Type': 'application/json' } },
+  );
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('fetch', fetchMock);
@@ -150,4 +162,36 @@ test('aborting stops the retries and rejects with the abort reason', async () =>
   expect(isServerWaking()).toBe(false);
   await vi.advanceTimersByTimeAsync(RETRY_EVERY_MS * 2);
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test('a connection lost while the body arrives rejects with ServerUnreachableError', async () => {
+  const body = new ReadableStream({
+    start(stream) {
+      stream.error(new TypeError('network error'));
+    },
+  });
+  fetchMock.mockResolvedValue(new Response(body, { headers: { 'Content-Type': 'application/json' } }));
+
+  await expect(api('/api/me')).rejects.toBeInstanceOf(ServerUnreachableError);
+});
+
+test('a body that never finishes gives up with ServerUnreachableError', async () => {
+  fetchMock.mockImplementation(hangingBody);
+
+  const outcome = api('/api/me').catch((e: unknown) => e);
+  await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS);
+
+  expect(await outcome).toBeInstanceOf(ServerUnreachableError);
+  expect(isServerWaking()).toBe(false);
+});
+
+test('aborting while the body arrives rejects with the abort reason', async () => {
+  fetchMock.mockImplementation(hangingBody);
+  const controller = new AbortController();
+
+  const outcome = api('/api/me', { signal: controller.signal }).catch((e: unknown) => e);
+  await vi.advanceTimersByTimeAsync(0);
+  controller.abort();
+
+  expect(await outcome).toBe(controller.signal.reason);
 });
