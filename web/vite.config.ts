@@ -5,17 +5,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   server: {
     proxy: {
-      '/api': {
-        target: 'http://localhost:5010',
-        configure(proxy) {
-          // Answer 502 when the API is not running, as a gateway in front of a sleeping host does.
-          proxy.on('error', (_error, _request, response) => {
-            if ('writeHead' in response && !response.headersSent) {
-              response.writeHead(502).end();
-            }
-          });
-        },
-      },
+      '/api': { target: 'http://localhost:5010' },
     },
   },
   plugins: [
