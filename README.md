@@ -47,8 +47,8 @@ People sign in with Google. The API reads these environment variables; keep the 
 | Name | Meaning |
 |---|---|
 | `Authentication__Google__ClientId`, `Authentication__Google__ClientSecret` | The Google OAuth client. Until both are set the API runs, but nobody can sign in. |
-| `OwnerEmail` | Added to the allow list at the next sign-in attempt. |
-| `SignUpMode` | `AllowList` (default) admits only emails in the `AllowedUser` table. `Open` admits anyone. |
+| `OwnerEmail` | Added to the allow list at the next sign-in attempt in `AllowList` mode. |
+| `SignUpMode` | `AllowList` (default) admits only Google accounts whose verified email is in the `AllowedUser` table. `Open` admits anyone. |
 
 The callback path to register with Google is `/api/auth/signin-google`. State-changing requests must carry an `X-Riffbook` header.
 
