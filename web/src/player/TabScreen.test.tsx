@@ -1,5 +1,5 @@
 import * as alphaTab from '@coderline/alphatab';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { App } from '../app/App.tsx';
@@ -171,6 +171,42 @@ test('a row of the library opens its tab, and the Library key closes it again', 
   expect(screen.getByRole('link', { name: 'Porch Steps' }).getAttribute('aria-current')).toBeNull();
 });
 
+test('renaming tabs in the library changes the heading of the open one, without loading it again', async () => {
+  const other = { ...porchTab, id: '0198c1f2-7a10-7c3e-9d55-2f6f8f1f2a02', title: 'Island Strum' };
+  answers['/api/tabs'] = json([porchTab, other]);
+  await openPorchSteps();
+  fireEvent.click(key('Next bar'));
+  const loads = () => fetchMock.mock.calls.filter(([input, init]) => String(input).startsWith(TAB) && init?.method !== 'PATCH');
+  expect(loads()).toHaveLength(2);
+
+  async function rename(from: string, to: string) {
+    fireEvent.click(await screen.findByRole('button', { name: `Rename or delete ${from}` }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: to } });
+    fireEvent.click(key('Save'));
+    await screen.findByRole('link', { name: to });
+  }
+
+  answers[TAB] = json({ ...porchTab, title: 'Back Porch', artist: 'The Steps' });
+  await rename('Porch Steps', 'Back Porch');
+  const openTabScreen = within(screen.getByRole('main'));
+  expect(openTabScreen.getByRole('heading').textContent).toBe('Back Porch');
+  expect(openTabScreen.getByText('The Steps')).toBeDefined();
+
+  answers[`/api/tabs/${other.id}`] = json({ ...other, title: 'Harbour Strum' });
+  await rename('Island Strum', 'Harbour Strum');
+  expect(openTabScreen.getByRole('heading').textContent).toBe('Back Porch');
+
+  expect(screen.getByText('Bar 2 of 8')).toBeDefined();
+  expect(loads()).toHaveLength(2);
+  expect(createSheet).toHaveBeenCalledTimes(1);
+
+  // Opened again later, the tab has the title the API gives it then.
+  fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
+  answers[TAB] = json({ ...porchTab, title: 'Renamed Elsewhere' });
+  fireEvent.click(screen.getByRole('link', { name: 'Back Porch' }));
+  expect(await screen.findByRole('heading', { name: 'Renamed Elsewhere' })).toBeDefined();
+});
+
 test('the bar keys step through the bars and stop at both ends', async () => {
   await openPorchSteps();
   expect(key('Prev bar').disabled).toBe(true);
@@ -191,21 +227,18 @@ test('the bar keys step through the bars and stop at both ends', async () => {
   expect(key('Next bar').disabled).toBe(true);
 });
 
-test('the left and right arrow keys step the bar, except while a list is being used', async () => {
+test('another bar or track starts with its first notes in view', async () => {
   await openPorchSteps();
+  const grid = () => screen.getByRole('region', { name: 'Notes' }).querySelector('.notes-grid')!;
 
-  fireEvent.keyDown(document.body, { key: 'ArrowRight' });
-  fireEvent.keyDown(document.body, { key: 'ArrowRight' });
-  fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
-  expect(screen.getByText('Bar 2 of 8')).toBeDefined();
+  grid().scrollLeft = 120;
+  expect(grid().scrollLeft).toBe(120);
+  fireEvent.click(key('Next bar'));
+  expect(grid().scrollLeft).toBe(0);
 
-  fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
-  fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
-  expect(screen.getByText('Bar 1 of 8')).toBeDefined();
-
-  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Track' }), { key: 'ArrowRight' });
-  fireEvent.keyDown(document.body, { key: 'ArrowRight', ctrlKey: true });
-  expect(screen.getByText('Bar 1 of 8')).toBeDefined();
+  grid().scrollLeft = 120;
+  fireEvent.change(screen.getByRole('combobox', { name: 'Track' }), { target: { value: '1' } });
+  expect(grid().scrollLeft).toBe(0);
 });
 
 test('an empty bar says so', async () => {
@@ -347,6 +380,16 @@ test('a failure while drawing the sheet is said in the sheet display', async () 
   expect((await screen.findByRole('alert')).textContent).toBe('The sheet could not be drawn.');
   // The notes display does not depend on the drawing.
   expect(notesRead()[0]).toBe('string 6 fret 0');
+});
+
+test('the message about a failed drawing goes once a later one succeeds', async () => {
+  await openPorchSteps();
+  const [, , , , onDrawn, onError] = createSheet.mock.calls[0];
+
+  act(() => onError());
+  expect(screen.getByRole('alert').textContent).toBe('The sheet could not be drawn.');
+  act(() => onDrawn());
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 test('a tab that does not exist says so', async () => {

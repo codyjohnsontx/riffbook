@@ -80,8 +80,8 @@ export function barMoments(score: Score, trackIndex: number, barIndex: number): 
       if (beat.isEmpty) {
         continue;
       }
-      // A grace note is played just before the beat it leans on, which can be before the bar starts.
-      const start = Math.max(0, beat.playbackStart);
+      // A grace note is played just before the beat it leans on. Before a bar's first beat, its start is negative.
+      const start = beat.playbackStart;
       const notes = byStart.get(start) ?? [];
       byStart.set(start, notes);
       for (const note of beat.notes) {

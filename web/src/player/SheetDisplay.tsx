@@ -54,7 +54,12 @@ export function SheetDisplay({ score, trackIndex, bar, onPickBar, hidden }: Shee
       score,
       shownTrack.current,
       readLook(element),
-      () => made.sheet && setDrawing({ sheet: made.sheet }),
+      () => {
+        if (made.sheet) {
+          setDrawing({ sheet: made.sheet });
+          setFailed(false);
+        }
+      },
       () => setFailed(true),
     );
     return () => {

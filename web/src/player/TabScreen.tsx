@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router';
+import { useOutletContext, useParams } from 'react-router';
 import { api, ApiError, apiFile } from '../app/api.ts';
 import type { TabFile } from '../app/api.ts';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
@@ -25,6 +25,8 @@ function text(value: unknown) {
 function OpenTab({ tabId }: { tabId: string }) {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const renamed = useOutletContext<Tab | null>();
+  const [renamedBefore] = useState(renamed);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -50,7 +52,8 @@ function OpenTab({ tabId }: { tabId: string }) {
   }, [tabId, attempt]);
 
   if (state.status === 'ready') {
-    const { tab, file, view } = state;
+    const { file, view } = state;
+    const tab = renamed !== null && renamed !== renamedBefore ? renamed : state.tab;
     return (
       <main className="tab-view">
         <view.TabView

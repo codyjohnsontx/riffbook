@@ -66,6 +66,16 @@ test('a moment is as long as the time to the next one, and a rest is a moment wi
   expect(moments[1].length).toBe(moments[2].length);
 });
 
+test('grace notes before the first beat of a bar come before it, each as its own moment', () => {
+  const score = readScore(text('3.3{gr} 5.3.4 7.3 8.3 10.3 | 2.3{gr} 4.3{gr} 5.3.4 7.3 8.3 10.3'), 'alphatex');
+
+  expect(frets(score, 0, 0)).toEqual(['3:3', '3:5', '3:7', '3:8', '3:10']);
+  expect(frets(score, 0, 1)).toEqual(['3:2', '3:4', '3:5', '3:7', '3:8', '3:10']);
+  for (const bar of [0, 1]) {
+    expect(barMoments(score, 0, bar).every((moment) => moment.length > 0)).toBe(true);
+  }
+});
+
 test('an empty bar has no notes', () => {
   expect(barMoments(porch(), 0, 3).flatMap((moment) => moment.notes)).toEqual([]);
 });

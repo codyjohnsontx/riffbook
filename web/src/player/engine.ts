@@ -109,7 +109,7 @@ function contains(bounds: { x: number; y: number; w: number; h: number }, x: num
 /**
  * Starts alphaTab drawing one track of a score into `host`. `onDrawn` runs
  * each time a drawing is finished (the first one, and again after a resize or
- * a change of track); `onError` if alphaTab fails.
+ * a change of track); `onError` if alphaTab cannot draw it.
  */
 export function createSheet(
   host: HTMLElement,
@@ -166,7 +166,7 @@ export function createSheet(
 
   const api = new alphaTab.AlphaTabApi(host, settings);
   api.postRenderFinished.on(onDrawn);
-  api.error.on(onError);
+  api.renderer.error.on(onError);
   api.renderScore(score, [trackIndex]);
 
   const masterBars = () => api.renderer.boundsLookup?.staffSystems.flatMap((system) => system.bars) ?? [];
