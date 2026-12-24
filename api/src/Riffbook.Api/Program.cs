@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Riffbook.Api.Auth;
 using Riffbook.Api.Data;
@@ -21,21 +20,12 @@ builder.Services.AddDataProtection()
     .SetApplicationName("Riffbook")
     .PersistKeysToDbContext<RiffbookDbContext>();
 
-// The Worker in front of the API has no fixed address to list, so its host and scheme are
-// accepted from any caller. They only decide the callback URL, which Google checks.
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
-{
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedHost | ForwardedHeaders.XForwardedProto;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
-});
-
 builder.AddSignIn();
 builder.Services.AddSingleton<TabReader>();
 
 var app = builder.Build();
 
-app.UseForwardedHeaders();
+app.UsePublicHost();
 app.UseRiffbookHeaderRule();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -44,7 +34,15 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapSignIn();
 app.MapLibrary();
 
-app.Run();
+// Off by default, so the app can start without a database. EF Core holds a lock in Postgres
+// while it migrates, so of two copies starting at once the second waits for the first.
+if (app.Configuration.GetValue<bool>("MigrateOnStart"))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<RiffbookDbContext>().Database.MigrateAsync();
+}
+
+await app.RunAsync();
 return 0;
 
 public partial class Program;

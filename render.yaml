@@ -1,0 +1,27 @@
+# The API on Render. Values marked "sync: false" are asked for in Render's dashboard and are
+# never written here; README.md says what each one is.
+services:
+  - type: web
+    name: riffbook-api
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: api/Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    envVars:
+      # The port Render sends requests to.
+      - key: ASPNETCORE_HTTP_PORTS
+        value: "10000"
+      - key: MigrateOnStart
+        value: "true"
+      - key: ConnectionStrings__Riffbook
+        sync: false
+      - key: Authentication__Google__ClientId
+        sync: false
+      - key: Authentication__Google__ClientSecret
+        sync: false
+      - key: OwnerEmail
+        sync: false
+      - key: PublicHost
+        sync: false

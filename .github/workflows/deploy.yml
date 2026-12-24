@@ -1,0 +1,57 @@
+name: Deploy
+
+# Deploys the web app and its Worker to Cloudflare. Render deploys the API itself; see render.yaml.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+
+jobs:
+  web:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check whether deploying is set up
+        id: setup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RIFFBOOK_API_ORIGIN: ${{ vars.RIFFBOOK_API_ORIGIN }}
+        run: |
+          missing=
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID RIFFBOOK_API_ORIGIN; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice::Nothing was deployed. Not set yet:$missing. See Deploying in README.md."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v7
+        if: steps.setup.outputs.ready
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - if: steps.setup.outputs.ready
+        run: npm ci
+      - if: steps.setup.outputs.ready
+        run: npm test
+      - if: steps.setup.outputs.ready
+        run: npm run build
+      - if: steps.setup.outputs.ready
+        run: npx wrangler deploy --var "API_ORIGIN:$RIFFBOOK_API_ORIGIN"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          RIFFBOOK_API_ORIGIN: ${{ vars.RIFFBOOK_API_ORIGIN }}

@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "riffbook",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  // The API accepts one public host, so sign-in would not work on preview addresses.
+  "preview_urls": false,
+  "send_metrics": false,
+  // API_ORIGIN is given at deploy time; see .github/workflows/deploy.yml.
+  "assets": {
+    "directory": "dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  }
+}

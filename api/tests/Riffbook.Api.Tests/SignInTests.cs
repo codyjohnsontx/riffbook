@@ -146,19 +146,27 @@ public class SignInTests(PostgresDatabase database) : IClassFixture<PostgresData
         });
     }
 
-    [Fact]
-    public async Task Callback_url_uses_the_forwarded_public_address()
+    [Theory]
+    [InlineData("riffbook.example", "X-Riffbook-Host", "riffbook.example", "https://riffbook.example")]
+    [InlineData("riffbook.example", "X-Riffbook-Host", "Riffbook.Example", "https://riffbook.example")]
+    [InlineData("riffbook.example", "X-Riffbook-Host", "other.example", "http://internal")]
+    [InlineData("riffbook.example", "X-Riffbook-Host", "riffbook.example, other.example", "http://internal")]
+    [InlineData("riffbook.example", "X-Forwarded-Host", "other.example", "http://internal")]
+    [InlineData("riffbook.example", "X-Forwarded-Proto", "https", "http://internal")]
+    [InlineData("", "X-Riffbook-Host", "other.example", "http://internal")]
+    [InlineData("", "X-Riffbook-Host", "", "http://internal")]
+    public async Task Callback_url_uses_only_the_configured_public_host(
+        string publicHost, string header, string value, string expected)
     {
-        await using var app = CreateApp();
+        await using var app = CreateApp(("PublicHost", publicHost));
         using var client = CreateClient(app);
         using var request = new HttpRequestMessage(HttpMethod.Get, "http://internal/api/auth/login");
-        request.Headers.Add("X-Forwarded-Host", "riffbook.example");
-        request.Headers.Add("X-Forwarded-Proto", "https");
+        request.Headers.Add(header, value);
 
         using var login = await client.SendAsync(request, Cancel);
 
         Assert.Equal(
-            "https://riffbook.example/api/auth/signin-google",
+            $"{expected}/api/auth/signin-google",
             HttpUtility.ParseQueryString(login.Headers.Location!.Query)["redirect_uri"]);
     }
 
