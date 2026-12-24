@@ -187,7 +187,7 @@ function findSystems(text: string, issues: TextTabIssue[]): System[] {
   let group: StringLine[] = [];
 
   const closeGroup = () => {
-    for (const block of splitGroup(group)) {
+    for (const block of splitGroup(group, issues)) {
       if (block.length >= minStrings && block.length <= maxStrings) {
         systems.push(alignBodies(block, issues));
       } else {
@@ -389,7 +389,7 @@ function shiftBody(line: StringLine, by: number): StringLine {
 }
 
 /** Splits string lines that touch each other into systems. */
-function splitGroup(group: StringLine[]): StringLine[][] {
+function splitGroup(group: StringLine[], issues: TextTabIssue[]): StringLine[][] {
   if (group.length === 0) return [];
   if (group.length === 6) return [group];
 
@@ -404,19 +404,23 @@ function splitGroup(group: StringLine[]): StringLine[][] {
     const main = runs.reduce((longest, run) => (run.length > longest.length ? run : longest));
     const othersAreEmpty = runs.every((run) => run === main || run.every((line) => !line.hasNotes));
     if (main.length >= 6 || (main.length >= minStrings && othersAreEmpty)) {
-      return runs.flatMap(splitRepeats);
+      return runs.flatMap((run) => splitRepeats(run, issues));
     }
   }
-  return splitRepeats(group);
+  return splitRepeats(group, issues);
 }
 
-function splitRepeats(group: StringLine[]): StringLine[][] {
+function splitRepeats(group: StringLine[], issues: TextTabIssue[]): StringLine[][] {
   const names = group.map(({ label, number }) => label?.pitchClass ?? number);
   for (let size = minStrings; size <= maxStrings && size < group.length; size++) {
     const repeats =
       group.length % size === 0 &&
       names.every((name, i) => name !== null && (i < size || name === names[i - size]));
     if (repeats) return chunk(group, size);
+  }
+  if ((group.length === 8 || group.length === 12) && names.every((name) => name === null)) {
+    const guess = group.length === 8 ? 'one system of 8 strings' : 'two systems of 6 strings';
+    reportLines(group.slice(0, 1), issues, `These ${group.length} lines have no labels, so the split was guessed. They were read as ${guess}.`);
   }
   return group.length > maxStrings && group.length % 6 === 0 ? chunk(group, 6) : [group];
 }
@@ -572,12 +576,13 @@ function readSystem(uncut: System, writer: BarWriter, issues: TextTabIssue[]) {
 
   for (const line of system) {
     if (line.tailStart >= 0) {
+      const text = line.source.slice(line.tailStart).trim();
       issues.push({
         kind: 'text',
         line: line.line + 1,
         column: line.tailStart + 1,
-        text: line.source.slice(line.tailStart).trim(),
-        message: 'Text after the string line, so it was left out.',
+        text,
+        message: `Not read: "${shorten(text)}" after the string line.`,
       });
     }
   }
@@ -587,30 +592,33 @@ function readSystem(uncut: System, writer: BarWriter, issues: TextTabIssue[]) {
   writer.endSystem();
 }
 
-/** Moves what a string has after the end of the other strings, such as "x2 |", to its tail. */
+/** Moves what does not look like music after the part that all strings have, such as "x2 |", to the tail. */
 function cutTails(system: System): System {
   const segments = system.map(({ body }) => splitAtBarLines(body));
-  const barCount = reachedByHalf(segments.map(({ length }) => length));
-  const end = reachedByHalf(system.map(({ body }) => contentEnd(body)));
+  const sharedBars = smallest(segments.map(({ length }) => length));
+  const sharedEnd = smallest(system.map(({ body }) => contentEnd(body)));
 
   return system.map((line, i) => {
-    const { body } = line;
-    // One less, because a string can be a character shorter than the others.
-    const lastBar = segments[i].slice(barCount - 1).find((segment) => segment.end >= end - 1);
-    if (!lastBar) return line;
-    const isClosed = lastBar.end < body.length;
-    const gap = isClosed ? lastBar.end : lastBar.start + body.slice(lastBar.start).search(/(?<=\S)\s/);
-    if (gap < Math.max(lastBar.start, end - 1)) return line;
-    const cut = gap + 1;
-    const tail = body.slice(cut);
-    if (!/[^-|\s]/.test(tail)) return line;
-    return { ...line, body: body.slice(0, cut), tailStart: line.columnOf(cut + tail.search(/[^|\s]/)) };
+    const cut = findTail(line.body, segments[i], sharedBars, sharedEnd);
+    return cut < 0 ? line : { ...line, body: line.body.slice(0, cut), tailStart: line.columnOf(cut) };
   });
 }
 
-/** The largest value that at least half of the strings reach. */
-function reachedByHalf(values: number[]): number {
-  return [...values].sort((a, b) => b - a)[Math.ceil(values.length / 2) - 1];
+/** Music after the shared part starts with "-" and has only string signs. Returns where anything else starts, or -1. */
+function findTail(body: string, segments: Segment[], sharedBars: number, sharedEnd: number): number {
+  const isMusic = (text: string) => /^-[-\s\dhpbrx/\\~()<>:*]*$/i.test(text);
+  for (const [bar, { start, end }] of segments.entries()) {
+    const text = body.slice(start, end);
+    const first = start + text.search(/\S/);
+    if (bar >= sharedBars && start >= sharedEnd && !isMusic(text.trim())) return first;
+    // In "- 5 - 7 -" the frets stand apart from the dashes.
+    if (/^\s*-\s/.test(text)) continue;
+    for (const { 0: word, index } of text.matchAll(/\S+/g)) {
+      const position = start + index;
+      if (position > first && position >= sharedEnd && !isMusic(word)) return position;
+    }
+  }
+  return -1;
 }
 
 function contentEnd(body: string): number {

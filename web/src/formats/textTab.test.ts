@@ -169,6 +169,17 @@ describe('strings, frets and bars', () => {
     expect(load(read(tab(bass, bass))).bars).toEqual(['1:2', '1:2']);
   });
 
+  test('says that the split of touching strings without labels was guessed', () => {
+    const bass = tab('|-2-|', '|---|', '|---|', '|---|');
+    const eight = read(tab(bass, bass));
+    expect(load(eight).bars).toEqual(['1:2+5:2']);
+    expect(eight.issues).toMatchObject([{ kind: 'block', line: 1 }]);
+    const twelve = read(tab(bass, bass, bass));
+    expect(load(twelve).bars).toEqual(['1:2+5:2', '3:2']);
+    expect(twelve.issues).toMatchObject([{ kind: 'block', line: 1 }]);
+    expect(read(tab(bass, '', bass)).issues).toEqual([]);
+  });
+
   test('leaves string numbers out of the notes', () => {
     const numbered = (strings: number) => tab(...Array.from({ length: strings }, (_, i) => `${i + 1}|-0-1-|`));
     const chords = (strings: number) =>
@@ -473,7 +484,6 @@ describe('text after a string line', () => {
     'x2|',
     '2x |',
     'x2 - |',
-    '--2x--',
     'repeat 2--3 times',
     '2-3 x-x',
     'x2 | 2-3 times, and then 4-5 times more slowly',
@@ -506,11 +516,42 @@ describe('text after a string line', () => {
 
   test.each([
     [['G|-0-|-5-|', 'D|-1-|-7-|', 'A|-0-|', 'E|-2-|'], ['1:0+2:1+3:0+4:2', '1:5+2:7']],
+    [['e|-0-|-5-|', 'B|-1-|-7-|', 'G|---|', 'D|---|', 'A|---|', 'E|---|'], ['1:0+2:1', '1:5+2:7']],
+    [['e|-0-|-5-|-7-|-8-|', 'B|---|', 'G|---|', 'D|---|', 'A|---|', 'E|---|'], ['1:0', '1:5', '1:7', '1:8']],
+    [['e|-0-|- 5 - 7 -|', 'B|---|', 'G|---|', 'D|---|', 'A|---|', 'E|---|'], ['1:0', '1:5 1:7']],
     [['e|-0-|-5-|', 'B|-1-|-7-|', 'G|-0-|-6-|', 'D|-2-|', 'A|-3-|', 'E|---|'], ['1:0+2:1+3:0+4:2+5:3', '1:5+2:7+3:6']],
-  ])('keeps a last bar that half of the strings have: %j', (lines, bars) => {
+  ])('keeps last bars that only some strings have: %j', (lines, bars) => {
     const result = read(tab(...lines));
     expect(load(result).bars).toEqual(bars);
     expect(result.issues).toEqual([]);
+  });
+
+  test('reads what starts with a dash as music', () => {
+    const closed = read(system('e|-0-1-2-3-| --2x--', '|---------|'));
+    expect(load(closed).bars).toEqual(['1:0 1:1 1:2 1:3', '1:2 1:x']);
+    expect(closed.issues).toEqual([]);
+    const open = read(system('e---0--- --2x--', '-------'));
+    expect(load(open).bars).toEqual(['1:0 1:2 1:x']);
+    expect(open.issues).toEqual([]);
+  });
+
+  test.each([
+    ['e|-0-|-1- x2 |', '|---|---|', ['1:0', '1:1']],
+    ['e|-0-|-1- x2 |', '|---|', ['1:0', '1:1']],
+    ['e|-0-|--- x2 |', '|---|---|', ['1:0', 'r']],
+    ['e|-0-|-1- -3- 2x |', '|---|---|', ['1:0', '1:1 1:3']],
+  ])('leaves out a comment inside the last bar: %s over %s', (first, others, bars) => {
+    const result = read(system(first, others));
+    expect(load(result).bars).toEqual(bars);
+    const text = first.includes('2x') ? '2x |' : 'x2 |';
+    expect(result.issues).toMatchObject([{ kind: 'text', line: 1, column: first.indexOf(text) + 1, text }]);
+    expect(result.issues[0].message).toContain(`"${text}"`);
+  });
+
+  test('leaves out the same comment on several strings', () => {
+    const result = read(tab('e|-0-| x2 |', 'B|-1-| x2 |', 'G|-0-| x2 |', 'D|---|', 'A|---|', 'E|---|'));
+    expect(load(result).bars).toEqual(['1:0+2:1+3:0']);
+    expect(result.issues).toMatchObject([1, 2, 3].map((line) => ({ kind: 'text', line, column: 8, text: 'x2 |' })));
   });
 
   test('leaves out a comment after a bar line that only one string has', () => {
@@ -530,7 +571,7 @@ describe('text after a string line', () => {
     }
   });
 
-  test.each(['play 2-3 times', 'x4 - slower', '2-3x', '--2x--', 'play 2--3 times'])('without a closing bar line: %s', (comment) => {
+  test.each(['play 2-3 times', 'x4 - slower', '2-3x', 'play 2--3 times'])('without a closing bar line: %s', (comment) => {
     for (const start of ['', '|']) {
       const result = read(system(`e${start}---0--- ${comment}`, `${start}-------`));
       expect(load(result).bars).toEqual(['1:0']);
