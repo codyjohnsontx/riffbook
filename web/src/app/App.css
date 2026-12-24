@@ -58,7 +58,7 @@
   margin-bottom: var(--gap);
 }
 
-/* Stacked by default, which is what a phone gets: library above the tab. */
+/* One column by default, which is what a phone gets. */
 .columns {
   display: flex;
   flex: 1;

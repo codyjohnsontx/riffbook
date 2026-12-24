@@ -144,7 +144,7 @@ async function readAnswer(response: Response, caller?: AbortSignal): Promise<unk
  * Calls the API and returns the parsed JSON answer, or undefined when the
  * answer has no JSON body. The answer is untyped; callers check its shape.
  *
- * A GET is retried while the server is not ready, for up to GIVE_UP_AFTER_MS.
+ * A GET is retried while the server is not ready, until the give-up limit.
  * Other methods are sent once, because repeating them could apply a change twice.
  */
 export async function api(path: string, options: ApiOptions = {}): Promise<unknown> {
