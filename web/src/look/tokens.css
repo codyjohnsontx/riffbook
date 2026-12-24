@@ -9,7 +9,7 @@
 :root {
   color-scheme: dark;
 
-  /* The cabinet covering around the faceplate. */
+  /* The cabinet covering around the faceplate. vite.config.ts and index.html repeat --tolex as the theme colour. */
   --tolex: #111113;
   --tolex-surface:
     radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1.4px) 0 0 / 5px 5px,
