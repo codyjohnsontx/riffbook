@@ -493,6 +493,35 @@ describe('text after a string line', () => {
     expect(result.issues).toEqual([]);
   });
 
+  test.each([
+    ['|- 10 - 12 - 10 - 12 -|', '|- - - - - - - - -|', ['1:10 1:12 1:10 1:12']],
+    ['|- 10 - 12 - 10 -|- 5 -|', '|- - - - - - -|- - -|', ['1:10 1:12 1:10', '1:5']],
+    ['|- 10 - 12 - 10 - 12 -', '|- - - - - - - - -', ['1:10 1:12 1:10 1:12']],
+    ['- 10 - 12 - 10 - 12 -', '- - - - - - - - -', ['1:10 1:12 1:10 1:12']],
+  ])('keeps the notes of a longer string in a tab with spaces: %s', (first, others, bars) => {
+    const result = read(system(`e${first}`, others));
+    expect(load(result).bars).toEqual(bars);
+    expect(result.issues).toEqual([]);
+  });
+
+  test.each([
+    [['G|-0-|-5-|', 'D|-1-|-7-|', 'A|-0-|', 'E|-2-|'], ['1:0+2:1+3:0+4:2', '1:5+2:7']],
+    [['e|-0-|-5-|', 'B|-1-|-7-|', 'G|-0-|-6-|', 'D|-2-|', 'A|-3-|', 'E|---|'], ['1:0+2:1+3:0+4:2+5:3', '1:5+2:7+3:6']],
+  ])('keeps a last bar that half of the strings have: %j', (lines, bars) => {
+    const result = read(tab(...lines));
+    expect(load(result).bars).toEqual(bars);
+    expect(result.issues).toEqual([]);
+  });
+
+  test('leaves out a comment after a bar line that only one string has', () => {
+    const result = read(system('e|-1--|-2--| x2 |', '|---------|'));
+    expect(load(result).bars).toEqual(['1:1 1:2']);
+    expect(result.issues).toMatchObject([
+      { kind: 'bar', line: 1, column: 7 },
+      { kind: 'text', line: 1, text: 'x2 |' },
+    ]);
+  });
+
   test('leaves out a comment on a string that is a character shorter or longer', () => {
     for (const first of ['e|-0-1-2--| x2 |', 'e|-0-1-2----| x2 |']) {
       const result = read(system(first, '|---------|'));

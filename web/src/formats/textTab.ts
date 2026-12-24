@@ -587,29 +587,30 @@ function readSystem(uncut: System, writer: BarWriter, issues: TextTabIssue[]) {
   writer.endSystem();
 }
 
-/** Moves what a string has after the end of most other strings, such as "x2 |", to its tail. */
+/** Moves what a string has after the end of the other strings, such as "x2 |", to its tail. */
 function cutTails(system: System): System {
   const segments = system.map(({ body }) => splitAtBarLines(body));
-  const barCount = reachedByMost(segments.map(({ length }) => length));
-  const end = reachedByMost(system.map(({ body }) => contentEnd(body)));
+  const barCount = reachedByHalf(segments.map(({ length }) => length));
+  const end = reachedByHalf(system.map(({ body }) => contentEnd(body)));
 
   return system.map((line, i) => {
-    const lastBar = segments[i][barCount - 1];
-    if (!lastBar) return line;
+    const { body } = line;
     // One less, because a string can be a character shorter than the others.
-    const from = Math.max(end - 1, lastBar.start);
-    const gap = line.body.slice(from).search(/[|\s]/);
-    if (gap < 0) return line;
-    const cut = from + gap + 1;
-    const tail = line.body.slice(cut);
+    const lastBar = segments[i].slice(barCount - 1).find((segment) => segment.end >= end - 1);
+    if (!lastBar) return line;
+    const isClosed = lastBar.end < body.length;
+    const gap = isClosed ? lastBar.end : lastBar.start + body.slice(lastBar.start).search(/(?<=\S)\s/);
+    if (gap < Math.max(lastBar.start, end - 1)) return line;
+    const cut = gap + 1;
+    const tail = body.slice(cut);
     if (!/[^-|\s]/.test(tail)) return line;
-    return { ...line, body: line.body.slice(0, cut), tailStart: line.columnOf(cut + tail.search(/[^|\s]/)) };
+    return { ...line, body: body.slice(0, cut), tailStart: line.columnOf(cut + tail.search(/[^|\s]/)) };
   });
 }
 
-/** The largest value that more than half of the strings reach. */
-function reachedByMost(values: number[]): number {
-  return [...values].sort((a, b) => b - a)[Math.floor(values.length / 2)];
+/** The largest value that at least half of the strings reach. */
+function reachedByHalf(values: number[]): number {
+  return [...values].sort((a, b) => b - a)[Math.ceil(values.length / 2) - 1];
 }
 
 function contentEnd(body: string): number {
