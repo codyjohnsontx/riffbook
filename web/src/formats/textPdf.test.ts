@@ -1,0 +1,262 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { linesAt, makePdf, spreadAt, textAt } from './makePdf.ts';
+import { maxTextPdfBytes, maxTextPdfPages, readTextPdf, type TextPdfResult } from './textPdf.ts';
+import { readPdf } from './textPdfReader.ts';
+import { readTextTab } from './textTab.ts';
+
+type ReadTab = Extract<TextPdfResult, { status: 'ok' }>;
+
+async function read(pdf: Uint8Array): Promise<ReadTab> {
+  const result = await readPdf(pdf);
+  if (result.status !== 'ok') throw new Error(`Expected a tab, got ${JSON.stringify(result)}`);
+  return result;
+}
+
+/** The alphaTex the text tab reader makes of the lines as they were typed. */
+function typed(lines: string[]): string {
+  const result = readTextTab(lines.join('\n'));
+  if (result.status !== 'ok') throw new Error('Expected a tab');
+  return result.alphaTex;
+}
+
+const layoutIssues = ({ issues }: ReadTab) => issues.filter(({ kind }) => kind === 'layout').map(({ message }) => message);
+
+const first = [
+  'e|-------0-------|---12---10------|',
+  'B|-----1---1-----|-----------13---|',
+  'G|---0-------0---|-5h7------------|',
+  'D|-2-----------2-|----------7b9---|',
+  'A|-3-------------|-0--------------|',
+  'E|---------------|----------------|',
+];
+const second = [
+  'e|-0---3---|-------0-|',
+  'B|---1---1-|-----1---|',
+  'G|---------|---0-----|',
+  'D|---------|-2-------|',
+  'A|-3-------|---------|',
+  'E|---------|-3-------|',
+];
+
+describe('lining up columns', () => {
+  it('reads a fixed-width font', async () => {
+    const result = await read(makePdf([{ content: linesAt(50, 700, first) }]));
+    expect(result.text).toBe(first.join('\n'));
+    expect(result.alphaTex).toBe(typed(first));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it('keeps gaps between separately placed parts of a line', async () => {
+    const content = first.map((line, i) => spreadAt(50, 700 - i * 12, line, 6, { font: 'courier' }));
+    const spaced = second.map((line, i) => textAt(50, 500 - i * 12, `${line.slice(0, 12)}   ${line.slice(12)}`));
+    const result = await read(makePdf([{ content: [...content, ...spaced] }]));
+    expect(result.text.split('\n').slice(0, 6)).toEqual(first);
+    expect(result.text.split('\n').at(-6)).toBe('e|-0---3---|   -------0-|');
+  });
+
+  it.each(['helvetica', 'times'] as const)('counts characters when a tab was typed in %s', async (font) => {
+    const result = await read(makePdf([{ content: linesAt(50, 700, first, { font }) }]));
+    expect(result.text).toBe(first.join('\n'));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it('uses the place of each character when a proportional font stands on a grid', async () => {
+    const content = first.map((line, i) => spreadAt(50, 700 - i * 12, line, 6.2));
+    const result = await read(makePdf([{ content }]));
+    expect(result.text).toBe(first.join('\n'));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it('goes by place when dashes were added in a proportional font until the bar lines matched', async () => {
+    // In Helvetica "12" is as wide as 3.3 dashes, "7b9" as wide as 5 and "3" as wide as 1.7.
+    const strings = [
+      '|-------12-------|',
+      '|-------3--------|',
+      '|-----------------|',
+      '|-7b9-----------|',
+      '|-----------------|',
+      '|-------3--------|',
+    ];
+    const { text, alphaTex, issues } = await read(
+      makePdf([
+        { content: [...linesAt(50, 700, [...'eBGDAE'], { font: 'helvetica' }), ...linesAt(60, 700, strings, { font: 'helvetica' })] },
+      ]),
+    );
+    const bars = text.split('\n').map((line) => line.lastIndexOf('|'));
+    expect(new Set(bars).size).toBe(1);
+    expect(alphaTex).toContain('(12.1 3.2 3.6)');
+    expect(alphaTex).toContain('7.4{b (0 4)}');
+    expect(issues.filter(({ kind }) => kind === 'layout')).toEqual([]);
+  });
+
+  it('reports a proportional block that lines up neither way', async () => {
+    const lines = first.map((line, i) => (i === 2 ? line.replace('|-5', '|-----5') : line));
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));
+    expect(result.issues.find(({ kind }) => kind === 'layout')).toMatchObject({
+      page: 1,
+      line: 1,
+      text: first[0],
+      message: expect.stringContaining('could not be lined up'),
+    });
+  });
+
+  it('reads tabs on turned pages and leaves out text that is not level', async () => {
+    const turned = first.map((line, i) => `BT /courier 10 Tf 0 1 -1 0 ${100 + i * 12} 50 Tm (${line}) Tj ET`);
+    const result = await read(makePdf([{ rotate: 90, content: [...turned, textAt(300, 300, 'Copy')] }]));
+    expect(result.text).toBe(first.join('\n'));
+    expect(layoutIssues(result)).toEqual([expect.stringContaining('4 characters on page 1')]);
+  });
+
+  it('follows the text operators of the file', async () => {
+    const [top, ...rest] = first;
+    const content = [
+      'q 0.5 0 0 0.5 20 20 cm BT /courier 20 Tf 24 TL 100 1300 Td',
+      `[(${top.slice(0, 5)}) 0 (${top.slice(5)})] TJ`,
+      ...rest.map((line) => `(${line}) '`),
+      'ET Q',
+      textAt(50, 740, 'Title'),
+    ];
+    const result = await read(makePdf([{ content }]));
+    expect(result.text).toBe(['Title', ...first].join('\n'));
+  });
+
+  it('reads bold text that was drawn twice once', async () => {
+    const result = await read(
+      makePdf([{ content: [...linesAt(50, 700, first), ...linesAt(50.3, 700, first)] }]),
+    );
+    expect(result.text).toBe(first.join('\n'));
+  });
+});
+
+describe('pages and blocks', () => {
+  it('reads several pages with headers between the blocks', async () => {
+    const header = (page: number) => textAt(200, 800, `Morning Steps, page ${page}`, { font: 'times' });
+    const result = await read(
+      makePdf([
+        { content: [header(1), ...linesAt(50, 700, first)] },
+        { content: [header(2), ...linesAt(50, 780, second)] },
+      ]),
+    );
+    expect(result).toMatchObject({ pageCount: 2, barCount: 4 });
+    expect(result.alphaTex).toBe(typed([...first, '', ...second]));
+    expect(result.issues.map(({ kind, page, text }) => [kind, page, text])).toEqual([
+      ['text', 1, 'Morning Steps, page 1'],
+      ['text', 2, 'Morning Steps, page 2'],
+    ]);
+  });
+
+  it('separates systems that only have more space between them', async () => {
+    const mixed = [...first, ...second.slice(0, 4)];
+    const content = mixed.map((line, i) => textAt(50, 700 - i * 12 - (i >= 6 ? 12 : 0), line));
+    const { text } = await read(makePdf([{ content }]));
+    expect(text).toBe([...first, '', ...second.slice(0, 4)].join('\n'));
+  });
+
+  it('does not take wide line spacing for a gap', async () => {
+    const { text } = await read(makePdf([{ content: linesAt(50, 700, first, { leading: 30 }) }]));
+    expect(text).toBe(first.join('\n'));
+  });
+
+  it('reads two columns one after the other and says so', async () => {
+    const content = [
+      textAt(200, 800, 'A heading that runs across both columns'),
+      ...linesAt(40, 700, second),
+      ...linesAt(40, 600, first.map((line) => line.slice(0, 18))),
+      ...linesAt(300, 700, second),
+    ];
+    const result = await read(makePdf([{ content }]));
+    expect(result.alphaTex).toBe(typed([...second, '', ...first.map((line) => line.slice(0, 18)), '', ...second]));
+    expect(layoutIssues(result)).toEqual([expect.stringContaining('two columns')]);
+  });
+
+  it('names the pages without text', async () => {
+    const result = await read(makePdf([{ content: linesAt(50, 700, first) }, { content: ['0 0 50 50 re f'] }]));
+    expect(result.issues.find(({ page }) => page === 2)?.message).toBe('There is no text on page 2.');
+  });
+});
+
+describe('files that cannot be read', () => {
+  it('tells a PDF without text from one without a tab', async () => {
+    expect(await readPdf(makePdf([{ content: ['0 0 100 100 re f'] }]))).toEqual({ status: 'no-text', pageCount: 1 });
+    expect(await readPdf(makePdf([{ content: [textAt(50, 700, 'Only words here')] }]))).toMatchObject({
+      status: 'no-tab',
+      text: 'Only words here',
+    });
+  });
+
+  it('asks for a password', async () => {
+    const pdf = makePdf([{ content: linesAt(50, 700, first) }], { encrypted: true });
+    expect(await readPdf(pdf)).toEqual({ status: 'password' });
+  });
+
+  it('answers for damaged files', async () => {
+    const pdf = makePdf([{ content: linesAt(50, 700, first) }]);
+    expect(await readPdf(new Uint8Array())).toEqual({ status: 'damaged' });
+    expect(await readPdf(new TextEncoder().encode('Not a PDF at all'))).toEqual({ status: 'damaged' });
+    expect(await readPdf(pdf.slice(0, 300))).toEqual({ status: 'damaged' });
+  });
+
+  it('stops at the page and text limits', async () => {
+    const page = { content: [textAt(50, 700, 'x')] };
+    expect(await readPdf(makePdf(Array(maxTextPdfPages + 1).fill(page)))).toEqual({
+      status: 'too-many-pages',
+      pageCount: maxTextPdfPages + 1,
+      maxPages: maxTextPdfPages,
+    });
+    const long = { content: Array(3000).fill(textAt(50, 700, '-'.repeat(80))) };
+    expect(await readPdf(makePdf([long]))).toMatchObject({ status: 'too-long' });
+  });
+});
+
+describe('the worker', () => {
+  class FakeWorker extends EventTarget {
+    static last: FakeWorker | null = null;
+    postMessage = vi.fn();
+    terminate = vi.fn();
+    constructor() {
+      super();
+      FakeWorker.last = this;
+    }
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('is not started for a file that is too large', async () => {
+    const start = vi.fn();
+    vi.stubGlobal('Worker', start);
+    const result = await readTextPdf(new Blob([new Uint8Array(maxTextPdfBytes + 1)]));
+    expect(result).toEqual({ status: 'too-large', maxBytes: maxTextPdfBytes });
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('is stopped after an answer, an error or too much time', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.stubGlobal('Worker', FakeWorker);
+    const start = async () => {
+      FakeWorker.last = null;
+      const result = readTextPdf(new Blob(['%PDF']));
+      const worker = await vi.waitUntil(() => FakeWorker.last);
+      return { result, worker };
+    };
+
+    const answered = await start();
+    answered.worker.dispatchEvent(new MessageEvent('message', { data: { targetName: 'main' } }));
+    answered.worker.dispatchEvent(new MessageEvent('message', { data: { riffbookResult: { status: 'password' } } }));
+    expect(await answered.result).toEqual({ status: 'password' });
+    expect(answered.worker.terminate).toHaveBeenCalled();
+
+    const broken = await start();
+    broken.worker.dispatchEvent(new Event('error'));
+    expect(await broken.result).toEqual({ status: 'failed' });
+    expect(broken.worker.terminate).toHaveBeenCalled();
+
+    const stuck = await start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await stuck.result).toEqual({ status: 'timed-out' });
+    expect(stuck.worker.terminate).toHaveBeenCalled();
+  });
+});
