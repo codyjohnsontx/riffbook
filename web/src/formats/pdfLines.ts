@@ -5,7 +5,7 @@
  * - Characters that stand on an even grid, as with a fixed-width font, go to the column of their place.
  * - Other blocks, as with a proportional font, are laid out either by counting characters or by place,
  *   whichever makes the bar lines and open ends of the strings agree. If neither does, or if notes that almost line up
- *   end up in different columns, that is reported.
+ *   end up in different columns when laid out by place, that is reported.
  */
 
 import type { PdfGlyph, PdfPage } from './pdfGlyphs.ts';
