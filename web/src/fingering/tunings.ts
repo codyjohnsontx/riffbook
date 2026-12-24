@@ -60,12 +60,13 @@ export function openPitches(tuning: Tuning): number[] {
 
 /**
  * The MIDI note that sounds at a position: open string + capo + fret.
- * Undefined when the string or fret does not exist, or the fret is past the end of the neck.
+ * Undefined when the string does not exist, or the fret or capo is not a whole number from 0 up.
+ * `tuning.frets` is only typical, so it does not limit the pitch.
  */
 export function pitchAt(tuning: Tuning, { string, fret }: Position, capo = 0): number | undefined {
   const open = tuning.strings[string - 1];
   const validFrets = Number.isInteger(fret) && Number.isInteger(capo) && fret >= 0 && capo >= 0;
-  if (open === undefined || !validFrets || capo + fret > tuning.frets) {
+  if (open === undefined || !validFrets) {
     return undefined;
   }
   return midiNote(open) + capo + fret;

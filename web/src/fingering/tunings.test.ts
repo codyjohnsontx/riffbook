@@ -46,16 +46,18 @@ describe('pitchAt', () => {
     expect(pitchAt(tuning(id), { string, fret }, capo)).toBe(midi);
   });
 
-  test('the capo uses up frets', () => {
-    expect(pitchAt(tuning('guitar-6-standard'), { string: 1, fret: 20 }, 2)).toBe(86);
-    expect(pitchAt(tuning('guitar-6-standard'), { string: 1, fret: 21 }, 2)).toBeUndefined();
+  test.each([
+    { id: 'guitar-6-standard', string: 1, fret: 24, capo: 0, midi: 88 }, // E6
+    { id: 'guitar-6-standard', string: 1, fret: 21, capo: 2, midi: 87 }, // D#6
+    { id: 'ukulele-soprano-standard', string: 1, fret: 13, capo: 0, midi: 82 }, // A#5
+  ])('past the typical neck, $id string $string fret $fret capo $capo is $midi', ({ id, string, fret, capo, midi }) => {
+    expect(pitchAt(tuning(id), { string, fret }, capo)).toBe(midi);
   });
 
   test.each([
     { string: 0, fret: 0, capo: 0 },
     { string: 5, fret: 0, capo: 0 },
     { string: 1, fret: -1, capo: 0 },
-    { string: 1, fret: 13, capo: 0 },
     { string: 1, fret: 0.5, capo: 0 },
     { string: 1, fret: 2, capo: -1 },
     { string: 1, fret: Number.NaN, capo: 0 },
