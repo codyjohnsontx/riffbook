@@ -43,6 +43,7 @@ app.UseAuthorization();
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapSignIn();
 app.MapLibrary();
+app.MapSharing();
 
 app.Run();
 return 0;

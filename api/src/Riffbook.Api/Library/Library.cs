@@ -30,14 +30,14 @@ public static class Library
         tabs.MapPost("{id:guid}/last-played", MarkPlayedAsync);
     }
 
-    /// <summary>The only way to a tab here, so another person's tab looks like one that does not exist.</summary>
-    private static IQueryable<Tab> TabsOf(this RiffbookDbContext db, ClaimsPrincipal user)
+    /// <summary>The only way to a tab for a signed-in person, so another person's tab looks like one that does not exist.</summary>
+    internal static IQueryable<Tab> TabsOf(this RiffbookDbContext db, ClaimsPrincipal user)
     {
         var ownerId = UserId(user);
         return db.Tabs.Where(tab => tab.OwnerId == ownerId);
     }
 
-    private static Guid UserId(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    internal static Guid UserId(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     private static async Task<IResult> ListAsync(ClaimsPrincipal user, RiffbookDbContext db, CancellationToken cancel) =>
         Results.Ok(await db.TabsOf(user)
@@ -295,13 +295,13 @@ public static class Library
     }
 
     // Postgres keeps microseconds, so the reply to a save and a later read show the same time.
-    private static DateTime Now()
+    internal static DateTime Now()
     {
         var now = DateTime.UtcNow;
         return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
     }
 
-    private static IResult NotFound() => Problem("There is no such tab.", StatusCodes.Status404NotFound);
+    internal static IResult NotFound() => Problem("There is no such tab.", StatusCodes.Status404NotFound);
 
     private static IResult Problem(string detail, int statusCode) => Results.Problem(detail, statusCode: statusCode);
 
