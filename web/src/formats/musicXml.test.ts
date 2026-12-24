@@ -1,0 +1,501 @@
+// @vitest-environment node
+import { importer, model } from '@coderline/alphatab';
+import { describe, expect, test } from 'vitest';
+import { validateXML } from 'xmllint-wasm';
+import { type MusicXmlIssue, writeMusicXml } from './musicXml.ts';
+import musicXmlSchema from './testdata/musicxml-4.0/musicxml.xsd?raw';
+import xlinkSchema from './testdata/musicxml-4.0/xlink.xsd?raw';
+
+// All music in this file was written for these tests.
+
+/** The two attributes that the MusicXML schema uses from the XML namespace. */
+const xmlSchema = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+  targetNamespace="http://www.w3.org/XML/1998/namespace">
+  <xs:attribute name="lang" type="xs:language"/>
+  <xs:attribute name="space" type="xs:NCName"/>
+</xs:schema>`;
+
+/** Checks a file against the official MusicXML 4.0 schema and returns what is wrong with it. */
+async function schemaErrors(musicXml: string) {
+  const result = await validateXML({
+    xml: { fileName: 'score.musicxml', contents: musicXml },
+    // The schema names the files it needs by web address. Nothing is loaded from the network here.
+    schema: { fileName: 'musicxml.xsd', contents: musicXmlSchema.replaceAll('http://www.musicxml.org/xsd/', '') },
+    preload: [
+      { fileName: 'xlink.xsd', contents: xlinkSchema },
+      { fileName: 'xml.xsd', contents: xmlSchema },
+    ],
+    initialMemoryPages: 512,
+    maxMemoryPages: 4096,
+  });
+  return result.valid ? [] : result.errors.map(({ message }) => message);
+}
+
+const fromAlphaTex = (alphaTex: string) => importer.ScoreLoader.loadAlphaTex(alphaTex);
+const fromMusicXml = (musicXml: string) =>
+  importer.ScoreLoader.loadScoreFromBytes(new TextEncoder().encode(musicXml));
+
+/** Writes a score, checks the file against the schema and reads it back with alphaTab. */
+async function roundTrip(source: string | model.Score) {
+  const before = typeof source === 'string' ? fromAlphaTex(source) : source;
+  const { musicXml, issues } = writeMusicXml(before);
+  expect(await schemaErrors(musicXml)).toEqual([]);
+  return { before, after: fromMusicXml(musicXml), musicXml, issues };
+}
+
+/** alphaTab reads spaces in names as no-break spaces. */
+const plain = (text: string) => text.replaceAll('\u00A0', ' ');
+
+const beatsOf = (score: model.Score, track = 0) =>
+  score.tracks[track].staves.flatMap((staff) => staff.bars.flatMap((bar) => bar.voices.flatMap(({ beats }) => beats)));
+const notesOf = (score: model.Score, track = 0) => beatsOf(score, track).flatMap(({ notes }) => notes);
+
+function describeNote(note: model.Note) {
+  const place = note.isStringed ? `${note.fret}.${note.string}` : 'no string';
+  return [place, `pitch ${note.realValue}`, note.isTieDestination && 'tied', note.isDead && 'dead', note.isGhost && 'ghost']
+    .filter(Boolean)
+    .join(' ');
+}
+
+function describeBeat(beat: model.Beat) {
+  const isBarRest = beat.isRest && beat.voice.beats.length === 1;
+  return {
+    notes: beat.isRest ? 'rest' : beat.notes.map(describeNote).sort(),
+    // The value of a rest that fills its bar says nothing, only its length counts. alphaTab sets that of grace notes.
+    value: isBarRest || beat.graceType !== 0 ? null : `${beat.duration}${'.'.repeat(beat.dots)}`,
+    tuplet: beat.hasTuplet ? `${beat.tupletNumerator}:${beat.tupletDenominator}` : null,
+    grace: beat.graceType,
+    // alphaTab rounds lengths in tuplets down to whole ticks of 1/960 of a quarter note.
+    length: Math.round(beat.displayDuration / 10),
+  };
+}
+
+/** Notes, strings, frets, pitches, lengths and bars, with everything around them that decides how they are played. */
+const describeScore = (score: model.Score) => ({
+  bars: score.masterBars.map((bar) => ({
+    time: `${bar.timeSignatureNumerator}/${bar.timeSignatureDenominator}`,
+    isCommon: bar.timeSignatureCommon,
+    start: bar.start,
+    isPickup: bar.isAnacrusis,
+    isRepeatStart: bar.isRepeatStart,
+    repeatCount: bar.repeatCount,
+    endings: bar.alternateEndings,
+    feel: bar.tripletFeel,
+    tempo: bar.tempoAutomations.map(({ value, ratioPosition }) => [value, Number(ratioPosition.toFixed(4))]),
+  })),
+  tracks: score.tracks.map((track) => ({
+    name: plain(track.name),
+    shortName: plain(track.shortName),
+    program: track.playbackInfo.program,
+    channel: track.playbackInfo.primaryChannel,
+    volume: track.playbackInfo.volume,
+    balance: track.playbackInfo.balance,
+    staves: track.staves.map((staff) => ({
+      tuning: staff.isPercussion ? [] : staff.tuning,
+      capo: staff.capo,
+      isPercussion: staff.isPercussion,
+      shownHigherBy: -staff.displayTranspositionPitch,
+      bars: staff.bars.map((bar) => ({
+        key: `${bar.keySignature} ${bar.keySignatureType}`,
+        repeats: bar.simileMark,
+        voices: (bar.simileMark === 0 ? bar.voices : []).filter((voice) => !voice.isEmpty).map((voice) => voice.beats.map(describeBeat)),
+      })),
+    })),
+  })),
+});
+
+async function expectSameMusic(source: string | model.Score) {
+  const result = await roundTrip(source);
+  expect(describeScore(result.after)).toEqual(describeScore(result.before));
+  return result;
+}
+
+const tablatureOnly = 'Only the tablature staff is written, not the other staves that show the same notes.';
+/** The issues other than the one that every track shown with standard notation gets. */
+const besidesLayout = (issues: MusicXmlIssue[]) =>
+  issues.filter(({ message }) => message !== tablatureOnly).map(({ message }) => message);
+
+const count = (musicXml: string, text: string) => musicXml.split(text).length - 1;
+
+/** The written length of each bar of a file with one voice. Notes of a chord sound together and count once. */
+const barLengths = (musicXml: string) =>
+  musicXml
+    .split('</measure>')
+    .slice(0, -1)
+    .map((bar) =>
+      bar
+        .split('<note')
+        .filter((note) => !note.includes('<chord/>'))
+        .reduce((sum, note) => sum + Number(/<duration>(\d+)/.exec(note)?.[1] ?? 0), 0),
+    );
+
+describe('notes and bars', () => {
+  test('keeps strings, frets, chords, rests, dots and ties', async () => {
+    const { musicXml, issues } = await expectSameMusic(`
+      \\ts 4 4
+      :8 0.6 3.6 (0.5 2.4 2.3) r :4 5.1 12.2 |
+      3.3.4 { d } 5.3.8 r.16 24.1.16 7.4.8 { dd } 7.4.32 |
+      :2 3.5 -.5.4 -.5.4 |
+      -.5.1 |
+      r.1`);
+    expect(besidesLayout(issues)).toEqual([]);
+    expect(musicXml).toContain('<string>6</string>\n<fret>0</fret>');
+    expect(count(musicXml, '<tied type="start"/>')).toBe(3);
+  });
+
+  test('keeps every note value from a quadruple whole to a 256th', async () => {
+    await expectSameMusic(`\\ts 32 4 3.3.-4 3.3.-2 3.3.1 3.3.2 3.3.4 3.3.8 3.3.16 3.3.32 3.3.64 3.3.128 3.3.256`);
+  });
+
+  test('keeps tuplets exact, so that a bar is as long as its time signature', async () => {
+    const { musicXml } = await expectSameMusic(`
+      ${'3.3.8 { tu 3 } '.repeat(2)} r.8 { tu 3 } ${'3.3.16 { tu 5 } '.repeat(5)} ${'3.3.16 { tu 7 } '.repeat(7)} 5.3.4 |
+      ${'3.3.4 { tu 3 } '.repeat(3)} (1.1 2.2).4 { tu 3 } 3.3.8 { tu 3 } 5.3.4 { tu 3 } r.8 { tu 3 }`);
+    const divisions = Number(/<divisions>(\d+)/.exec(musicXml)?.[1]);
+    const lengths = barLengths(musicXml);
+    expect(divisions % (3 * 5 * 7)).toBe(0);
+    expect(lengths).toEqual([divisions * 4, divisions * 4]);
+    expect(count(musicXml, '<tuplet type="start"')).toBe(count(musicXml, '<tuplet type="stop"'));
+  });
+
+  test('rounds lengths without drifting when tuplets do not fit any allowed division', async () => {
+    const tuplet = (notes: number, inTimeOf: number) => `3.3.8 { tu ${notes} ${inTimeOf} } `.repeat(notes);
+    const { musicXml } = await expectSameMusic(
+      `\\ts 8 8 ${[tuplet(7, 8), tuplet(9, 8), tuplet(11, 8), tuplet(13, 8)].join('|')} | ${tuplet(5, 4)} r.2`,
+    );
+    const divisions = Number(/<divisions>(\d+)/.exec(musicXml)?.[1]);
+    expect(divisions).toBeLessThanOrEqual(16383);
+    expect(barLengths(musicXml)).toEqual(Array<number>(5).fill(divisions * 4));
+  });
+
+  test('keeps grace notes on and before the beat', async () => {
+    await expectSameMusic(`3.3 { gr } 5.3 3.3 { gr ob } 5.3 3.3 { gr } 5.3 { gr } 7.3.2`);
+  });
+
+  test('keeps voices, also when the first one is empty', async () => {
+    const { after } = await expectSameMusic(`
+      \\voice 0.1.4 1.1.4 3.1.2 | 0.1.1 | 5.1.2 r.2
+      \\voice 3.6.2 2.6.8 0.6.8 r.4 | 3.5.2 { d } | 0.6.1`);
+    expect(after.tracks[0].staves[0].bars[0].voices).toHaveLength(2);
+
+    const second = await roundTrip(`\\voice | 0.1.1 \\voice 3.6.1 | 0.6.1`);
+    expect(second.musicXml).toContain('<note print-object="no">\n<rest measure="yes"/>');
+    expect(notesOf(second.after).map(describeNote)).toEqual(notesOf(second.before).map(describeNote));
+  });
+
+  test('keeps time, key and tempo changes and a pickup bar', async () => {
+    const { musicXml } = await expectSameMusic(`
+      \\tempo 96
+      \\ts 3 4 \\ks d \\ac 3.3.4 |
+      3.3.4*3 |
+      \\ts 6 8 \\ks eminor \\tempo 132.5 3.3.8*6 |
+      \\ts common \\ks abmajor r.1 |
+      \\ts 5 16 \\ks c#major 1.1.16*5`);
+    expect(musicXml).toContain('implicit="yes"');
+    expect(count(musicXml, '<time')).toBeGreaterThanOrEqual(4);
+  });
+
+  test('keeps a tempo change inside a bar', async () => {
+    const score = fromAlphaTex(`\\tempo 100 3.3.4 3.3.4 3.3.4 3.3.4`);
+    score.masterBars[0].tempoAutomations.push(model.Automation.buildTempoAutomation(false, 0.5, 80, 2));
+    await expectSameMusic(score);
+  });
+
+  test('keeps repeats and alternate endings', async () => {
+    const { musicXml } = await expectSameMusic(`
+      \\ro 1.1.1 | 2.1.1 | \\ae (1 2) 3.1.1 | \\ae (1 2) \\rc 3 4.1.1 | \\ae 3 5.1.1 | \\ro \\rc 2 6.1.1 | 7.1.1`);
+    expect(musicXml).toContain('<ending number="1,2" type="start">1., 2.</ending>');
+    expect(musicXml).toContain('<ending number="1,2" type="stop"/>\n<repeat direction="backward" times="3"/>');
+    expect(musicXml).toContain('<ending number="3" type="discontinue"/>');
+  });
+
+  test('keeps swing, sections, jumps and bar repeats', async () => {
+    const { after, musicXml } = await expectSameMusic(`
+      \\tf triplet8th \\section "A" "Verse" 1.1.1 |
+      \\simile simple r.1 | \\simile none \\jump segno 2.1.1 |
+      \\tf none \\jump dacoda 3.1.1 | \\jump dalsegnoalcoda 4.1.1 | \\jump coda 5.1.1`);
+    expect(after.masterBars[0].section?.marker).toBe('A Verse');
+    expect(after.masterBars.map(({ directions }) => [...(directions ?? [])])).toEqual([
+      [],
+      [],
+      [model.Direction.TargetSegno],
+      [model.Direction.JumpDaCoda],
+      [model.Direction.JumpDalSegno],
+      [model.Direction.TargetCoda],
+    ]);
+    expect(musicXml).toContain('<words>D.S. al Coda</words>');
+  });
+});
+
+describe('tracks and staves', () => {
+  test('writes the tuning from the bottom line up, the capo and the pitch', async () => {
+    const { musicXml } = await expectSameMusic(`\\tuning (e4 b3 g3 d3 a2 d2) \\capo 3 0.6.1 | 5.1.1`);
+    expect(musicXml).toContain(
+      '<staff-tuning line="1">\n<tuning-step>D</tuning-step>\n<tuning-octave>2</tuning-octave>\n</staff-tuning>',
+    );
+    expect(musicXml).toContain('<capo>3</capo>');
+    // D2 with the capo at fret 3 is F2, which a guitar staff shows an octave higher.
+    expect(musicXml).toContain('<pitch>\n<step>F</step>\n<octave>3</octave>\n</pitch>');
+    expect(musicXml).toContain('<octave-change>-1</octave-change>');
+  });
+
+  test.each([
+    ['a bass', '\\instrument 33 \\tuning (g2 d2 a1 e1) 0.4.4 3.3.4 5.2.4 7.1.4'],
+    ['a five-string bass', '\\instrument 33 \\tuning (g2 d2 a1 e1 b0) 0.5.2 2.4.2'],
+    ['a ukulele, whose strings are not in order of pitch', '\\tuning (a4 e4 c4 g4) 0.4.4 0.3.4 0.2.4 3.1.4'],
+    ['a seven-string guitar', '\\tuning (e4 b3 g3 d3 a2 e2 b1) 0.7.1'],
+    ['a tuning with flats', '\\tuning (eb4 bb3 gb3 db3 ab2 eb2) 0.6.4 0.5.4 0.4.4 0.3.4 | 0.2.2 0.1.2'],
+  ])('keeps %s', async (_name, alphaTex) => {
+    await expectSameMusic(alphaTex);
+  });
+
+  test('keeps several tracks apart', async () => {
+    const { musicXml } = await expectSameMusic(`
+      \\track "Lead" "Ld." \\staff {score tabs} \\instrument 30 0.1.4 3.1.4 r.2 | 5.1.1
+      \\track "Bass" "Bs." \\staff {score tabs} \\instrument 33 \\tuning (g2 d2 a1 e1) 3.4.2 3.4.2 | 0.4.1
+      \\track "Uke" "Uk." \\staff {tabs} \\instrument 24 \\tuning (a4 e4 c4 g4) (0.1 0.2 0.3 0.4).1 | r.1`);
+    expect(count(musicXml, '<part id=')).toBe(3);
+  });
+
+  test('keeps instrument, volume and balance settings', async () => {
+    const score = fromAlphaTex('3.3.1');
+    for (let value = 0; value <= 16; value++) {
+      score.tracks[0].playbackInfo.volume = value;
+      score.tracks[0].playbackInfo.balance = value;
+      const { playbackInfo } = fromMusicXml(writeMusicXml(score).musicXml).tracks[0];
+      expect([playbackInfo.volume, playbackInfo.balance]).toEqual([value, value]);
+    }
+  });
+
+  test('keeps a piano with two staves, clefs and keys', async () => {
+    const { after } = await expectSameMusic(`
+      \\track "Piano" \\instrument 0
+      \\staff {score} \\tuning piano \\clef g2 \\ks bb c5.4 d5.4 (eb5 g5).2 | bb5.1
+      \\staff {score} \\tuning piano \\clef f4 \\ks bb bb2.2 f3.2 | (bb2 d3).2 { d } r.4`);
+    expect(after.tracks[0].staves.map(({ bars }) => bars[0].clef)).toEqual([model.Clef.G2, model.Clef.F4]);
+  });
+
+  test('keeps the sound of drums', async () => {
+    const { after, musicXml, before } = await roundTrip(`
+      \\track "Drums" \\instrument percussion \\articulation defaults
+      ("Kick (hit)" "Hi-Hat (closed)").8 "Hi-Hat (closed)".8 ("Snare (hit)" "Hi-Hat (closed)").8 r.8 "Snare (hit)".2`);
+    const sounds = (score: model.Score) => beatsOf(score).map(({ notes }) => notes.map(({ realValue }) => realValue));
+    expect(sounds(before)[0]).toHaveLength(2);
+    expect(sounds(after)).toEqual(sounds(before));
+    expect(after.tracks[0].staves[0].isPercussion).toBe(true);
+    expect(musicXml).toContain('<sign>percussion</sign>');
+    expect(notesOf(after).some(({ isDead }) => isDead)).toBe(false);
+  });
+});
+
+describe('techniques', () => {
+  test('keeps hammer-ons, pull-offs, slides and slurs', async () => {
+    const { before, after, musicXml, issues } = await expectSameMusic(`
+      5.3 { h }.8 7.3 { h }.8 5.3.8 (5.2 { sl } 5.1 { sl }).8 (7.2 { ss } 7.1 { ss }).8 (9.2 9.1).8 r.4 |
+      3.4 { sib }.4 3.4 { sia }.4 3.4 { sou }.4 3.4 { sod }.4 |
+      3.3 { slur a }.4 5.2.4 7.1 { slur a }.4 r.4`);
+    const links = (score: model.Score) =>
+      notesOf(score).map((note) => ({
+        hammer: note.hammerPullDestination && describeNote(note.hammerPullDestination),
+        slide: note.slideTarget && describeNote(note.slideTarget),
+      }));
+    expect(links(after)).toEqual(links(before));
+    expect(musicXml).toContain('<hammer-on type="start" number="1">H</hammer-on>');
+    expect(musicXml).toContain('<pull-off type="start" number="1">P</pull-off>');
+    for (const name of ['scoop', 'plop', 'doit', 'falloff']) expect(count(musicXml, `<${name}/>`)).toBe(1);
+    for (const kind of ['slur', 'slide', 'hammer-on', 'pull-off']) {
+      expect(count(musicXml, `<${kind} type="start"`)).toBeGreaterThan(0);
+      expect(count(musicXml, `<${kind} type="start"`)).toBe(count(musicXml, `<${kind} type="stop"`));
+    }
+    const slur = notesOf(after).find((note) => note.beat.voice.bar.index === 2 && note.slurDestination);
+    expect([slur?.fret, slur?.slurDestination?.fret]).toEqual([3, 7]);
+    expect(besidesLayout(issues)).toEqual([]);
+  });
+
+  test('gives chords that slide at the same time different numbers', async () => {
+    const { musicXml } = await expectSameMusic(`(3.1 { ss } 3.2 { ss } 3.3 { ss } 3.4 { ss }).2 (5.1 5.2 5.3 5.4).2`);
+    expect([...musicXml.matchAll(/<slide type="start" number="(\d)"/g)].map(([, number]) => number).sort()).toEqual(
+      [...musicXml.matchAll(/<slide type="stop" number="(\d)"/g)].map(([, number]) => number).sort(),
+    );
+  });
+
+  test('keeps bends, pre-bends and releases', async () => {
+    const { before, after, musicXml } = await expectSameMusic(`
+      7.3 { b (0 4) }.4 7.3 { b (0 4 0) }.4 7.3 { b (4 4) }.4 7.3 { b (4 0) }.4 | 7.3 { b (0 1) }.4 7.3 { b (4 8) }.2 r.4`);
+    const heights = (score: model.Score) =>
+      notesOf(score).map(({ bendPoints }) => {
+        const values = bendPoints?.map(({ value }) => value) ?? [];
+        return values.filter((value, index) => value !== values[index - 1]);
+      });
+    expect(heights(after)).toEqual(heights(before));
+    expect(musicXml).toContain('<bend-alter>-2</bend-alter>\n<pre-bend/>');
+    expect(musicXml).toContain('<bend-alter>-2</bend-alter>\n<release/>');
+    expect(musicXml).toContain('<bend-alter>0.5</bend-alter>');
+  });
+
+  test('keeps the marks of single notes', async () => {
+    const { before, after, issues } = await expectSameMusic(`
+      x.6.8 3.5 { g }.8 3.4 { pm }.8 3.4 { lr }.8 3.4 { st }.8 3.4 { ac }.8 3.4 { hac }.8 3.4 { ten }.8 |
+      3.3 { v }.8 12.3 { nh }.8 3.3 { turn }.8 3.3 { iturn }.8 3.3 { umordent }.8 3.3 { lmordent }.8
+      3.3 { lf 2 }.8 3.3 { rf 3 }.8 |
+      0.1.4 { su } 0.1.4 { sd } 0.1.4 { tt } 0.1.4 { glpf } | 3.3.4 { tp 2 } 3.3.4 { fermata long } (3.3 3.2).4 { au } (3.3 3.2).4 { ad }`);
+    const marks = (score: model.Score) =>
+      notesOf(score).map((note) => ({
+        isPalmMute: note.isPalmMute,
+        isLetRing: note.isLetRing,
+        isStaccato: note.isStaccato,
+        accentuated: note.accentuated,
+        vibrato: note.vibrato,
+        harmonic: [note.harmonicType, note.harmonicValue],
+        ornament: note.ornament,
+        fingers: [note.leftHandFinger, note.rightHandFinger],
+        pickStroke: note.beat.pickStroke,
+        tap: note.beat.tap,
+        golpe: note.beat.golpe,
+        tremolo: note.beat.tremoloPicking?.marks,
+        fermata: note.beat.fermata?.type,
+        arpeggio: note.beat.brushType,
+      }));
+    expect(marks(after)).toEqual(marks(before));
+    expect(besidesLayout(issues).filter((message) => !message.includes('speed of strums'))).toEqual([]);
+  });
+
+  test('keeps trills of up to a whole step', async () => {
+    const { after, before, issues } = await roundTrip(`5.3 { tr 6 }.4 5.3 { tr 7 }.4 5.3 { tr 9 }.4 r.4`);
+    const trills = (score: model.Score) => notesOf(score).map(({ trillValue }) => trillValue);
+    expect(trills(after)).toEqual([...trills(before).slice(0, 2), -1]);
+    expect(besidesLayout(issues)).toEqual([
+      'The speed of trills is left out.',
+      'Trills that are wider than a whole step are left out.',
+    ]);
+  });
+
+  test('keeps dynamics, wedges and octave shifts', async () => {
+    const { after, before, musicXml } = await expectSameMusic(`
+      3.3.4 { dy p cre } 3.3.4 { dy p cre } 3.3.4 { dy p cre } 3.3.4 { dy ff } |
+      3.3.4 { dy ff dec } 3.3.4 { dy ff dec } 3.3.4 { dy mp ot 8va } 3.3.4 { dy mp ot 8va } | 3.3.1 { dy mp }`);
+    const marks = (score: model.Score) => beatsOf(score).map((beat) => [beat.dynamics, beat.crescendo, beat.ottava]);
+    expect(marks(after)).toEqual(marks(before));
+    expect(count(musicXml, '<dynamics>')).toBe(3);
+  });
+
+  test('keeps chord names, diagrams, text and lyrics', async () => {
+    const { after, musicXml } = await expectSameMusic(`
+      \\chord ("F#m7" 2 2 2 2 4 2) { barre 2 }
+      (2.1 2.2 2.3 2.4 4.5 2.6).2 { ch "F#m7" txt "softly" lyrics "one" } 3.3.4 { ch "C/G" } 3.3.4 { ch "N.C." }`);
+    const [first, second, third] = beatsOf(after);
+    expect(first.chord).toMatchObject({ name: 'F#m7', strings: [2, 2, 2, 2, 4, 2], barreFrets: [2] });
+    expect([first.text, first.lyrics]).toEqual(['softly', ['one']]);
+    expect(musicXml).toContain('<bass>\n<bass-step>G</bass-step>\n</bass>');
+    expect(second.chord?.name).toBe('C');
+    expect(third.text).toBe('N.C.');
+  });
+});
+
+describe('text and issues', () => {
+  test('escapes all text from the score', async () => {
+    const nasty = `</words> & <a b="c" d='e'> ]]> &amp; <!-- é 弦 🎸`;
+    const score = fromAlphaTex(`\\track "T" 3.3.1 { txt "t" lyrics "l" ch "C" }`);
+    const [beat] = beatsOf(score);
+    Object.assign(score, { title: nasty, subTitle: nasty, artist: nasty, words: nasty, music: `${nasty}!` });
+    Object.assign(score, { copyright: nasty, album: nasty, tab: nasty, notices: nasty, instructions: nasty });
+    Object.assign(score.tracks[0], { name: nasty, shortName: nasty });
+    Object.assign(score.masterBars[0].tempoAutomations[0], { text: nasty });
+    score.masterBars[0].section = Object.assign(new model.Section(), { marker: nasty });
+    beat.text = nasty;
+    beat.lyrics = [nasty];
+    beat.chord!.name = `C${nasty}`;
+
+    const { after, musicXml } = await roundTrip(score);
+    expect(musicXml).not.toContain('<a b');
+    expect(musicXml).not.toContain('<!--');
+    expect([after.title, after.subTitle, after.words, after.copyright, after.tab].map(plain)).toEqual(
+      Array<string>(5).fill(nasty),
+    );
+    expect(plain(after.tracks[0].name)).toBe(nasty);
+    expect(after.masterBars[0].section?.marker).toBe(nasty);
+    expect(beatsOf(after)[0]).toMatchObject({ text: nasty, lyrics: [nasty] });
+    expect(beatsOf(after)[0].chord?.name).toBe(`C${nasty}`);
+  });
+
+  test('replaces and reports characters that XML does not allow', async () => {
+    const score = fromAlphaTex('3.3.1');
+    score.title = 'a\u0000b\u001Bc\uD800d\uFFFFe';
+    const { after, issues } = await roundTrip(score);
+    expect(after.title).toBe('a\uFFFDb\uFFFDc\uFFFDd\uFFFDe');
+    expect(issues).toContainEqual({
+      kind: 'text',
+      message: 'Characters that XML does not allow are written as \uFFFD.',
+      track: null,
+      bar: null,
+      count: 1,
+    });
+  });
+
+  test.each([
+    ['3.3.2 { tbe dive (0 0 60 -4) }', 'Whammy bar moves'],
+    ['3.3.2 { v }', 'Vibrato with the whammy bar'],
+    ['3.3.2 { bd }', 'The direction of a strum'],
+    ['3.3.2 { rasg ii }', 'Rasgueado'],
+    ['3.3.2 { s }', 'Slap and pop'],
+    ['3.3.2 { p }', 'Slap and pop'],
+    ['3.3.2 { f }', 'Fades'],
+    ['3.3.2 { vs }', 'Fades'],
+    ['3.3.2 { waho }', 'Wah pedal'],
+    ['3.3.2 { barre 3 }', 'Barre marks'],
+    ['3.3 { psd }.2', 'Pick slides'],
+    ['3.3 { lht }.2', 'Left-hand taps'],
+    ['3.3 { vw }.2', 'Wide vibrato'],
+    ['3.3 { ph 7 }.2', 'Pinch, tapped, semi and feedback harmonics'],
+    ['3.3 { be custom (0 0 10 4 30 2 45 6 60 0) }.2', 'The exact timing of bends'],
+    ['3.3.2 { beam split }', 'Beams set by hand'],
+    ['3.3.2 { timer }', 'Timers'],
+    ['3.3.2 { instrument 40 }', 'Changes of sound'],
+  ])('reports what is left out of %s and keeps the note', async (beat, message) => {
+    const { before, after, issues } = await roundTrip(`3.3.2 5.3.2 | ${beat} 5.3.2`);
+    expect(issues.filter((issue) => issue.message.startsWith(message))).toMatchObject([{ track: 0, bar: 2, count: 1 }]);
+    const frets = (score: model.Score) => notesOf(score).map(({ string, fret }) => [string, fret]);
+    expect(frets(after)).toEqual(frets(before));
+  });
+
+  test('counts an issue once per track, with its first bar', () => {
+    const { issues } = writeMusicXml(fromAlphaTex(`3.3.1 | 3.3.2 { s } 3.3.2 { s } | 3.3.1 { s }`));
+    expect(issues.filter(({ kind }) => kind === 'technique')).toEqual([
+      { kind: 'technique', message: 'Slap and pop marks are left out.', track: 0, bar: 2, count: 3 },
+    ]);
+    expect(issues).toContainEqual({ kind: 'layout', message: tablatureOnly, track: 0, bar: null, count: 1 });
+  });
+
+  test('reports a note without a string on a staff with strings', async () => {
+    const score = fromAlphaTex('3.3.1');
+    Object.assign(notesOf(score)[0], { string: NaN, fret: NaN, octave: 5, tone: 0 });
+    const { after, issues } = await roundTrip(score);
+    expect(notesOf(after)[0].realValue).toBe(notesOf(score)[0].realValue);
+    expect(besidesLayout(issues)).toEqual(['Notes without a string and fret are written with their pitch only.']);
+  });
+
+  test('leaves out a tie over a rest, which alphaTab would read back as a tie to another string', async () => {
+    const { after, issues } = await roundTrip('5.3.4 r.4 (-.3 1.2).4 r.4');
+    expect(notesOf(after).map(({ fret, isTieDestination }) => [fret, isTieDestination])).toEqual([
+      [5, false],
+      [5, false],
+      [1, false],
+    ]);
+    expect(besidesLayout(issues)).toEqual([
+      'A tie to a note that does not come right after the first one is left out.',
+    ]);
+  });
+
+  test('does not write a score without tracks', () => {
+    expect(() => writeMusicXml(new model.Score())).toThrow('without tracks');
+  });
+
+  test('writes the same file again after it was read back', async () => {
+    const { after, musicXml } = await roundTrip(`
+      \\title "Etude" \\tempo 90 \\ts 3 4 \\ks g
+      0.6.8 2.5 { h }.8 3.5.8 (0.2 0.3).8 3.1.8 { tu 3 } 5.1.8 { tu 3 } 3.1.8 { tu 3 } | r.4 7.3 { b (0 4) }.2 | r.1`);
+    const again = writeMusicXml(after);
+    expect(describeScore(fromMusicXml(again.musicXml))).toEqual(describeScore(after));
+    expect(plain(again.musicXml)).toBe(plain(musicXml));
+  });
+});

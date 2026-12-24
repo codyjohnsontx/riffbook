@@ -1,6 +1,6 @@
 # Riffbook
 
-An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). Both are still skeletons: the web app has a reader for plain-text tabs (`web/src/formats/textTab.ts`), but no screen uses it yet.
+An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). Both are still skeletons: the web app has a reader for plain-text tabs (`web/src/formats/textTab.ts`) and a MusicXML exporter (`web/src/formats/musicXml.ts`), but no screen uses them yet.
 
 ## Requirements
 
@@ -36,4 +36,4 @@ The service worker and web app manifest are only produced by `npm run build`, so
 
 ## License
 
-MIT, see `LICENSE`.
+MIT, see `LICENSE`. The MusicXML schema files used by the tests have their own terms, see `web/src/formats/testdata/musicxml-4.0/README.md`.
