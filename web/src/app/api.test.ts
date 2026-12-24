@@ -8,7 +8,10 @@ import {
   RETRY_EVERY_MS,
   ServerUnreachableError,
   SLOW_AFTER_MS,
+  upload,
 } from './api.ts';
+import type { UploadOptions } from './api.ts';
+import { FakeXhr } from '../fake-xhr.ts';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -194,4 +197,127 @@ test('aborting while the body arrives rejects with the abort reason', async () =
   controller.abort();
 
   expect(await outcome).toBe(controller.signal.reason);
+});
+
+test('an error status carries the reason the API gave', async () => {
+  fetchMock.mockResolvedValue(
+    new Response(JSON.stringify({ status: 400, detail: 'The title cannot be empty.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/problem+json' },
+    }),
+  );
+
+  const error = await api('/api/tabs/1', { method: 'PATCH', body: { title: ' ' } }).catch((e: unknown) => e);
+
+  expect((error as ApiError).status).toBe(400);
+  expect((error as ApiError).detail).toBe('The title cannot be empty.');
+});
+
+test('an error status without a reason has no detail', async () => {
+  fetchMock.mockResolvedValue(new Response('<html>', { status: 500, headers: { 'Content-Type': 'text/html' } }));
+
+  const error = await api('/api/tabs').catch((e: unknown) => e);
+
+  expect((error as ApiError).status).toBe(500);
+  expect((error as ApiError).detail).toBeUndefined();
+});
+
+function startUpload(options: UploadOptions = {}) {
+  vi.stubGlobal('XMLHttpRequest', FakeXhr);
+  FakeXhr.reset();
+  const file = new File(['notes'], 'scale.gp5');
+  const outcome = upload('/api/tabs', file, options).then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error }),
+  );
+  return { file, request: FakeXhr.sent[0], outcome };
+}
+
+test('an upload posts the file as multipart with the CSRF header and returns the JSON answer', async () => {
+  const { file, request, outcome } = startUpload();
+
+  expect(request.method).toBe('POST');
+  expect(request.path).toBe('/api/tabs');
+  expect(request.headers.get('X-Riffbook')).toBe('1');
+  expect(request.headers.has('Content-Type')).toBe(false);
+  expect(request.file.name).toBe('scale.gp5');
+  expect(request.file.size).toBe(file.size);
+
+  request.answer(201, { tab: { id: '1' }, audioRemoved: false });
+  expect(await outcome).toEqual({ value: { tab: { id: '1' }, audioRemoved: false } });
+});
+
+test('an upload reports how much of the file has been sent', () => {
+  const onProgress = vi.fn();
+  const { request } = startUpload({ onProgress });
+
+  request.progress(512, 2048);
+  request.progress(2048, 2048);
+
+  expect(onProgress.mock.calls).toEqual([
+    [512, 2048],
+    [2048, 2048],
+  ]);
+});
+
+test('a refused upload rejects with the status and the reason the API gave', async () => {
+  const { request, outcome } = startUpload();
+
+  request.answer(422, { status: 422, detail: 'The file has no music in it.' });
+
+  const { error } = (await outcome) as { error: ApiError };
+  expect(error).toBeInstanceOf(ApiError);
+  expect(error.status).toBe(422);
+  expect(error.detail).toBe('The file has no music in it.');
+});
+
+test('a 401 on an upload tells the unauthorized listeners', async () => {
+  const listener = vi.fn();
+  const unsubscribe = onUnauthorized(listener);
+  const { request, outcome } = startUpload();
+
+  request.answer(401);
+
+  expect(((await outcome) as { error: ApiError }).error.status).toBe(401);
+  expect(listener).toHaveBeenCalledTimes(1);
+  unsubscribe();
+});
+
+test('an upload is sent once: a dropped connection or a server that is not ready is unreachable', async () => {
+  const dropped = startUpload();
+  dropped.request.fail();
+  expect(((await dropped.outcome) as { error: unknown }).error).toBeInstanceOf(ServerUnreachableError);
+
+  const notReady = startUpload();
+  notReady.request.answer(503);
+  expect(((await notReady.outcome) as { error: unknown }).error).toBeInstanceOf(ServerUnreachableError);
+  expect(FakeXhr.sent).toHaveLength(1);
+});
+
+test('a good status without a JSON answer is not taken for a saved file', async () => {
+  const { request, outcome } = startUpload();
+
+  request.answer(200);
+
+  expect(((await outcome) as { error: unknown }).error).toBeInstanceOf(ServerUnreachableError);
+});
+
+test('aborting an upload stops the request and rejects with the reason', async () => {
+  const controller = new AbortController();
+  const { request, outcome } = startUpload({ signal: controller.signal });
+  const stopped = vi.spyOn(request, 'abort');
+
+  controller.abort(new Error('left the screen'));
+
+  expect(stopped).toHaveBeenCalledTimes(1);
+  expect(await outcome).toEqual({ error: new Error('left the screen') });
+});
+
+test('an upload with an already aborted signal sends nothing', async () => {
+  const controller = new AbortController();
+  controller.abort(new Error('left the screen'));
+  const { request, outcome } = startUpload({ signal: controller.signal });
+
+  expect(request).toBeUndefined();
+  expect(await outcome).toEqual({ error: new Error('left the screen') });
 });

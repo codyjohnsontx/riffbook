@@ -1,0 +1,680 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from '../app/api.ts';
+import { App } from '../app/App.tsx';
+import { FakeXhr } from '../fake-xhr.ts';
+import { MAX_FILE_BYTES } from './tabs.ts';
+import type { Tab } from './tabs.ts';
+
+// The API is mocked at fetch, and at XMLHttpRequest for uploads. Each test
+// says how it answers, by method and path, in the shapes the library API uses.
+type Answer = (init?: RequestInit) => Response | Promise<Response>;
+let answers: Record<string, Answer>;
+const fetchMock = vi.fn<typeof fetch>(async (input, init) => answers[`${init?.method ?? 'GET'} ${String(input)}`](init));
+
+const json = (status: number, body: unknown): Answer => () =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const status = (code: number): Answer => () => new Response(null, { status: code });
+/** A refusal as the API writes it: problem details, with the reason in `detail`. */
+const problem = (code: number, detail: string): Answer => () =>
+  new Response(JSON.stringify({ type: 'about:blank', title: 'Problem', status: code, detail }), {
+    status: code,
+    headers: { 'Content-Type': 'application/problem+json' },
+  });
+const dropped: Answer = () => Promise.reject(new TypeError('Failed to fetch'));
+
+/** A tab as GET /api/tabs sends it, with every field of the API's reply. */
+function tab(fields: Partial<Tab> & { id: string; title: string }) {
+  return {
+    artist: null,
+    instruments: 'Guitar',
+    tunings: 'Standard',
+    sourceFormat: 'gp5',
+    isDraft: false,
+    derivedFromTabId: null,
+    createdAtUtc: '2026-12-01T10:00:00.123456Z',
+    updatedAtUtc: '2026-12-01T10:00:00.123456Z',
+    lastPlayedAtUtc: null,
+    ...fields,
+  };
+}
+
+const walk = tab({
+  id: '019b4f0e-0000-7000-8000-000000000001',
+  title: 'Two Bar Walk',
+  artist: 'Riffbook Tests',
+  instruments: 'Guitar, Bass',
+  tunings: 'Dropped D, Standard',
+});
+const strum = tab({
+  id: '019b4f0e-0000-7000-8000-000000000002',
+  title: 'Island Strum',
+  artist: 'Señor Uke',
+  instruments: 'Ukulele',
+  tunings: 'G C E A',
+  sourceFormat: 'musicxml',
+  isDraft: true,
+  lastPlayedAtUtc: '2020-03-12T18:30:00Z',
+});
+const scale = tab({
+  id: '019b4f0e-0000-7000-8000-000000000003',
+  title: 'Slow Scale',
+  instruments: 'Piano',
+  tunings: '',
+  sourceFormat: 'gp',
+});
+
+function renderAt(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
+/** Opens the library with these tabs and waits for the list. */
+async function openLibrary(tabs: unknown[] = [walk, strum, scale], path = '/') {
+  answers['GET /api/tabs'] = json(200, tabs);
+  renderAt(path);
+  await screen.findByText(tabs.length === 1 ? '1 tab' : `${tabs.length} tabs`);
+}
+
+/** The titles in the list, top to bottom. */
+function titles() {
+  const list = screen.queryByRole('list', { name: 'Tabs' });
+  return list ? within(list).getAllByRole('link').map((link) => link.textContent) : [];
+}
+const row = (title: string) => within(screen.getByRole('link', { name: title }).closest('li')!);
+const search = (text: string) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search tabs' }), { target: { value: text } });
+const key = (name: string) => screen.getByRole('button', { name });
+const press = (name: string) => fireEvent.click(key(name));
+const calls = (method: string) => fetchMock.mock.calls.filter(([, init]) => (init?.method ?? 'GET') === method);
+
+function pickFiles(...files: File[]) {
+  fireEvent.change(screen.getByLabelText('Files to import'), { target: { files } });
+}
+const file = (name: string, size = 4) => new File([new Uint8Array(size)], name);
+
+beforeEach(() => {
+  answers = { 'GET /api/me': json(200, { email: 'player@example.com' }) };
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('XMLHttpRequest', FakeXhr);
+  FakeXhr.reset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  fetchMock.mockClear();
+});
+
+// ---- The list
+
+test('each row shows the title, instruments, tunings, format, last played and a draft mark', async () => {
+  await openLibrary();
+
+  expect(titles()).toEqual(['Two Bar Walk', 'Island Strum', 'Slow Scale']);
+  expect(screen.getByRole('link', { name: 'Two Bar Walk' }).getAttribute('href')).toBe(`/tabs/${walk.id}`);
+  expect(row('Two Bar Walk').getByText('Guitar, Bass · Dropped D, Standard')).toBeDefined();
+  expect(row('Two Bar Walk').getByText('GP5 · Not played yet')).toBeDefined();
+  expect(row('Two Bar Walk').queryByText(/Draft/)).toBeNull();
+
+  expect(row('Island Strum').getByText('Ukulele · G C E A')).toBeDefined();
+  expect(row('Island Strum').getByText(/MusicXML · Played Mar 2020/)).toBeDefined();
+  expect(row('Island Strum').getByText(/Draft/)).toBeDefined();
+
+  // A tab without a fretted instrument has no tuning to show.
+  expect(row('Slow Scale').getByText('Piano')).toBeDefined();
+  expect(row('Slow Scale').getByText('GP · Not played yet')).toBeDefined();
+});
+
+test('the row of the open tab is marked as the current page, and no other', async () => {
+  await openLibrary([walk, strum], `/tabs/${strum.id}`);
+
+  expect(screen.getByRole('link', { name: 'Island Strum' }).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('link', { name: 'Two Bar Walk' }).hasAttribute('aria-current')).toBe(false);
+});
+
+test('opening a row shows that tab, and the phone screen has a key back to the library', async () => {
+  await openLibrary();
+
+  fireEvent.click(screen.getByRole('link', { name: 'Two Bar Walk' }));
+  expect(screen.getByLabelText('Transport')).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Two Bar Walk' }).getAttribute('aria-current')).toBe('page');
+
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Back' })).getByRole('link', { name: 'Library' }));
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+  expect(titles()).toHaveLength(3);
+});
+
+test('an empty library says so and points at Import', async () => {
+  await openLibrary([]);
+
+  expect(screen.getByText('No tabs yet.')).toBeDefined();
+  expect(screen.getByText('Import a Guitar Pro, MusicXML or alphaTex file to start.')).toBeDefined();
+  expect(screen.queryByRole('list', { name: 'Tabs' })).toBeNull();
+});
+
+test('a long title is kept whole in the link, for the layout to cut', async () => {
+  const long = 'An etude for seven string guitar in an unusual tuning '.repeat(4).trim().slice(0, 200);
+  await openLibrary([tab({ id: 'long', title: long })]);
+
+  expect(screen.getByRole('link', { name: long })).toBeDefined();
+  expect(key(`Rename or delete ${long}`)).toBeDefined();
+});
+
+test('500 tabs are all listed, and a search narrows them', async () => {
+  const many = Array.from({ length: 500 }, (_, i) => tab({ id: `id-${i}`, title: `Exercise ${i + 1}` }));
+  await openLibrary(many);
+
+  expect(titles()).toHaveLength(500);
+
+  search('exercise 49');
+  expect(titles()).toHaveLength(15);
+  search('exercise 499');
+  expect(titles()).toEqual(['Exercise 499']);
+  expect(screen.getByText('1 of 500 tabs')).toBeDefined();
+});
+
+// ---- Search and the instrument filter
+
+test('search finds words in the title or the artist, whatever their case or accents', async () => {
+  await openLibrary();
+
+  search('WALK two');
+  expect(titles()).toEqual(['Two Bar Walk']);
+  expect(screen.getByText('1 of 3 tabs')).toBeDefined();
+
+  search('senor');
+  expect(titles()).toEqual(['Island Strum']);
+
+  search('  ');
+  expect(titles()).toHaveLength(3);
+});
+
+test('a search with no result says so, and Show all tabs brings the list back', async () => {
+  await openLibrary();
+  press('Bass');
+  search('polka');
+
+  expect(screen.getByText('No tabs match.')).toBeDefined();
+  expect(screen.getByText('0 of 3 tabs')).toBeDefined();
+  expect(titles()).toEqual([]);
+
+  press('Show all tabs');
+  expect(titles()).toHaveLength(3);
+  expect((screen.getByRole('searchbox', { name: 'Search tabs' }) as HTMLInputElement).value).toBe('');
+  expect(key('All').getAttribute('aria-pressed')).toBe('true');
+});
+
+test('the instrument filter offers All, Guitar, Bass and Ukulele, one lit at a time', async () => {
+  await openLibrary();
+  const filter = within(screen.getByRole('group', { name: 'Instrument' }));
+
+  expect(filter.getAllByRole('button').map((button) => button.textContent)).toEqual(['All', 'Guitar', 'Bass', 'Ukulele']);
+  expect(key('All').getAttribute('aria-pressed')).toBe('true');
+
+  press('Ukulele');
+  expect(titles()).toEqual(['Island Strum']);
+  expect(key('Ukulele').getAttribute('aria-pressed')).toBe('true');
+  expect(key('All').getAttribute('aria-pressed')).toBe('false');
+
+  // A tab for two instruments shows under both.
+  press('Bass');
+  expect(titles()).toEqual(['Two Bar Walk']);
+  press('Guitar');
+  expect(titles()).toEqual(['Two Bar Walk']);
+
+  // The piano tab has none of the three, so only All lists it.
+  press('All');
+  expect(titles()).toEqual(['Two Bar Walk', 'Island Strum', 'Slow Scale']);
+});
+
+test('the filter and the search narrow the list together', async () => {
+  await openLibrary([walk, strum, tab({ id: 'w2', title: 'Walking Uke', instruments: 'Ukulele' })]);
+
+  search('walk');
+  expect(titles()).toEqual(['Two Bar Walk', 'Walking Uke']);
+  press('Ukulele');
+  expect(titles()).toEqual(['Walking Uke']);
+});
+
+// ---- Slow server, failed requests and a lost sign-in
+
+test('a slow server shows the list as loading, then "Waking the server", then the tabs', async () => {
+  vi.useFakeTimers();
+  let answer!: (response: Response) => void;
+  answers['GET /api/tabs'] = () => new Promise((resolve) => (answer = resolve));
+  renderAt('/');
+  await act(() => vi.advanceTimersByTimeAsync(0));
+
+  expect(screen.getByText('Loading your tabs.')).toBeDefined();
+  expect((key('Import') as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole('status').textContent).toBe('');
+
+  await act(() => vi.advanceTimersByTimeAsync(SLOW_AFTER_MS));
+  expect(screen.getByRole('status').textContent).toBe('Waking the server. This can take about a minute.');
+
+  await act(async () => answer(await json(200, [walk])()));
+  expect(titles()).toEqual(['Two Bar Walk']);
+  expect(screen.getByRole('status').textContent).toBe('');
+  expect((key('Import') as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('a library that cannot be loaded says so, and Try again loads it', async () => {
+  answers['GET /api/tabs'] = status(500);
+  renderAt('/');
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Riffbook could not load your tabs.');
+  expect((key('Import') as HTMLButtonElement).disabled).toBe(true);
+
+  answers['GET /api/tabs'] = json(200, [walk]);
+  press('Try again');
+  expect(await screen.findByRole('link', { name: 'Two Bar Walk' })).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('a server that never wakes ends as a failed load, not an empty library', async () => {
+  vi.useFakeTimers();
+  answers['GET /api/tabs'] = status(503);
+  renderAt('/');
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByRole('status').textContent).toMatch(/^Waking the server/);
+
+  await act(() => vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS));
+
+  expect(screen.getByRole('alert').textContent).toBe('Riffbook could not load your tabs.');
+  expect(screen.queryByText('No tabs yet.')).toBeNull();
+});
+
+test('an answer that is not a list of tabs counts as a failed load', async () => {
+  answers['GET /api/tabs'] = json(200, [{ id: 'x', title: 'Half a tab' }]);
+  renderAt('/');
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Riffbook could not load your tabs.');
+});
+
+test('a lost sign-in while loading the library goes to the sign-in screen', async () => {
+  answers['GET /api/tabs'] = status(401);
+  renderAt('/');
+
+  expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeDefined();
+  expect(screen.queryByRole('complementary', { name: 'Library' })).toBeNull();
+});
+
+// ---- Rename
+
+test('the row key opens a rename form on the title, and Save sends the new title', async () => {
+  await openLibrary();
+  answers[`PATCH /api/tabs/${walk.id}`] = json(200, { ...walk, title: 'Three Bar Walk' });
+
+  press('Rename or delete Two Bar Walk');
+  const field = screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement;
+  expect(field.value).toBe('Two Bar Walk');
+  expect(document.activeElement).toBe(field);
+
+  fireEvent.change(field, { target: { value: '  Three Bar Walk ' } });
+  press('Save');
+
+  expect(await screen.findByRole('link', { name: 'Three Bar Walk' })).toBeDefined();
+  expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
+  expect(titles()).toEqual(['Three Bar Walk', 'Island Strum', 'Slow Scale']);
+  expect(document.activeElement).toBe(key('Rename or delete Three Bar Walk'));
+
+  const [[path, init]] = calls('PATCH');
+  expect(path).toBe(`/api/tabs/${walk.id}`);
+  expect(init?.body).toBe('{"title":"Three Bar Walk"}');
+  expect(new Headers(init?.headers).get('X-Riffbook')).toBe('1');
+});
+
+test('Enter in the title field saves, like the Save key', async () => {
+  await openLibrary();
+  answers[`PATCH /api/tabs/${walk.id}`] = json(200, { ...walk, title: 'Walk' });
+
+  press('Rename or delete Two Bar Walk');
+  const field = screen.getByRole('textbox', { name: 'Title' });
+  fireEvent.change(field, { target: { value: 'Walk' } });
+  fireEvent.submit(field.closest('form')!);
+
+  expect(await screen.findByRole('link', { name: 'Walk' })).toBeDefined();
+});
+
+test('Cancel and Escape leave the title as it was and send nothing', async () => {
+  await openLibrary();
+
+  press('Rename or delete Two Bar Walk');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Something else' } });
+  press('Cancel');
+  expect(screen.getByRole('link', { name: 'Two Bar Walk' })).toBeDefined();
+  expect(document.activeElement).toBe(key('Rename or delete Two Bar Walk'));
+
+  press('Rename or delete Two Bar Walk');
+  const field = screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement;
+  expect(field.value).toBe('Two Bar Walk');
+  fireEvent.keyDown(field, { key: 'Escape' });
+  expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
+
+  expect(calls('PATCH')).toHaveLength(0);
+});
+
+test('an empty title is refused before it is sent, and an unchanged one just closes the form', async () => {
+  await openLibrary();
+
+  press('Rename or delete Two Bar Walk');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: '   ' } });
+  press('Save');
+  expect(screen.getByRole('alert').textContent).toBe('The title cannot be empty.');
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Two Bar Walk' } });
+  press('Save');
+  expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
+  expect(calls('PATCH')).toHaveLength(0);
+});
+
+test('a rename the API refuses shows its reason and keeps the form open', async () => {
+  await openLibrary();
+  answers[`PATCH /api/tabs/${walk.id}`] = problem(400, 'The title and the artist can have at most 200 characters.');
+
+  press('Rename or delete Two Bar Walk');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Longer' } });
+  press('Save');
+
+  expect((await screen.findByRole('alert')).textContent).toBe('The title and the artist can have at most 200 characters.');
+  expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('Longer');
+  expect((key('Save') as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('a rename that fails without a reason says so and can be tried again', async () => {
+  await openLibrary();
+  answers[`PATCH /api/tabs/${walk.id}`] = dropped;
+
+  press('Rename or delete Two Bar Walk');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Walk' } });
+  press('Save');
+  expect((await screen.findByRole('alert')).textContent).toBe('Riffbook could not rename the tab. Try again.');
+
+  answers[`PATCH /api/tabs/${walk.id}`] = json(200, { ...walk, title: 'Walk' });
+  press('Save');
+  expect(await screen.findByRole('link', { name: 'Walk' })).toBeDefined();
+});
+
+test('a lost sign-in while renaming goes to the sign-in screen', async () => {
+  await openLibrary();
+  answers[`PATCH /api/tabs/${walk.id}`] = status(401);
+
+  press('Rename or delete Two Bar Walk');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Walk' } });
+  press('Save');
+
+  expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeDefined();
+});
+
+// ---- Delete
+
+test('Delete asks first, says it cannot be undone, and Keep deletes nothing', async () => {
+  await openLibrary();
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+
+  const question = screen.getByRole('alertdialog', { name: 'Delete “Two Bar Walk”?' });
+  expect(question.textContent).toContain('This cannot be undone.');
+  expect(document.activeElement).toBe(key('Keep'));
+  expect(calls('DELETE')).toHaveLength(0);
+
+  press('Keep');
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(titles()).toHaveLength(3);
+  expect(document.activeElement).toBe(key('Rename or delete Two Bar Walk'));
+  expect(calls('DELETE')).toHaveLength(0);
+});
+
+test('confirming deletes the tab on the API and takes its row away', async () => {
+  await openLibrary();
+  answers[`DELETE /api/tabs/${walk.id}`] = status(204);
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+
+  expect(await screen.findByText('2 tabs')).toBeDefined();
+  expect(titles()).toEqual(['Island Strum', 'Slow Scale']);
+  // The keyboard moves on to the row that took its place.
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Island Strum' }));
+
+  const [[path, init]] = calls('DELETE');
+  expect(path).toBe(`/api/tabs/${walk.id}`);
+  expect(new Headers(init?.headers).get('X-Riffbook')).toBe('1');
+});
+
+test('deleting the last tab leaves the empty library, with the keyboard in the search box', async () => {
+  await openLibrary([walk]);
+  answers[`DELETE /api/tabs/${walk.id}`] = status(204);
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+
+  expect(await screen.findByText('No tabs yet.')).toBeDefined();
+  expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search tabs' }));
+});
+
+test('deleting the open tab closes it', async () => {
+  await openLibrary([walk, strum], `/tabs/${walk.id}`);
+  answers[`DELETE /api/tabs/${walk.id}`] = status(204);
+  expect(screen.getByLabelText('Transport')).toBeDefined();
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+
+  expect(await screen.findByText('1 tab')).toBeDefined();
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+});
+
+test('a delete that fails says so and keeps the row', async () => {
+  await openLibrary();
+  answers[`DELETE /api/tabs/${walk.id}`] = status(500);
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Riffbook could not delete the tab. Try again.');
+  expect(screen.getByRole('alertdialog', { name: 'Delete “Two Bar Walk”?' })).toBeDefined();
+
+  press('Keep');
+  expect(titles()).toHaveLength(3);
+});
+
+test('a tab that is already gone on the API counts as deleted', async () => {
+  await openLibrary();
+  answers[`DELETE /api/tabs/${walk.id}`] = problem(404, 'There is no such tab.');
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+
+  expect(await screen.findByText('2 tabs')).toBeDefined();
+  expect(titles()).toEqual(['Island Strum', 'Slow Scale']);
+});
+
+// ---- Import
+
+test('Import opens the file picker, which takes several files of any kind', async () => {
+  await openLibrary();
+  const picker = screen.getByLabelText('Files to import') as HTMLInputElement;
+  const opened = vi.spyOn(picker, 'click');
+
+  press('Import');
+
+  expect(opened).toHaveBeenCalledTimes(1);
+  expect(picker.type).toBe('file');
+  expect(picker.multiple).toBe(true);
+});
+
+test('an imported file is sent to the API with progress, then listed first', async () => {
+  await openLibrary();
+  search('walk');
+  const riff = file('new-riff.gp5', 2048);
+
+  pickFiles(riff);
+
+  const [request] = FakeXhr.sent;
+  expect(request.method).toBe('POST');
+  expect(request.path).toBe('/api/tabs');
+  expect(request.headers.get('X-Riffbook')).toBe('1');
+  expect(request.file.name).toBe('new-riff.gp5');
+  expect(request.file.size).toBe(2048);
+  expect(screen.getByText('Sending', { exact: false }).textContent).toBe('Sending new-riff.gp5');
+  expect(screen.getByText('0% sent')).toBeDefined();
+  expect((key('Import') as HTMLButtonElement).disabled).toBe(true);
+
+  act(() => request.progress(512, 2048));
+  const bar = screen.getByRole('progressbar', { name: 'Import of new-riff.gp5' }) as HTMLProgressElement;
+  expect(bar.value).toBe(0.25);
+  expect(screen.getByText('25% sent')).toBeDefined();
+
+  // All sent: the wait is now for the API to read the file, which has no known length.
+  act(() => request.progress(2048, 2048));
+  expect(screen.getByText('Reading', { exact: false }).textContent).toBe('Reading new-riff.gp5');
+  expect(screen.getByText('Waiting for the server')).toBeDefined();
+  expect(bar.hasAttribute('value')).toBe(false);
+
+  const saved = tab({ id: 'new', title: 'New Riff' });
+  await act(async () => request.answer(201, { tab: saved, audioRemoved: false }));
+
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.getByText('new-riff.gp5').parentElement!.textContent).toBe('new-riff.gp5Imported.');
+  // The search that was hiding other rows is cleared, so the new tab shows, first.
+  expect(titles()).toEqual(['New Riff', 'Two Bar Walk', 'Island Strum', 'Slow Scale']);
+  expect(screen.getByText('4 tabs')).toBeDefined();
+  expect((key('Import') as HTMLButtonElement).disabled).toBe(false);
+
+  press('Close');
+  expect(screen.queryByText('new-riff.gp5')).toBeNull();
+});
+
+test('a Guitar Pro file with audio is imported, and the person is told the audio was not saved', async () => {
+  await openLibrary();
+
+  pickFiles(file('with-backing.gp'));
+  await act(async () => FakeXhr.sent[0].answer(201, { tab: tab({ id: 'new', title: 'With Backing' }), audioRemoved: true }));
+
+  expect(screen.getByText('Imported. The audio in the file was not saved.')).toBeDefined();
+  expect(screen.getByRole('link', { name: 'With Backing' })).toBeDefined();
+});
+
+test('a file the API refuses shows the reason the API gave', async () => {
+  await openLibrary();
+
+  pickFiles(file('lyrics.txt'));
+  await act(async () =>
+    FakeXhr.sent[0].answer(422, {
+      status: 422,
+      detail: 'Riffbook reads .gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl and .alphatex files.',
+    }),
+  );
+
+  expect(screen.getByRole('alert').textContent).toBe(
+    'lyrics.txtRiffbook reads .gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl and .alphatex files.',
+  );
+  expect(titles()).toHaveLength(3);
+});
+
+test('a file over 10 MB is refused with the limit, without being sent', async () => {
+  await openLibrary();
+
+  pickFiles(file('whole-album.gp', MAX_FILE_BYTES + 1));
+
+  expect((await screen.findByRole('alert')).textContent).toBe('whole-album.gpThe file is larger than 10 MB.');
+  expect(FakeXhr.sent).toHaveLength(0);
+});
+
+test('a file of exactly 10 MB is sent, and the limit the API or a gateway gives is shown', async () => {
+  await openLibrary();
+
+  pickFiles(file('just-fits.gp', MAX_FILE_BYTES), file('behind-a-gateway.gp'));
+  await act(async () => FakeXhr.sent[0].answer(413, { status: 413, detail: 'The file is larger than 10 MB without its audio.' }));
+  // A gateway in front of the API refuses with a bare 413.
+  await act(async () => FakeXhr.sent[1].answer(413));
+
+  expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+    'just-fits.gpThe file is larger than 10 MB without its audio.',
+    'behind-a-gateway.gpThe file is larger than 10 MB.',
+  ]);
+});
+
+test('several files are imported one after the other, each with its own result', async () => {
+  await openLibrary();
+
+  pickFiles(file('first.gp5'), file('broken.gp5'), file('third.musicxml'));
+
+  expect(FakeXhr.sent).toHaveLength(1);
+  expect(screen.getByText('0% sent, file 1 of 3')).toBeDefined();
+  await act(async () => FakeXhr.sent[0].answer(201, { tab: tab({ id: 'n1', title: 'First' }), audioRemoved: false }));
+
+  expect(FakeXhr.sent).toHaveLength(2);
+  expect(screen.getByText('0% sent, file 2 of 3')).toBeDefined();
+  expect(screen.getByText('first.gp5')).toBeDefined();
+  await act(async () =>
+    FakeXhr.sent[1].answer(422, { status: 422, detail: 'The file is damaged or is not a tab Riffbook can read.' }),
+  );
+
+  expect(FakeXhr.sent[2].file.name).toBe('third.musicxml');
+  await act(async () => FakeXhr.sent[2].answer(201, { tab: tab({ id: 'n3', title: 'Third' }), audioRemoved: false }));
+
+  expect(titles()).toEqual(['Third', 'First', 'Two Bar Walk', 'Island Strum', 'Slow Scale']);
+  expect(screen.getByRole('alert').textContent).toBe('broken.gp5The file is damaged or is not a tab Riffbook can read.');
+  expect(screen.queryByRole('progressbar')).toBeNull();
+});
+
+test('an import the server never answers says so', async () => {
+  await openLibrary();
+
+  pickFiles(file('first.gp5'), file('second.gp5'));
+  await act(async () => FakeXhr.sent[0].fail());
+  await act(async () => FakeXhr.sent[1].answer(502));
+
+  expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+    'first.gp5The server did not answer. Try again.',
+    'second.gp5The server did not answer. Try again.',
+  ]);
+});
+
+test('an import that fails without a reason, or answers with something else than a tab, says so', async () => {
+  await openLibrary();
+
+  pickFiles(file('first.gp5'), file('second.gp5'));
+  await act(async () => FakeXhr.sent[0].answer(500));
+  await act(async () => FakeXhr.sent[1].answer(201, { saved: true }));
+
+  expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+    'first.gp5Riffbook could not import this file.',
+    'second.gp5Riffbook could not import this file.',
+  ]);
+  expect(titles()).toHaveLength(3);
+});
+
+test('a lost sign-in while importing goes to the sign-in screen and sends no more files', async () => {
+  await openLibrary();
+
+  pickFiles(file('first.gp5'), file('second.gp5'));
+  await act(async () => FakeXhr.sent[0].answer(401));
+
+  expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeDefined();
+  expect(FakeXhr.sent).toHaveLength(1);
+});
+
+test('leaving the library stops the upload under way', async () => {
+  await openLibrary();
+  answers['POST /api/auth/logout'] = status(204);
+
+  pickFiles(file('first.gp5'));
+  const stopped = vi.spyOn(FakeXhr.sent[0], 'abort');
+  press('Sign out');
+
+  expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeDefined();
+  expect(stopped).toHaveBeenCalledTimes(1);
+});

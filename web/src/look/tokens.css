@@ -86,10 +86,18 @@
   --narrow-plate: 460px;
   --narrow-plate-pad: 40px;
   --window-min: 160px;
+  --dim: 0.45;
   --key-height: 48px;
   --key-pad: 4px;
   --key-cap-pad: 14px;
   --key-radius: 5px;
+  --soft-key-height: 44px;
+  --more-dots: 22px;
+  --field-rim: 3px;
+  --field-height: calc(var(--key-height) - 2 * var(--field-rim));
+  --bar-height: 10px;
+  --row-pad: 12px;
+  --row-gap: 4px;
   --knob: 60px;
   --knob-scale: 10px;
   --readout-height: 34px;

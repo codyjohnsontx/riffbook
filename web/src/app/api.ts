@@ -14,11 +14,14 @@ const NOT_READY = new Set([502, 503, 504]);
 /** The API answered with an error status. */
 export class ApiError extends Error {
   readonly status: number;
+  /** The API's own reason, written for the person, when it gave one. */
+  readonly detail?: string;
 
-  constructor(status: number) {
+  constructor(status: number, detail?: string) {
     super(`The API answered with status ${status}`);
     this.name = 'ApiError';
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -101,14 +104,24 @@ function wait(ms: number, signal: AbortSignal) {
   });
 }
 
+/** The `detail` of a problem details answer, which is how the API explains a refusal. */
+function reasonIn(answer: unknown) {
+  const detail = typeof answer === 'object' && answer !== null ? (answer as { detail?: unknown }).detail : undefined;
+  return typeof detail === 'string' && detail !== '' ? detail : undefined;
+}
+
 async function readAnswer(response: Response, caller?: AbortSignal): Promise<unknown> {
   if (response.status === 401) {
     unauthorizedListeners.forEach((listener) => listener());
   }
-  if (!response.ok) {
-    throw new ApiError(response.status);
-  }
   const type = response.headers.get('Content-Type') ?? '';
+  if (!response.ok) {
+    const answer: unknown = type.includes('json') ? await response.json().catch(() => undefined) : undefined;
+    if (caller?.aborted) {
+      throw caller.reason;
+    }
+    throw new ApiError(response.status, reasonIn(answer));
+  }
   if (!type.includes('json')) {
     return undefined;
   }
@@ -186,4 +199,67 @@ export async function api(path: string, options: ApiOptions = {}): Promise<unkno
     caller?.removeEventListener('abort', abort);
     slow.done();
   }
+}
+
+export type UploadOptions = {
+  /** Called as the file leaves the device, with the bytes sent so far and the bytes to send. */
+  onProgress?: (sent: number, total: number) => void;
+  signal?: AbortSignal;
+};
+
+/**
+ * Posts one file as multipart and returns the parsed JSON answer. It is sent
+ * once, like any other change. This uses XMLHttpRequest because fetch cannot
+ * report how much of a request body has been sent.
+ */
+export function upload(path: string, file: File, options: UploadOptions = {}): Promise<unknown> {
+  const { onProgress, signal } = options;
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const request = new XMLHttpRequest();
+    const abort = () => request.abort();
+    const settle = (finish: () => void) => {
+      signal?.removeEventListener('abort', abort);
+      finish();
+    };
+
+    request.open('POST', path);
+    request.setRequestHeader('Accept', 'application/json');
+    request.setRequestHeader('X-Riffbook', '1');
+    request.upload.onprogress = (event) => onProgress?.(event.loaded, event.total);
+    request.onerror = () => settle(() => reject(new ServerUnreachableError()));
+    request.onabort = () => settle(() => reject(signal?.reason));
+    request.onload = () =>
+      settle(() => {
+        const { status } = request;
+        if (NOT_READY.has(status)) {
+          reject(new ServerUnreachableError());
+          return;
+        }
+        if (status === 401) {
+          unauthorizedListeners.forEach((listener) => listener());
+        }
+        let answer: unknown;
+        try {
+          answer = JSON.parse(request.responseText);
+        } catch {
+          // No JSON body. Fine after an error status, and not an answer after a good one.
+        }
+        if (status < 200 || status > 299) {
+          reject(new ApiError(status, reasonIn(answer)));
+        } else if (answer === undefined) {
+          reject(new ServerUnreachableError());
+        } else {
+          resolve(answer);
+        }
+      });
+    signal?.addEventListener('abort', abort);
+
+    const form = new FormData();
+    form.append('file', file, file.name);
+    request.send(form);
+  });
 }

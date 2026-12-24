@@ -15,6 +15,8 @@ const signedIn: Answer = () =>
     headers: { 'Content-Type': 'application/json' },
   });
 const status = (code: number): Answer => () => new Response(null, { status: code });
+const emptyLibrary: Answer = () =>
+  new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 function renderAt(path: string) {
   render(
@@ -25,7 +27,8 @@ function renderAt(path: string) {
 }
 
 beforeEach(() => {
-  answers = {};
+  // The signed-in frame loads the library; Library.test.tsx covers what it shows.
+  answers = { '/api/tabs': emptyLibrary };
   vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -119,7 +122,7 @@ test('the session is asked for again while the server is not ready', async () =>
   answers['/api/me'] = signedIn;
   await act(() => vi.advanceTimersByTimeAsync(RETRY_EVERY_MS));
   expect(screen.getByRole('complementary', { name: 'Library' })).toBeDefined();
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock.mock.calls.filter(([input]) => input === '/api/me')).toHaveLength(2);
 });
 
 test('a server that never wakes leaves a Try again button that reloads the session', async () => {

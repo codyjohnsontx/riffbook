@@ -44,6 +44,11 @@ output {
   text-transform: inherit;
 }
 
+:disabled {
+  opacity: var(--dim);
+  cursor: default;
+}
+
 :focus-visible {
   outline: var(--focus-width) solid var(--engrave);
   outline-offset: var(--focus-gap);
@@ -174,7 +179,8 @@ output {
   white-space: nowrap;
 }
 
-.key:hover .key-cap {
+.key:hover:enabled .key-cap,
+a.key:hover .key-cap {
   color: var(--lit);
 }
 
@@ -182,4 +188,107 @@ output {
   background: var(--lit);
   box-shadow: var(--lit-edge);
   color: var(--lit-legend);
+}
+
+/* ---- Soft key: a key shown in a glass window, a word in a thin lit frame. */
+.soft-key {
+  flex: none;
+  min-height: var(--soft-key-height);
+  padding: 0 var(--gap-small);
+  border: 1px solid var(--glass-legend);
+  border-radius: var(--key-radius);
+  background: none;
+  color: var(--lamp);
+  cursor: pointer;
+}
+
+/* Three dots, for a soft key that opens more to do. Give the key a `label`. */
+.more-dots {
+  display: block;
+  width: var(--more-dots);
+  height: calc(var(--more-dots) / 5);
+  background: radial-gradient(circle closest-side, currentColor 96%, transparent) 0 0 / calc(100% / 3) 100% repeat-x;
+}
+
+.soft-key:hover:enabled {
+  border-color: var(--lamp);
+  text-shadow: var(--lamp-glow);
+}
+
+/* ---- Field: a place to type, itself a small glass window. */
+.field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: var(--field-height);
+  margin: var(--field-rim);
+  padding: 0 var(--gap-small);
+  border: 0;
+  border-radius: var(--glass-radius);
+  background: var(--glass);
+  box-shadow: var(--glass-edge-small);
+  color: var(--lamp);
+}
+
+.field::placeholder {
+  color: var(--glass-legend);
+  opacity: 1;
+}
+
+/* A field in a window has no rim of its own, only a line round it. */
+.glass .field {
+  height: var(--soft-key-height);
+  margin: 0;
+  border: 1px solid var(--glass-legend);
+  box-shadow: none;
+}
+
+/* ---- Progress bar: a lamp-coloured bar filling a dark slot. */
+progress {
+  display: block;
+  width: 100%;
+  height: var(--bar-height);
+  appearance: none;
+  border: 1px solid var(--glass-legend);
+  border-radius: var(--bar-height);
+  background: var(--glass);
+  overflow: hidden;
+}
+
+progress::-webkit-progress-bar {
+  background: var(--glass);
+}
+
+progress::-webkit-progress-value {
+  background: var(--lamp);
+}
+
+progress::-moz-progress-bar {
+  background: var(--lamp);
+}
+
+/* No value yet: the whole bar pulses while the length of the work is unknown. */
+progress:indeterminate {
+  background: var(--lamp);
+  animation: bar-wait 1.2s ease-in-out infinite alternate;
+}
+
+progress:indeterminate::-webkit-progress-bar {
+  background: var(--lamp);
+}
+
+@keyframes bar-wait {
+  from {
+    opacity: var(--dim);
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress:indeterminate {
+    animation: none;
+  }
 }

@@ -81,9 +81,20 @@
   flex: 1;
 }
 
-.sidebar-body,
 .tab-view > .glass {
   min-height: var(--window-min);
+}
+
+/*
+ * A phone shows one screen at a time: the library, or the open tab with a key
+ * back to the library. The library stays loaded behind the tab, so a search
+ * is still there on the way back.
+ */
+@media (max-width: 640px) {
+  .columns.tab-open > .sidebar,
+  .columns:not(.tab-open) > .stage {
+    display: none;
+  }
 }
 
 .account {
@@ -134,9 +145,12 @@
     min-height: 0;
   }
 
-  .sidebar-body,
   .tab-view > .glass {
     min-height: 0;
+  }
+
+  .to-library {
+    display: none;
   }
 
   .tab-view {

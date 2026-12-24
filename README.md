@@ -39,11 +39,20 @@ The app calls the API on its own origin. `npm run dev` and `npm run preview` for
 - With the API running, `GET /api/me` answers 404 and the message shows at once.
 - Without it, the proxy answers 502, and the app shows "Waking the server" and retries for 90 seconds first.
 
-`npm test` covers the sign-in screen, the signed-in layout and the shared pieces against a mocked API.
+`npm test` covers the sign-in screen, the signed-in layout, the library and the shared pieces against a mocked API.
+
+### The library
+
+Once signed in, the sidebar lists the person's tabs from `GET /api/tabs`: the title, instruments, tunings, file format, when the tab was last played, and a draft mark. Those routes are not in this branch's API yet, so here the list ends on "Riffbook could not load your tabs".
+
+- Search looks in the title and the artist. The instrument keys narrow the list to Guitar, Bass or Ukulele. Both work on the list already loaded, without another request.
+- Import sends the chosen files to `POST /api/tabs` one at a time and shows how much of each has been sent. A file the API refuses is listed with the API's own reason. A file over 10 MB is refused before it is sent.
+- The three-dot key on a row renames the tab (`PATCH /api/tabs/{id}`) or deletes it (`DELETE /api/tabs/{id}`). Delete asks first.
+- At phone width the library and the open tab are separate screens, and the tab screen has a Library key that goes back.
 
 ### The look
 
-The look is kept in `web/src/look/`. `tokens.css` is the one file that sets colours, typefaces, letter sizes and measures. The faceplate, glass display, key and knob are components beside it, and the screens use only those. To see the pieces by themselves, run `npm run dev` and open `/pieces.html`. That page is for development and is not part of `npm run build`.
+The look is kept in `web/src/look/`. `tokens.css` is the one file that sets colours, typefaces, letter sizes and measures. The faceplate, glass display, key, soft key, field and knob are components beside it, and the screens use only those. To see the pieces by themselves, run `npm run dev` and open `/pieces.html`. That page is for development and is not part of `npm run build`.
 
 ## License
 
