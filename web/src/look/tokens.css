@@ -99,17 +99,7 @@
   --turn: 0.12s;
 }
 
-/* Tablet width: a little tighter. */
-@media (max-width: 1180px) {
-  :root {
-    --cabinet-margin: 10px;
-    --plate-pad: 24px 22px 16px;
-    --gap: 12px;
-    --knob: 54px;
-  }
-}
-
-/* Phone width: tighter again. */
+/* Phone width: a little tighter. */
 @media (max-width: 640px) {
   :root {
     --cabinet-margin: 6px;

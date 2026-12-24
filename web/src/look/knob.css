@@ -82,7 +82,7 @@
   outline-offset: var(--focus-gap);
 }
 
-/* A small window beside a control that shows its value: digits, or a word. */
+/* A small window beside a control that shows its value in digits. */
 .readout {
   display: inline-grid;
   place-items: center;
@@ -98,12 +98,6 @@
   letter-spacing: 0.04em;
   text-shadow: var(--lamp-glow);
   white-space: nowrap;
-}
-
-.readout-word {
-  font-family: var(--font-legend);
-  font-size: var(--type-legend);
-  letter-spacing: var(--track-legend);
 }
 
 @media (prefers-reduced-motion: reduce) {

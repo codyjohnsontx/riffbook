@@ -11,13 +11,10 @@ import './look.css';
 import '../app/App.css';
 import './pieces-page.css';
 
-const VOICES = ['Heart', 'Bella', 'Michael', 'Fenrir', 'Emma'];
-
 function Pieces() {
   const [notes, setNotes] = useState(true);
   const [presses, setPresses] = useState(0);
   const [speed, setSpeed] = useState(80);
-  const [voice, setVoice] = useState(0);
 
   return (
     <main className="centered">
@@ -36,7 +33,6 @@ function Pieces() {
         </div>
         <div className="pieces-row">
           <Knob name="Speed %" value={speed} min={50} max={100} step={5} onChange={setSpeed} />
-          <Knob name="Voice" value={voice} min={0} max={4} onChange={setVoice} valueText={VOICES[voice]} />
         </div>
       </Faceplate>
     </main>

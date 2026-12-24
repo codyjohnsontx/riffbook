@@ -51,14 +51,6 @@ test('the dial points down-left at the lowest value, straight up halfway and dow
   expect(dialAngle(slider)).toBe('135deg');
 });
 
-test('a knob can say its value in words', () => {
-  render(<Knob name="Voice" value={3} min={0} max={4} onChange={() => {}} valueText="Fenrir" />);
-
-  const slider = screen.getByRole('slider', { name: 'Voice' });
-  expect(slider.getAttribute('aria-valuetext')).toBe('Fenrir');
-  expect(screen.getByText('Fenrir')).toBeDefined();
-});
-
 test('the value window beside a knob is not read out a second time', () => {
   render(<SpeedKnob start={80} />);
 

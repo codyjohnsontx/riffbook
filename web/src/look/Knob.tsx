@@ -10,8 +10,6 @@ type KnobProps = {
   max: number;
   step?: number;
   onChange: (value: number) => void;
-  /** Words for the value when a number alone says too little, such as "Heart". */
-  valueText?: string;
 };
 
 // The dial turns from 7 o'clock at the lowest value to 5 o'clock at the highest.
@@ -40,7 +38,7 @@ const scale = Array.from({ length: MARKS }, (_, i) => {
  * moved with the arrow keys, and read out by name and value. The window
  * beside it shows the value.
  */
-export function Knob({ name, value, min, max, step = 1, onChange, valueText }: KnobProps) {
+export function Knob({ name, value, min, max, step = 1, onChange }: KnobProps) {
   const id = useId();
   const turned = max > min ? Math.min(1, Math.max(0, (value - min) / (max - min))) : 0;
   const dial = { '--deg': `${TURN_FROM + turned * (TURN_TO - TURN_FROM)}deg` } as CSSProperties;
@@ -62,13 +60,12 @@ export function Knob({ name, value, min, max, step = 1, onChange, valueText }: K
             max={max}
             step={step}
             value={value}
-            aria-valuetext={valueText}
             onChange={(event) => onChange(Number(event.target.value))}
           />
         </div>
         {/* Hidden from screen readers: the slider already says its value. */}
-        <output className={valueText ? 'readout readout-word' : 'readout'} htmlFor={id} aria-hidden="true">
-          {valueText ?? value}
+        <output className="readout" htmlFor={id} aria-hidden="true">
+          {value}
         </output>
       </div>
       <label htmlFor={id}>{name}</label>
