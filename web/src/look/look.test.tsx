@@ -6,6 +6,7 @@ import { Faceplate } from './Faceplate.tsx';
 import { GlassDisplay } from './GlassDisplay.tsx';
 import { Knob } from './Knob.tsx';
 import { LitButton } from './LitButton.tsx';
+import { Selector } from './Selector.tsx';
 
 function SpeedKnob({ start }: { start: number }) {
   const [speed, setSpeed] = useState(start);
@@ -82,6 +83,36 @@ test('a toggle key says whether it is on', () => {
     </LitButton>,
   );
   expect(screen.getByRole('button', { name: 'Notes', pressed: false })).toBeDefined();
+});
+
+test('a disabled key cannot be pressed', () => {
+  const onClick = vi.fn();
+  render(
+    <LitButton disabled onClick={onClick}>
+      Prev bar
+    </LitButton>,
+  );
+
+  const key = screen.getByRole('button', { name: 'Prev bar' }) as HTMLButtonElement;
+  expect(key.disabled).toBe(true);
+  fireEvent.click(key);
+  expect(onClick).not.toHaveBeenCalled();
+});
+
+test('a selector is a named list that shows its choice and reports a new one', () => {
+  const onChange = vi.fn();
+  const options = [
+    { value: '0', label: 'Guitar' },
+    { value: '1', label: 'Bass' },
+  ];
+  render(<Selector name="Track" value="1" options={options} onChange={onChange} />);
+
+  const list = screen.getByRole('combobox', { name: 'Track' }) as HTMLSelectElement;
+  expect(list.value).toBe('1');
+  expect([...list.options].map((option) => option.textContent)).toEqual(['Guitar', 'Bass']);
+
+  fireEvent.change(list, { target: { value: '0' } });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('0');
 });
 
 test('a key with an address is a link to it', () => {

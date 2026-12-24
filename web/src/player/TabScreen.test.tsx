@@ -1,0 +1,356 @@
+import * as alphaTab from '@coderline/alphatab';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { App } from '../app/App.tsx';
+import type { Sheet } from './engine.ts';
+import { longStudy } from './fixtures/long-study.ts';
+import porchSteps from './fixtures/porch-steps.alphatex?raw';
+
+alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
+
+// alphaTab cannot draw in the test environment, so the sheet is a stand-in
+// that records what it was asked for. Reading the file is alphaTab's own.
+const sheet = {
+  showTrack: vi.fn<Sheet['showTrack']>(),
+  // Every bar is 100 wide and 80 high, four to a line.
+  barRect: vi.fn<Sheet['barRect']>((bar) => ({
+    x: (bar % 4) * 100,
+    y: Math.floor(bar / 4) * 80,
+    width: 100,
+    height: 80,
+  })),
+  barAt: vi.fn<Sheet['barAt']>((x, y) => Math.floor(y / 80) * 4 + Math.floor(x / 100)),
+  destroy: vi.fn<Sheet['destroy']>(),
+};
+const createSheet = vi.hoisted(() => vi.fn());
+vi.mock('./engine.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./engine.ts')>()),
+  createSheet,
+}));
+
+const TAB = '/api/tabs/0198c1f2-7a10-7c3e-9d55-2f6f8f1f2a01';
+const CONTENT = `${TAB}/content`;
+
+type Answer = () => Response | Promise<Response>;
+let answers: Record<string, Answer>;
+const fetchMock = vi.fn<typeof fetch>(async (input) => answers[String(input)]());
+
+const json = (body: unknown): Answer => () =>
+  new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+const status = (code: number): Answer => () => new Response(null, { status: code });
+const file = (bytes: Uint8Array<ArrayBuffer>, format: string): Answer => () =>
+  new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'X-Tab-Format': format } });
+const text = (alphaTex: string) => new TextEncoder().encode(alphaTex);
+
+const porchTab = {
+  id: '0198c1f2-7a10-7c3e-9d55-2f6f8f1f2a01',
+  title: 'Porch Steps',
+  artist: 'Riffbook fixtures',
+  instruments: 'Guitar, Bass, Piano',
+  tunings: 'Standard',
+  sourceFormat: 'alphatex',
+};
+
+function openTab() {
+  render(
+    <MemoryRouter initialEntries={[TAB.replace('/api', '')]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
+async function openPorchSteps() {
+  answers[TAB] = json(porchTab);
+  answers[CONTENT] = file(text(porchSteps), 'alphatex');
+  openTab();
+  await screen.findByRole('heading', { name: 'Porch Steps' });
+}
+
+/** What a screen reader is given for the chosen bar. */
+function notesRead() {
+  return within(screen.getByRole('region', { name: 'Notes' }))
+    .queryAllByRole('listitem')
+    .map((item) => item.textContent);
+}
+
+const key = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+
+// The app fetches the playing screen, and alphaTab with it, when a tab opens.
+// Fetching it once up front keeps that slow first load out of the timed waits.
+beforeAll(async () => {
+  await import('./TabView.tsx');
+}, 60_000);
+
+beforeEach(() => {
+  answers = { '/api/me': json({ email: 'player@example.com' }) };
+  vi.stubGlobal('fetch', fetchMock);
+  // The stand-in reports its first drawing a moment after it is made, as alphaTab does.
+  createSheet.mockImplementation((...args: unknown[]) => {
+    queueMicrotask(args[4] as () => void);
+    return sheet;
+  });
+  Element.prototype.scrollTo = vi.fn();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+test('opening a tab loads it from the API and shows its name, its first bar and both displays', async () => {
+  await openPorchSteps();
+
+  expect(fetchMock.mock.calls.map(([input]) => input)).toEqual(['/api/me', TAB, CONTENT]);
+  expect(screen.getByText('Riffbook fixtures')).toBeDefined();
+  expect(screen.getByText('Guitar, Bass, Piano / Standard')).toBeDefined();
+  expect(screen.getByText('Bar 1 of 8')).toBeDefined();
+  expect(notesRead()).toEqual([
+    'string 6 fret 0',
+    'string 5 fret 2',
+    'string 4 fret 2',
+    'string 5 fret 2',
+    'string 6 fret 0',
+    'string 5 fret 2',
+    'string 4 fret 4',
+    'string 5 fret 2',
+  ]);
+  expect(key('Notes').getAttribute('aria-pressed')).toBe('true');
+  expect(key('Sheet').getAttribute('aria-pressed')).toBe('true');
+
+  // The sheet is asked to draw the first track of the file that was read.
+  expect(createSheet).toHaveBeenCalledTimes(1);
+  const [host, score, trackIndex] = createSheet.mock.calls[0];
+  expect(screen.getByRole('region', { name: 'Sheet' }).contains(host)).toBe(true);
+  expect(score.title).toBe('Porch Steps');
+  expect(trackIndex).toBe(0);
+});
+
+test('nothing that plays or does nothing is shown', async () => {
+  await openPorchSteps();
+
+  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+    'Sign out',
+    'Prev bar',
+    'Next bar',
+    'Notes',
+    'Sheet',
+  ]);
+  expect(screen.queryByRole('slider')).toBeNull();
+});
+
+test('the bar keys step through the bars and stop at both ends', async () => {
+  await openPorchSteps();
+  expect(key('Prev bar').disabled).toBe(true);
+
+  fireEvent.click(key('Next bar'));
+  fireEvent.click(key('Next bar'));
+  expect(screen.getByText('Bar 3 of 8')).toBeDefined();
+  expect(notesRead()[2]).toBe('string 5 muted');
+  expect(key('Prev bar').disabled).toBe(false);
+
+  fireEvent.click(key('Prev bar'));
+  expect(screen.getByText('Bar 2 of 8')).toBeDefined();
+
+  for (let i = 0; i < 10; i++) {
+    fireEvent.click(key('Next bar'));
+  }
+  expect(screen.getByText('Bar 8 of 8')).toBeDefined();
+  expect(key('Next bar').disabled).toBe(true);
+});
+
+test('the left and right arrow keys step the bar, except while a list is being used', async () => {
+  await openPorchSteps();
+
+  fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+  fireEvent.keyDown(document.body, { key: 'ArrowRight' });
+  fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+  expect(screen.getByText('Bar 2 of 8')).toBeDefined();
+
+  fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+  fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+  expect(screen.getByText('Bar 1 of 8')).toBeDefined();
+
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Track' }), { key: 'ArrowRight' });
+  fireEvent.keyDown(document.body, { key: 'ArrowRight', ctrlKey: true });
+  expect(screen.getByText('Bar 1 of 8')).toBeDefined();
+});
+
+test('an empty bar says so', async () => {
+  await openPorchSteps();
+
+  for (let i = 0; i < 3; i++) {
+    fireEvent.click(key('Next bar'));
+  }
+  expect(screen.getByText('Bar 4 of 8')).toBeDefined();
+  expect(notesRead()).toEqual([]);
+  expect(screen.getByText('No notes in this bar.')).toBeDefined();
+});
+
+test('Notes and Sheet each switch their own display, and the last one lit stays lit', async () => {
+  await openPorchSteps();
+  const sheetDisplay = screen.getByRole('region', { name: 'Sheet' });
+
+  fireEvent.click(key('Sheet'));
+  expect(key('Sheet').getAttribute('aria-pressed')).toBe('false');
+  expect(sheetDisplay.hidden).toBe(true);
+  expect(screen.getByRole('region', { name: 'Notes' })).toBeDefined();
+
+  // Notes is the only one lit now, so pressing it changes nothing.
+  fireEvent.click(key('Notes'));
+  expect(key('Notes').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('region', { name: 'Notes' })).toBeDefined();
+
+  fireEvent.click(key('Sheet'));
+  fireEvent.click(key('Notes'));
+  expect(key('Notes').getAttribute('aria-pressed')).toBe('false');
+  expect(screen.queryByRole('region', { name: 'Notes' })).toBeNull();
+  expect(sheetDisplay.hidden).toBe(false);
+
+  fireEvent.click(key('Sheet'));
+  expect(key('Sheet').getAttribute('aria-pressed')).toBe('true');
+  expect(sheetDisplay.hidden).toBe(false);
+
+  // The sheet was drawn once and kept through all of it.
+  expect(createSheet).toHaveBeenCalledTimes(1);
+  expect(sheet.destroy).not.toHaveBeenCalled();
+});
+
+test('the track picker changes both displays to another track', async () => {
+  await openPorchSteps();
+  const picker = screen.getByRole('combobox', { name: 'Track' });
+  expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['Guitar', 'Bass', 'Keys']);
+
+  fireEvent.change(picker, { target: { value: '1' } });
+  expect(sheet.showTrack).toHaveBeenCalledExactlyOnceWith(1);
+  expect(notesRead()).toEqual([
+    'string 4 fret 0',
+    'string 4 fret 0',
+    'string 4 fret 0',
+    'string 4 fret 2',
+    'string 4 fret 3',
+  ]);
+  // A bass has four strings, drawn from the highest down.
+  const drawn = screen.getByRole('region', { name: 'Notes' }).querySelector('.notes-grid')!;
+  expect([...drawn.querySelectorAll('.notes-string')].map((label) => label.textContent)).toEqual([
+    '1 G',
+    '2 D',
+    '3 A',
+    '4 E',
+  ]);
+
+  fireEvent.change(picker, { target: { value: '2' } });
+  expect(sheet.showTrack).toHaveBeenLastCalledWith(2);
+  expect(screen.getByText('This track has no tab, so there are no frets to show.')).toBeDefined();
+});
+
+test('a file with one track has no track picker', async () => {
+  answers[TAB] = json({ title: 'Long Study' });
+  answers[CONTENT] = file(text(longStudy(180)), 'alphatex');
+  openTab();
+
+  expect(await screen.findByText('Bar 1 of 180')).toBeDefined();
+  expect(screen.queryByRole('combobox')).toBeNull();
+});
+
+test('clicking a bar in the sheet chooses it, marks it and brings it into view', async () => {
+  await openPorchSteps();
+  const page = screen.getByRole('region', { name: 'Sheet' }).querySelector('.sheet-page')!;
+  const mark = () => page.querySelector<HTMLElement>('.sheet-mark')!;
+  // The mark appears once the sheet reports its first drawing.
+  await waitFor(() => expect(mark().dataset.bar).toBe('1'));
+  expect(screen.queryByText('Drawing the sheet.')).toBeNull();
+
+  // The stand-in sheet has bar 6 at the second place of its second line.
+  fireEvent.click(page, { clientX: 150, clientY: 100 });
+  expect(sheet.barAt).toHaveBeenLastCalledWith(150, 100);
+  expect(screen.getByText('Bar 6 of 8')).toBeDefined();
+  expect(notesRead()).toEqual([
+    'string 1 fret 0, string 2 fret 1, string 3 fret 2, string 4 fret 2, string 5 fret 0',
+    'string 1 fret 0, string 2 fret 1, string 3 fret 0, string 4 fret 2, string 5 fret 3',
+  ]);
+  expect(mark().dataset.bar).toBe('6');
+  expect(mark().style.left).toBe('100px');
+  expect(mark().style.top).toBe('80px');
+  expect(Element.prototype.scrollTo).toHaveBeenCalled();
+
+  // A click between bars chooses nothing.
+  sheet.barAt.mockReturnValueOnce(null);
+  fireEvent.click(page, { clientX: 5, clientY: 5 });
+  expect(screen.getByText('Bar 6 of 8')).toBeDefined();
+});
+
+test('a Guitar Pro file is read as well as a text one', async () => {
+  const score = new alphaTab.importer.AlphaTexImporter();
+  score.initFromString(porchSteps, new alphaTab.Settings());
+  const guitarPro = new alphaTab.exporter.Gp7Exporter().export(score.readScore(), new alphaTab.Settings());
+  answers[TAB] = json({ ...porchTab, sourceFormat: 'gp' });
+  answers[CONTENT] = file(new Uint8Array(guitarPro), 'gp');
+  openTab();
+
+  expect(await screen.findByText('Bar 1 of 8')).toBeDefined();
+  expect(notesRead()[0]).toBe('string 6 fret 0');
+});
+
+test('a damaged file shows a message in place of the displays', async () => {
+  answers[TAB] = json(porchTab);
+  answers[CONTENT] = file(new Uint8Array([80, 75, 3, 4, 0, 1, 2, 3, 4, 5, 6, 7]), 'gp');
+  openTab();
+
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'This file could not be read. It may be damaged, or not a tab file.',
+  );
+  expect(screen.getByRole('heading', { name: 'Porch Steps' })).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Notes' })).toBeNull();
+  expect(createSheet).not.toHaveBeenCalled();
+});
+
+test('a failure while drawing the sheet is said in the sheet display', async () => {
+  createSheet.mockImplementation((...args: unknown[]) => {
+    queueMicrotask(args[5] as () => void);
+    return sheet;
+  });
+  await openPorchSteps();
+
+  expect((await screen.findByRole('alert')).textContent).toBe('The sheet could not be drawn.');
+  // The notes display does not depend on the drawing.
+  expect(notesRead()[0]).toBe('string 6 fret 0');
+});
+
+test('a tab that does not exist says so', async () => {
+  answers[TAB] = status(404);
+  answers[CONTENT] = status(404);
+  openTab();
+
+  expect((await screen.findByRole('alert')).textContent).toBe('This tab does not exist. It may have been deleted.');
+  expect(createSheet).not.toHaveBeenCalled();
+});
+
+test('a tab that fails to load can be tried again', async () => {
+  answers[TAB] = status(500);
+  answers[CONTENT] = status(500);
+  openTab();
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Riffbook could not load this tab.');
+
+  answers[TAB] = json(porchTab);
+  answers[CONTENT] = file(text(porchSteps), 'alphatex');
+  fireEvent.click(key('Try again'));
+  expect(await screen.findByRole('heading', { name: 'Porch Steps' })).toBeDefined();
+});
+
+test('an answer that is not a tab counts as a failed load', async () => {
+  answers[TAB] = json({ detail: 'unexpected' });
+  answers[CONTENT] = file(text(porchSteps), 'alphatex');
+  openTab();
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Riffbook could not load this tab.');
+});
+
+test('leaving the tab stops alphaTab', async () => {
+  await openPorchSteps();
+
+  fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+  expect(sheet.destroy).toHaveBeenCalledTimes(1);
+});

@@ -1,0 +1,107 @@
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router';
+import { api, ApiError, apiFile } from '../app/api.ts';
+import type { TabFile } from '../app/api.ts';
+import { GlassDisplay } from '../look/GlassDisplay.tsx';
+import { LitButton } from '../look/LitButton.tsx';
+
+/** What GET /api/tabs/{id} answers, as far as this screen uses it. */
+type Tab = { title: string; artist?: string | null; instruments?: string | null; tunings?: string | null };
+
+type State =
+  | { status: 'loading' }
+  | { status: 'ready'; tab: Tab; file: TabFile; view: typeof import('./TabView.tsx') }
+  | { status: 'missing' }
+  | { status: 'failed' };
+
+function isTab(value: unknown): value is Tab {
+  return typeof value === 'object' && value !== null && typeof (value as { title?: unknown }).title === 'string';
+}
+
+function text(value: unknown) {
+  return typeof value === 'string' ? value : null;
+}
+
+function OpenTab({ tabId }: { tabId: string }) {
+  const [state, setState] = useState<State>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const path = `/api/tabs/${encodeURIComponent(tabId)}`;
+    Promise.all([
+      api(path, { signal: controller.signal }),
+      apiFile(`${path}/content`, { signal: controller.signal }),
+      // The playing screen, with alphaTab, is fetched here: only once a tab is opened.
+      import('./TabView.tsx'),
+    ]).then(
+      ([tab, file, view]) => {
+        if (!controller.signal.aborted) {
+          setState(isTab(tab) ? { status: 'ready', tab, file, view } : { status: 'failed' });
+        }
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) {
+          setState({ status: error instanceof ApiError && error.status === 404 ? 'missing' : 'failed' });
+        }
+      },
+    );
+    return () => controller.abort();
+  }, [tabId, attempt]);
+
+  if (state.status === 'ready') {
+    const { tab, file, view } = state;
+    return (
+      <main className="tab-view">
+        <view.TabView
+          title={tab.title}
+          artist={text(tab.artist)}
+          instruments={text(tab.instruments)}
+          tunings={text(tab.tunings)}
+          file={file}
+        />
+      </main>
+    );
+  }
+  if (state.status === 'loading') {
+    return (
+      <main className="tab-view" aria-busy="true">
+        <GlassDisplay>
+          <p className="quiet">Opening the tab.</p>
+        </GlassDisplay>
+      </main>
+    );
+  }
+  if (state.status === 'missing') {
+    return (
+      <main className="tab-view">
+        <GlassDisplay>
+          <p role="alert">This tab does not exist. It may have been deleted.</p>
+        </GlassDisplay>
+      </main>
+    );
+  }
+  return (
+    <main className="tab-view">
+      <GlassDisplay>
+        <p role="alert">Riffbook could not load this tab.</p>
+      </GlassDisplay>
+      <div className="tab-keys">
+        <LitButton
+          onClick={() => {
+            setState({ status: 'loading' });
+            setAttempt(attempt + 1);
+          }}
+        >
+          Try again
+        </LitButton>
+      </div>
+    </main>
+  );
+}
+
+/** The right column for an open tab. Opening another tab starts it afresh. */
+export function TabScreen() {
+  const { tabId = '' } = useParams();
+  return <OpenTab key={tabId} tabId={tabId} />;
+}

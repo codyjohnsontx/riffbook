@@ -62,14 +62,15 @@ test('a signed-in user gets the layout frame with no tab open', async () => {
   expect(screen.getByRole('main').textContent).toBe('No tab open.');
   expect(screen.getByText('player@example.com')).toBeDefined();
   expect(screen.getByRole('button', { name: 'Sign out' })).toBeDefined();
-  expect(screen.queryByLabelText('Transport')).toBeNull();
 });
 
-test('the tab route shows the tab screen, and the Riffbook link closes the tab', async () => {
+test('the tab route opens the tab inside the frame, and the Riffbook link closes it', async () => {
   answers['/api/me'] = signedIn;
+  answers['/api/tabs/5f0c'] = status(404);
+  answers['/api/tabs/5f0c/content'] = status(404);
   renderAt('/tabs/5f0c');
 
-  expect(await screen.findByLabelText('Transport')).toBeDefined();
+  expect((await screen.findByRole('alert')).textContent).toBe('This tab does not exist. It may have been deleted.');
   expect(screen.getByRole('complementary', { name: 'Library' })).toBeDefined();
 
   fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));

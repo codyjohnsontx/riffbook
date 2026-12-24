@@ -103,12 +103,6 @@
   flex-basis: 100%;
 }
 
-.transport {
-  display: flex;
-  align-items: center;
-  min-height: var(--key-height);
-}
-
 /*
  * Wider than a phone: the frame fills the screen and the two columns share
  * three rows (name, window, controls), so the library window and the tab
@@ -139,16 +133,29 @@
     min-height: 0;
   }
 
+  /* The app's name sits level with the open tab's name beside it. */
+  .sidebar > .brand {
+    align-self: center;
+  }
+
+  /* The open tab uses the same three rows: its name, its window, its keys. */
   .tab-view {
-    grid-row: 1 / span 2;
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: 1 / -1;
     min-height: 0;
   }
 
-  .tab-view:only-child {
+  /* A window with no name above it starts at the top, and one with no keys under it reaches the bottom. */
+  .tab-view > .glass:first-child {
+    grid-row: 1 / span 2;
+  }
+
+  .tab-view > .glass:only-child {
     grid-row: 1 / -1;
   }
 
-  .transport {
-    grid-row: 3;
+  .tab-view > .glass:last-child:not(:first-child) {
+    grid-row: 2 / -1;
   }
 }

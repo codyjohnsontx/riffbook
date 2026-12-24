@@ -4,13 +4,14 @@ import { Link } from 'react-router';
 type LitButtonProps = { children: ReactNode } & (
   | { href: string }
   | { to: string }
-  | { onClick: () => void; pressed?: boolean }
+  | { onClick: () => void; pressed?: boolean; disabled?: boolean }
 );
 
 /**
  * A key on the faceplate. It is a button, or a link when given `href` (a full
  * page load) or `to` (a route in the app). A button with `pressed` is a
- * toggle: its cap is lit while it is on.
+ * toggle: its cap is lit while it is on. A `disabled` button is dimmed and
+ * cannot be pressed.
  */
 export function LitButton(props: LitButtonProps) {
   const cap = <span className="key-cap">{props.children}</span>;
@@ -29,7 +30,7 @@ export function LitButton(props: LitButtonProps) {
     );
   }
   return (
-    <button type="button" className="key" aria-pressed={props.pressed} onClick={props.onClick}>
+    <button type="button" className="key" aria-pressed={props.pressed} disabled={props.disabled} onClick={props.onClick}>
       {cap}
     </button>
   );

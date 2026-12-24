@@ -1,0 +1,11 @@
+/* Layout for the playing-screen page only (player.html, not part of the build). */
+.examples {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--gap-small);
+}
+
+.examples .key {
+  display: block;
+}

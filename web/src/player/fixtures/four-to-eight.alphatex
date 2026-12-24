@@ -1,0 +1,39 @@
+\title "Four to Eight"
+\artist "Riffbook fixtures"
+\tempo 80
+
+\track "Ukulele" "Uke"
+\staff {score tabs}
+\tuning (A4 E4 C4 G4)
+\instrument 24
+:4 0.4 0.3 0.2 0.1 |
+:8 2.1 0.1 3.2 0.2 :4 (0.4 0.3 0.2 3.1) r |
+:2 (2.4 0.3 1.2 0.1) (0.4 2.3 3.2 2.1) |
+:1 (0.4 0.3 0.2 3.1) |
+
+\track "Five-string bass" "5 Bs."
+\staff {tabs}
+\tuning (G2 D2 A1 E1 B0)
+\instrument 33
+:4 0.5 3.5 0.4 3.4 |
+:8 5.5 5.5 3.5 3.5 :4 0.5 r |
+:2 1.5 3.4 |
+:1 0.5 |
+
+\track "Seven-string guitar" "7 Gtr."
+\staff {score tabs}
+\tuning (E4 B3 G3 D3 A2 E2 B1)
+\instrument 29
+:8 0.7 0.7 3.7 0.7 5.7 0.7 3.7 2.6 |
+:4 (0.7 2.6 2.5) (3.7 5.6 5.5) :2 (5.7 7.6 7.5) |
+:8 0.7 12.1 0.7 10.1 0.7 8.1 :4 7.1 |
+:1 (0.7 2.6 2.5 1.4 0.3 0.2 0.1) |
+
+\track "Eight-string guitar" "8 Gtr."
+\staff {score tabs}
+\tuning (E4 B3 G3 D3 A2 E2 B1 F#1)
+\instrument 30
+:8 0.8 0.8 1.8 0.8 3.8 0.8 1.8 0.7 |
+:4 (0.8 2.7 2.6) (1.8 3.7 3.6) :2 (3.8 5.7 5.6) |
+:8 0.8 0.1 0.8 0.2 0.8 0.3 :4 0.4 |
+:1 (0.8 2.7 2.6 1.5 0.4 0.3 0.2 0.1) |
