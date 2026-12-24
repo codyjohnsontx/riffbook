@@ -322,6 +322,36 @@ describe('tracks and staves', () => {
     expect(after.tracks[0].staves.map(({ bars }) => bars[0].clef)).toEqual([model.Clef.G2, model.Clef.F4]);
   });
 
+  test('writes fingers of keyboards from 1 for the thumb and keeps them', async () => {
+    const { Fingers } = model;
+    const fingers = [Fingers.Thumb, Fingers.IndexFinger, Fingers.MiddleFinger, Fingers.AnnularFinger, Fingers.LittleFinger];
+    // 0-7 are pianos and 16-23 organs. 8 and 24 are the first programs after them.
+    for (const [program, written] of [
+      [0, ['1', '2', '3', '4', '5']],
+      [7, ['1', '2', '3', '4', '5']],
+      [16, ['1', '2', '3', '4', '5']],
+      [23, ['1', '2', '3', '4', '5']],
+      [8, ['T', '1', '2', '3', '4']],
+      [24, ['T', '1', '2', '3', '4']],
+    ] as const) {
+      const score = fromAlphaTex(
+        '\\ts 5 4 \\staff {score} \\tuning piano \\clef g2 c4.4 d4.4 e4.4 f4.4 g4.4',
+      );
+      score.tracks[0].playbackInfo.program = program;
+      notesOf(score).forEach((note, index) => (note.leftHandFinger = fingers[index]));
+      const { after, musicXml } = await roundTrip(score);
+      expect([...musicXml.matchAll(/<fingering>(.)<\/fingering>/g)].map(([, finger]) => finger)).toEqual(written);
+      expect(notesOf(after).map(({ leftHandFinger }) => leftHandFinger)).toEqual(fingers);
+    }
+  });
+
+  test('gives every drum note a note head, without which alphaTab draws none', async () => {
+    const { after } = await roundTrip(`
+      \\track "Drums" \\instrument percussion \\articulation defaults "Kick (hit)".2 "Hi-Hat (closed)".2`);
+    // Black and crossed heads would be 0xE0A4 and 0xE0A9 in SMuFL. These are half notes.
+    expect(notesOf(after).map(({ style }) => style?.noteHead)).toEqual([0xe0a3, 0xe0a8]);
+  });
+
   test('keeps the sound of drums', async () => {
     const { after, musicXml, before } = await roundTrip(`
       \\track "Drums" \\instrument percussion \\articulation defaults
@@ -356,7 +386,11 @@ describe('techniques', () => {
     }
     const slur = notesOf(after).find((note) => note.beat.voice.bar.index === 2 && note.slurDestination);
     expect([slur?.fret, slur?.slurDestination?.fret]).toEqual([3, 7]);
-    expect(besidesLayout(issues)).toEqual([]);
+    expect(besidesLayout(issues)).toEqual([
+      'Legato slides are written, but Riffbook reads them back as shift slides with a slur.',
+      'Slides into a note from below or above are written, but Riffbook does not read them.',
+      'Slides out of a note upwards or downwards are written, but Riffbook does not read them.',
+    ]);
   });
 
   test('gives chords that slide at the same time different numbers', async () => {
@@ -502,7 +536,7 @@ describe('techniques', () => {
     expect([first.text, first.lyrics]).toEqual(['softly', ['one']]);
     expect(musicXml).toContain('<bass>\n<bass-step>G</bass-step>\n</bass>');
     expect(second.chord?.name).toBe('C');
-    expect(issues.filter(({ kind }) => kind === 'text')).toEqual([
+    expect(issues.filter(({ message }) => message.startsWith('The bass note'))).toEqual([
       {
         kind: 'text',
         message: 'The bass note of chords is written, but Riffbook reads the chord back without it.',
@@ -523,7 +557,7 @@ describe('text and issues', () => {
     Object.assign(score, { title: nasty, subTitle: nasty, artist: nasty, words: nasty, music: `${nasty}!` });
     Object.assign(score, { copyright: nasty, album: nasty, tab: nasty, notices: nasty, instructions: nasty });
     Object.assign(score.tracks[0], { name: nasty, shortName: nasty });
-    Object.assign(score.masterBars[0].tempoAutomations[0], { text: nasty });
+    Object.assign(score.masterBars[0].tempoAutomations[0], { text: `${nasty} tempo` });
     score.masterBars[0].section = Object.assign(new model.Section(), { marker: nasty });
     beat.text = nasty;
     beat.lyrics = [nasty];
@@ -532,6 +566,7 @@ describe('text and issues', () => {
     const { after, musicXml } = await roundTrip(score);
     expect(musicXml).not.toContain('<a b');
     expect(musicXml).not.toContain('<!--');
+    expect(musicXml).toContain(' &lt;!-- é 弦 🎸 tempo</words>');
     expect([after.title, after.subTitle, after.words, after.copyright, after.tab].map(plain)).toEqual(
       Array<string>(5).fill(nasty),
     );
@@ -607,6 +642,446 @@ describe('text and issues', () => {
     expect(besidesLayout(issues)).toEqual([
       'A tie to a note that does not come right after the first one is left out.',
     ]);
+  });
+
+  type Read = (score: model.Score) => unknown;
+  interface Loss {
+    from: string;
+    change?: (score: model.Score) => void;
+    message: string;
+    track?: number | null;
+    bar?: number | null;
+    read: Read;
+    before: unknown;
+    after: unknown;
+  }
+  const firstBeat = (score: model.Score) => beatsOf(score)[0];
+  const firstNote = (score: model.Score) => notesOf(score)[0];
+  const firstChord = (score: model.Score) => firstBeat(score).chord!;
+  const barsOf = (score: model.Score) => score.tracks[0].staves[0].bars;
+  const piano = '\\instrument 0 \\staff {score} \\tuning piano \\clef g2';
+  const drum = (name: string) => `\\track "D" \\instrument percussion \\articulation defaults "${name}".1`;
+
+  const losses: Record<string, Loss> = {
+    'the composer': {
+      from: '3.3.1',
+      change: (score) => Object.assign(score, { artist: 'Band', music: 'Composer' }),
+      message: 'The composer is written, but',
+      track: null,
+      bar: null,
+      read: ({ artist, music }) => [artist, music],
+      before: ['Band', 'Composer'],
+      after: ['Composer', ''],
+    },
+    'the artist next to a composer': {
+      from: '3.3.1',
+      change: (score) => Object.assign(score, { artist: 'Band', music: 'Composer' }),
+      message: 'The artist is written next to the composer',
+      track: null,
+      bar: null,
+      read: ({ artist }) => artist,
+      before: 'Band',
+      after: 'Composer',
+    },
+    'a composer who is also the artist': {
+      from: '3.3.1',
+      change: (score) => Object.assign(score, { artist: 'Same', music: 'Same' }),
+      message: 'The composer is written, but',
+      track: null,
+      bar: null,
+      read: ({ artist, music }) => [artist, music],
+      before: ['Same', 'Same'],
+      after: ['Same', ''],
+    },
+    'the album': {
+      from: '\\album "Album" 3.3.1',
+      message: 'The album',
+      track: null,
+      bar: null,
+      read: ({ album }) => album,
+      before: 'Album',
+      after: '',
+    },
+    'the instructions': {
+      from: '3.3.1',
+      change: (score) => Object.assign(score, { instructions: 'Play' }),
+      message: 'The instructions',
+      track: null,
+      bar: null,
+      read: ({ instructions }) => instructions,
+      before: 'Play',
+      after: '',
+    },
+    'a subtitle without a title': {
+      from: '\\subtitle "Sub" 3.3.1',
+      message: 'A subtitle without a title',
+      track: null,
+      bar: null,
+      read: ({ title, subTitle }) => [title, subTitle],
+      before: ['', 'Sub'],
+      after: ['Sub', ''],
+    },
+    'line breaks in notices': {
+      from: '3.3.1',
+      change: (score) => Object.assign(score, { notices: 'a\nb' }),
+      message: 'Line breaks and tabs',
+      track: null,
+      bar: null,
+      read: ({ notices }) => plain(notices),
+      before: 'a\nb',
+      after: 'a b',
+    },
+    'the channel for effects': {
+      from: '3.3.1',
+      change: (score) => Object.assign(score.tracks[0].playbackInfo, { secondaryChannel: 5 }),
+      message: 'The MIDI channels',
+      bar: null,
+      read: ({ tracks: [{ playbackInfo }] }) => [playbackInfo.primaryChannel, playbackInfo.secondaryChannel],
+      before: [0, 5],
+      after: [0, 1],
+    },
+    'a tempo label': {
+      from: '\\tempo (100 "Fast") 3.3.1 { txt "own" }',
+      message: 'The label of a tempo',
+      track: null,
+      read: (score) => [score.masterBars[0].tempoAutomations[0].text, firstBeat(score).text],
+      before: ['Fast', 'own'],
+      after: ['', 'own'],
+    },
+    'a hidden tempo': {
+      from: '\\tempo 90 3.3.1',
+      change: (score) => Object.assign(score.masterBars[0].tempoAutomations[0], { isVisible: false }),
+      message: 'Hidden tempo marks',
+      track: null,
+      read: ({ masterBars }) => masterBars[0].tempoAutomations[0].isVisible,
+      before: false,
+      after: true,
+    },
+    'the name of a section': {
+      from: '\\section "A" "Verse" 3.3.1',
+      message: 'The marker and the name of a section',
+      track: null,
+      read: ({ masterBars: [{ section }] }) => [section?.marker, section?.text],
+      before: ['A', 'Verse'],
+      after: ['A Verse', ''],
+    },
+    'the sign for common time': {
+      from: '3.3.1 | 3.3.1',
+      change: ({ masterBars }) => masterBars.forEach((bar) => Object.assign(bar, { timeSignatureCommon: true })),
+      message: 'The sign for common or cut time',
+      track: null,
+      bar: 2,
+      read: ({ masterBars }) => masterBars.map((bar) => bar.timeSignatureCommon),
+      before: [true, true],
+      after: [true, false],
+    },
+    'rules for beams': {
+      from: '3.3.1',
+      change: ({ masterBars }) => Object.assign(masterBars[0], { beamingRules: new model.BeamingRules() }),
+      message: 'Rules for grouping beams',
+      track: null,
+      read: ({ masterBars }) => masterBars[0].beamingRules !== undefined,
+      before: true,
+      after: false,
+    },
+    'a bar number with a letter': {
+      from: '3.3.1',
+      change: ({ masterBars }) => Object.assign(masterBars[0], { customBarNumberText: '12a' }),
+      message: 'Some bar numbers with letters',
+      track: null,
+      read: ({ masterBars }) => masterBars[0].barNumberText,
+      before: '12a',
+      after: '12',
+    },
+    'the bar line of a repeat': {
+      from: '\\rc 2 3.3.1',
+      change: (score) => Object.assign(barsOf(score)[0], { barLineRight: model.BarLineStyle.Dotted }),
+      message: 'Bar lines that differ',
+      read: (score) => barsOf(score)[0].barLineRight,
+      before: model.BarLineStyle.Dotted,
+      after: model.BarLineStyle.LightHeavy,
+    },
+    'a plain clef after one with an octave mark': {
+      from: `${piano} \\ottava 8vb c4.1 | \\ottava regular c4.1`,
+      message: 'Some octave marks of clefs',
+      bar: 2,
+      read: (score) => barsOf(score).map((bar) => bar.clefOttava),
+      before: [model.Ottavia._8vb, model.Ottavia.Regular],
+      after: [model.Ottavia._8vb, model.Ottavia._8vb],
+    },
+    'a clef two octaves up': {
+      from: `${piano} \\ottava 15ma c4.1`,
+      message: 'Some octave marks of clefs',
+      read: (score) => barsOf(score)[0].clefOttava,
+      before: model.Ottavia._15ma,
+      after: model.Ottavia._15mb,
+    },
+    'a percussion clef for pitches': {
+      from: `${piano} c4.1`,
+      change: (score) => Object.assign(barsOf(score)[0], { clef: model.Clef.Neutral }),
+      message: 'A percussion clef',
+      read: (score) => [barsOf(score)[0].clef, firstNote(score).realValue],
+      before: [model.Clef.Neutral, 60],
+      after: [model.Clef.G2, 60],
+    },
+    'a staff with slashes': {
+      from: `${piano} c4.1`,
+      change: ({ tracks }) => Object.assign(tracks[0].staves[0], { showSlash: true }),
+      message: 'Staves with slashes or numbers',
+      bar: null,
+      read: ({ tracks }) => tracks[0].staves[0].showSlash,
+      before: true,
+      after: false,
+    },
+    'an empty bar': {
+      from: '3.3.1 | | 3.3.1',
+      message: 'Empty beats, voices and bars',
+      bar: 2,
+      read: (score) => barsOf(score)[1].isEmpty,
+      before: true,
+      after: false,
+    },
+    'an empty beat': {
+      from: '3.3.2 r.2',
+      change: (score) => Object.assign(beatsOf(score)[1], { isEmpty: true }),
+      message: 'Empty beats, voices and bars',
+      read: (score) => beatsOf(score)[1].isEmpty,
+      before: true,
+      after: false,
+    },
+    'text in an empty bar': {
+      from: '3.3.1 | | 3.3.1',
+      change: (score) => Object.assign(barsOf(score)[1].voices[0].beats[0], { text: 'lost' }),
+      message: 'Text and marks on beats of an empty voice',
+      bar: 2,
+      read: (score) => beatsOf(score).map(({ text }) => text),
+      before: [null, 'lost', null],
+      after: [null, null, null],
+    },
+    'a pedal under an empty voice': {
+      from: '\\voice | \\voice 3.3.1',
+      change: (score) => barsOf(score)[0].sustainPedals.push(new model.SustainPedalMarker()),
+      message: 'Sustain pedal marks',
+      read: (score) => barsOf(score)[0].sustainPedals.length,
+      before: 1,
+      after: 0,
+    },
+    'the length of a fermata': {
+      from: '3.3.1 { fermata long 0.8 }',
+      message: 'How long a fermata lasts',
+      read: (score) => firstBeat(score).fermata?.length,
+      before: 0.8,
+      after: 0,
+    },
+    'the strokes of a buzz roll': {
+      from: '3.3.1 { tp (3 buzzRoll) }',
+      message: 'The number of strokes',
+      read: (score) => firstBeat(score).tremoloPicking?.marks,
+      before: 3,
+      after: 0,
+    },
+    'a technique on a rest': {
+      from: 'r.1',
+      change: (score) => Object.assign(firstBeat(score), { pickStroke: model.PickStroke.Up }),
+      message: 'Playing techniques on rests',
+      read: (score) => firstBeat(score).pickStroke,
+      before: model.PickStroke.Up,
+      after: model.PickStroke.None,
+    },
+    'the height of a rest': {
+      from: 'r.1',
+      change: (score) => Object.assign(firstBeat(score), { restDisplayTone: 4, restDisplayOctave: 5 }),
+      message: 'The height at which a rest',
+      read: (score) => firstBeat(score).restDisplayTone,
+      before: 4,
+      after: NaN,
+    },
+    'a slide into a note': {
+      from: '3.3 { sib }.1',
+      message: 'Slides into a note',
+      read: (score) => firstNote(score).slideInType,
+      before: model.SlideInType.IntoFromBelow,
+      after: model.SlideInType.None,
+    },
+    'a slide out of a note': {
+      from: '3.3 { sod }.1',
+      message: 'Slides out of a note',
+      read: (score) => firstNote(score).slideOutType,
+      before: model.SlideOutType.OutDown,
+      after: model.SlideOutType.None,
+    },
+    'a legato slide': {
+      from: '3.3 { sl }.2 5.3.2',
+      message: 'Legato slides',
+      read: (score) => firstNote(score).slideOutType,
+      before: model.SlideOutType.Legato,
+      after: model.SlideOutType.Shift,
+    },
+    'a slur over whole beats': {
+      from: '5.3.2 { legatoOrigin } 7.3.2',
+      message: 'A slur over whole beats',
+      read: (score) => [firstBeat(score).isLegatoOrigin, firstNote(score).slurDestination?.fret],
+      before: [true, undefined],
+      after: [false, 7],
+    },
+    'a slur along with a hammer-on': {
+      from: '5.3 { h slur a }.2 7.3 { slur a }.2',
+      message: 'Some slurs from notes',
+      read: (score) => firstNote(score).slurDestination?.fret,
+      before: 7,
+      after: undefined,
+    },
+    'a natural harmonic at fret 2': {
+      from: '2.3 { nh }.1',
+      message: 'Some natural harmonics',
+      read: (score) => firstNote(score).harmonicType,
+      before: model.HarmonicType.Natural,
+      after: model.HarmonicType.None,
+    },
+    'vibrato on a trill': {
+      from: '3.3 { tr 5 v }.1',
+      message: 'Vibrato on a trill',
+      read: (score) => [firstNote(score).isTrill, firstNote(score).vibrato],
+      before: [true, model.VibratoType.Slight],
+      after: [true, model.VibratoType.None],
+    },
+    'vibrato on one note of a chord': {
+      from: '(3.3 { v } 3.2).1',
+      message: 'A trill or vibrato on some notes',
+      read: (score) => notesOf(score).filter(({ vibrato }) => vibrato !== model.VibratoType.None).length,
+      before: 1,
+      after: 2,
+    },
+    'a trill on one note of a chord': {
+      from: '(3.3 { tr 5 } 3.2).1',
+      message: 'A trill or vibrato on some notes',
+      read: (score) => notesOf(score).filter(({ isTrill }) => isTrill).length,
+      before: 1,
+      after: 2,
+    },
+    'a dead note without strings': {
+      from: `${piano} c4.1`,
+      change: (score) => Object.assign(firstNote(score), { isDead: true }),
+      message: 'Dead notes on a track without strings',
+      read: (score) => firstNote(score).isDead,
+      before: true,
+      after: false,
+    },
+    'a circled string number': {
+      from: '3.3.1',
+      change: (score) => Object.assign(firstNote(score), { showStringNumber: true }),
+      message: 'Circled string numbers',
+      read: (score) => firstNote(score).showStringNumber,
+      before: true,
+      after: false,
+    },
+    'a hidden accidental': {
+      from: `${piano} c4.1`,
+      change: (score) => Object.assign(firstNote(score), { accidentalMode: model.NoteAccidentalMode.ForceNone }),
+      message: 'Accidentals that are hidden',
+      read: (score) => firstNote(score).accidentalMode === model.NoteAccidentalMode.ForceNone,
+      before: true,
+      after: false,
+    },
+    'another note head': {
+      from: `${piano} c4.1`,
+      change: (score) => {
+        const style = new model.NoteStyle();
+        style.noteHead = 57563;
+        firstNote(score).style = style;
+      },
+      message: 'Note heads of another shape',
+      read: (score) => firstNote(score).style?.noteHead,
+      before: 57563,
+      after: undefined,
+    },
+    'the height of a drum': {
+      from: drum('Splash (hit)'),
+      message: 'Some drum notes',
+      read: ({ tracks }) => tracks[0].percussionArticulations[0].staffLine,
+      before: -2,
+      after: -3,
+    },
+    'a hidden chord diagram': {
+      from: '\\chord ("E" 0 0 1 2 2 0) { showdiagram false } 3.3.1 { ch "E" }',
+      message: 'Hidden names, diagrams and fingerings',
+      read: (score) => [firstChord(score).showDiagram, firstChord(score).strings],
+      before: [false, [0, 0, 1, 2, 2, 0]],
+      after: [true, []],
+    },
+    'where chord diagrams are shown': {
+      from: '\\chord ("E" 0 0 1 2 2 0) 3.3.1 { ch "E" }',
+      message: 'Chord diagrams are read back',
+      read: ({ stylesheet }) => stylesheet.globalDisplayChordDiagramsInScore,
+      before: false,
+      after: true,
+    },
+    'an unused chord diagram': {
+      from: '\\chord ("E" 0 0 1 2 2 0) \\chord ("G" 3 0 0 0 2 3) 3.3.1 { ch "E" }',
+      message: 'Chord diagrams that no beat uses',
+      bar: null,
+      read: ({ tracks }) => tracks[0].staves[0].chords?.size,
+      before: 2,
+      after: 1,
+    },
+    'a barre over one string': {
+      from: '\\chord ("C" x 1 0 2 3 x) { barre 1 } 3.3.1 { ch "C" }',
+      message: 'A barre over fewer than two strings',
+      read: (score) => firstChord(score).barreFrets,
+      before: [1],
+      after: [],
+    },
+    'a sharp sign in a chord name': {
+      from: '3.3.1 { ch "F♯m" }',
+      message: 'The signs ♯ and ♭',
+      read: (score) => firstChord(score).name,
+      before: 'F♯m',
+      after: 'F#m',
+    },
+    'a chord without a root': {
+      from: '3.3.1 { ch "N.C." txt "own" }',
+      message: 'A chord whose name has no root note',
+      read: (score) => [firstBeat(score).chord?.name, firstBeat(score).text],
+      before: ['N.C.', 'own'],
+      after: [undefined, 'N.C.'],
+    },
+    'lyrics that start in the second line': {
+      from: '3.3.1',
+      change: (score) => Object.assign(firstBeat(score), { lyrics: ['', 'la'] }),
+      message: 'Lyrics are read back in another line',
+      read: (score) => firstBeat(score).lyrics,
+      before: ['', 'la'],
+      after: ['la'],
+    },
+  };
+
+  test.each(Object.entries(losses))('reports how %s changes when it is read back', async (_name, loss) => {
+    const source = fromAlphaTex(loss.from);
+    loss.change?.(source);
+    expect(loss.read(source)).toEqual(loss.before);
+    const { after, issues } = await roundTrip(source);
+    expect(loss.read(after)).toEqual(loss.after);
+    expect(issues.filter(({ message }) => message.startsWith(loss.message))).toMatchObject([
+      { track: loss.track === undefined ? 0 : loss.track, bar: loss.bar === undefined ? 1 : loss.bar, count: 1 },
+    ]);
+  });
+
+  test('reports a natural harmonic at each fret exactly if it is read back differently', () => {
+    for (let fret = 1; fret <= 24; fret++) {
+      const score = fromAlphaTex(`${fret}.3 { nh }.1`);
+      const { musicXml, issues } = writeMusicXml(score);
+      const harmonic = (from: model.Score) => [firstNote(from).harmonicType, firstNote(from).harmonicValue];
+      const isKept = JSON.stringify(harmonic(fromMusicXml(musicXml))) === JSON.stringify(harmonic(score));
+      expect([fret, issues.some(({ message }) => message.startsWith('Some natural harmonics'))]).toEqual([fret, !isKept]);
+    }
+  });
+
+  test('lists nothing for a plain tab, and nothing for a score that was read back', async () => {
+    const { after, issues } = await roundTrip(
+      '\\title "Etude" \\track "Guitar" \\staff {tabs} 3.3.4 5.3.4 r.2 | \\rc 2 (1.1 2.2).2 r.2',
+    );
+    expect(issues).toEqual([]);
+    expect(writeMusicXml(after).issues).toEqual([]);
   });
 
   test('does not write a score without tracks', () => {

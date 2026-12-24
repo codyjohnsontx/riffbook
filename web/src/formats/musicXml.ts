@@ -11,8 +11,9 @@
  *
  * Musical content that is not written, or only in part, is listed in `issues`, and so is what is written but
  * read back differently by Riffbook. These things are never written and never listed: colours, fonts, page and
- * system layout other than line breaks, stem directions, which bar numbers are shown, and the mute and solo
- * buttons of a track.
+ * system layout other than line breaks, stem directions, which bar numbers are shown, the MIDI port and the mute
+ * and solo buttons of a track, the hidden tempo of 120 that alphaTab gives to a score without a tempo, and that
+ * spaces in titles and names are read back as no-break spaces.
  *
  * Riffbook reads MusicXML with alphaTab. Where MusicXML has a place for something that alphaTab would read
  * back as something else, it is mostly left out. It is still written where other programs read it and alphaTab
@@ -121,6 +122,9 @@ const clefs: Record<model.Clef, [sign: string, line: number | null]> = {
   3: ['F', 4],
   4: ['G', 2],
 };
+
+/** In key order, for counting staff positions. */
+const stepOrder = 'CDEFGAB';
 
 /** How many octaves the notes sound above where they are shown. */
 const ottavas: Record<model.Ottavia, number> = { 0: 2, 1: 1, 2: 0, 3: -1, 4: -2 };
@@ -279,6 +283,18 @@ const frettingFingers: Record<model.Fingers, string | null> = {
   3: '3',
   4: '4',
 };
+/** Keyboard players count from the thumb. */
+const keyboardFingers: Record<model.Fingers, string | null> = {
+  [-2]: null,
+  [-1]: '0',
+  0: '1',
+  1: '2',
+  2: '3',
+  3: '4',
+  4: '5',
+};
+/** The MIDI programs whose fingers alphaTab reads and shows like those of a piano. */
+const isKeyboard = (program: number) => program <= 7 || (program >= 16 && program <= 23);
 const pluckingFingers: Record<model.Fingers, string | null> = {
   [-2]: null,
   [-1]: '0',
@@ -346,6 +362,32 @@ const drums: Record<number, [name: string, step: string, octave: number, notehea
   59: ['Ride Cymbal 2', 'F', 5, 'x'],
 };
 
+/** The note heads of the table above as alphaTab's numbers for them. */
+const noteheadSymbols: Record<string, number> = { normal: 57508, x: 57513, triangle: 57534, diamond: 57563 };
+/** The drum sounds that alphaTab itself draws like the table above. */
+const usualDrums = new Set([35, 36, 37, 38, 42, 44, 48, 50, 51]);
+
+/** The value alphaTab gives to a natural harmonic at a fret. It reads those at other frets as plain notes. */
+const naturalHarmonics: Record<number, number> = {
+  3: 3.2,
+  4: 4,
+  5: 5,
+  6: 12,
+  7: 7,
+  8: 8.2,
+  9: 9,
+  10: 9.6,
+  12: 12,
+  14: 14.7,
+  15: 14.7,
+  16: 16,
+  17: 17,
+  19: 19,
+  22: 21.7,
+  23: 12,
+  24: 24,
+};
+
 /** Techniques of a beat that are not written. */
 const beatsLeftOut: [isUsed: (beat: model.Beat) => boolean, message: string][] = [
   [(beat) => beat.hasWhammyBar, 'Whammy bar moves are left out, because alphaTab reads them back as string bends.'],
@@ -357,15 +399,49 @@ const beatsLeftOut: [isUsed: (beat: model.Beat) => boolean, message: string][] =
   [(beat) => beat.fade !== 0, 'Fades and volume swells are left out.'],
   [(beat) => beat.wahPedal !== 0, 'Wah pedal marks are left out.'],
   [(beat) => beat.isBarre, 'Barre marks above the staff are left out.'],
+  [
+    (beat) => beat.tremoloPicking?.style === 1 && beat.tremoloPicking.marks !== 0,
+    'The number of strokes of a buzz roll is left out.',
+  ],
+  [
+    (beat) =>
+      beat.isRest &&
+      (beat.pickStroke !== 0 || beat.tap || beat.golpe !== 0 || beat.tremoloPicking !== undefined || beat.brushType >= 3),
+    'Playing techniques on rests are left out.',
+  ],
 ];
 
-/** Techniques of a note that are not written. */
+/** Techniques of a note that are not written, or that are read back differently. */
 const notesLeftOut: [isUsed: (note: model.Note) => boolean, message: string][] = [
   [(note) => slidesOut[note.slideOutType] === 'pick', 'Pick slides are left out.'],
   [(note) => note.isLeftHandTapped, 'Left-hand taps are left out, because alphaTab reads them back as right-hand taps.'],
   [(note) => note.vibrato === 2, 'Wide vibrato is written as normal vibrato.'],
   [(note) => note.hasBend && note.bendStyle !== 0, 'Whether a bend is gradual or fast is left out.'],
+  [(note) => note.slideInType !== 0, 'Slides into a note from below or above are written, but Riffbook does not read them.'],
+  [
+    (note) => slidesOut[note.slideOutType] === 'doit' || slidesOut[note.slideOutType] === 'falloff',
+    'Slides out of a note upwards or downwards are written, but Riffbook does not read them.',
+  ],
+  [
+    (note) => slidesOut[note.slideOutType] === 'legato',
+    'Legato slides are written, but Riffbook reads them back as shift slides with a slur.',
+  ],
+  [
+    (note) => note.isTrill && trillStep(note) !== undefined && note.vibrato !== 0,
+    'Vibrato on a trill is written, but Riffbook reads back only the trill.',
+  ],
+  [
+    (note) =>
+      note.harmonicType === 1 && note.harmonicValue !== (note.isStringed ? naturalHarmonics[note.fret] : naturalHarmonics[12]),
+    'Some natural harmonics are written, but Riffbook reads them back as plain notes or as other harmonics.',
+  ],
+  [
+    (note) => note.isDead && (note.isPercussion || !note.beat.voice.bar.staff.track.staves.some((staff) => staff.isStringed)),
+    'Dead notes on a track without strings are read back as normal notes.',
+  ],
 ];
+
+const emptyAsRest = 'Empty beats, voices and bars are written as rests, and Riffbook reads them back as rests.';
 
 // Small helpers
 
@@ -449,9 +525,22 @@ function isNextBeat(first: model.Beat, second: model.Beat): boolean {
   return previous === first;
 }
 
+const timeText = (bar: model.MasterBar) =>
+  `${bar.timeSignatureNumerator}/${bar.timeSignatureDenominator} ${bar.timeSignatureCommon}`;
+
 const hasPitch = (note: model.Note) => note.isPercussion || note.isStringed || note.isPiano;
 
 const isDrum = (note: model.Note) => note.isPercussion;
+
+/** The interval of a trill, or undefined if MusicXML has none for it. */
+const trillStep = (note: model.Note): string | undefined =>
+  ['unison', 'half', 'whole'][note.trillValue - note.calculateRealValue(false, false)];
+
+const hasSoundChange = ({ automations, voice }: model.Beat) => {
+  const { program } = voice.bar.staff.track.playbackInfo;
+  // The numbers are alphaTab's types for the volume, instrument, balance and bank.
+  return automations.some(({ type, value }) => [1, 3, 5].includes(type) || (type === 2 && value !== program));
+};
 
 const range = (length: number) => Array.from({ length }, (_, index) => index);
 
@@ -508,6 +597,8 @@ class ScoreWriter {
   write(): MusicXmlResult {
     const { score } = this;
     const parts = score.tracks.map((track) => new PartWriter(track, this.report));
+    this.reportTexts();
+    this.reportChannels();
     const document = element(
       'score-partwise',
       { version: '4.0' },
@@ -539,12 +630,56 @@ class ScoreWriter {
     else this.issues.set(key, { kind, message, track, bar: bar === null ? null : bar + 1, count: 1 });
   };
 
+  private reportTexts() {
+    const { score } = this;
+    if (score.title.trim() === '' && score.subTitle.trim() !== '') {
+      this.report('text', 'A subtitle without a title is written, but Riffbook reads it back as the title.', null);
+    }
+    if (score.album.trim() !== '') {
+      this.report('text', 'The album is written, but Riffbook does not read it.', null);
+    }
+    if (score.instructions.trim() !== '') {
+      this.report('text', 'The instructions are written, but Riffbook does not read them.', null);
+    }
+    const names = score.tracks.flatMap(({ name, shortName }) => [name.trim(), shortName]);
+    const texts = [score.title, score.subTitle, score.artist, score.music, score.words, score.notices, ...names];
+    if (texts.some((text) => text.trim() !== '' && /[\r\n\t]/.test(text))) {
+      this.report('text', 'Line breaks and tabs in titles, names and notices are read back as spaces.', null);
+    }
+  }
+
+  /** alphaTab reads one channel per track, and moves it and the one for effects to the next free ones. */
+  private reportChannels() {
+    const drumChannel = 9;
+    const used = new Set([drumChannel]);
+    const nextFree = (channel: number) => {
+      while (used.has(channel)) channel++;
+      used.add(channel);
+      return channel;
+    };
+    for (const { index, staves, playbackInfo } of this.score.tracks) {
+      const { primaryChannel: primary, secondaryChannel: secondary } = playbackInfo;
+      const written = primary >= 0 && primary < 16 ? primary : 0;
+      const isDrumTrack = written === drumChannel || (staves.length === 1 && staves[0].isPercussion);
+      const read = isDrumTrack ? [drumChannel, drumChannel] : [nextFree(written), nextFree(written)];
+      if (read[0] !== primary || read[1] !== secondary) {
+        this.report('playback', 'The MIDI channels of a track are read back as other channels.', index);
+      }
+    }
+  }
+
   private identification() {
     const { score } = this;
     // MusicXML has no field for a performer that programs agree on, and alphaTab reads the composer as the artist.
     const isArtistComposer = score.music.trim() === '' || score.music === score.artist;
     if (isArtistComposer && score.artist.trim() !== '' && score.music.trim() === '') {
       this.report('text', 'The artist is written as the composer, the closest field that programs read.', null);
+    }
+    if (score.music.trim() !== '') {
+      this.report('text', 'The composer is written, but Riffbook reads it back as the artist.', null);
+    }
+    if (!isArtistComposer && score.artist.trim() !== '') {
+      this.report('text', 'The artist is written next to the composer, but Riffbook does not read it.', null);
     }
     const others = [
       textElement('miscellaneous-field', score.album, { name: 'album' }),
@@ -590,6 +725,8 @@ class PartWriter {
   /** Open wedges and octave shifts, by kind and voice. */
   private readonly spans = new Map<string, number>();
   private readonly beatsWithDynamics = new Set<model.Beat>();
+  /** Numbers of the lyrics lines written so far. */
+  private readonly lyricsLines = new Set<number>();
   /** MIDI numbers of the drums used. */
   private readonly drums = new Set<number>();
   private readonly divisions: number;
@@ -675,6 +812,7 @@ class PartWriter {
         // The slur is what tells a legato slide from a shift slide.
         if (slide === 'legato') this.addLink('slur', note, note.slideTarget);
       }
+      this.reportSlur(note);
     }
     // A slur over whole beats goes from the first of them to the one after the last.
     for (const beat of this.beats()) {
@@ -682,8 +820,25 @@ class PartWriter {
       let last: model.Beat | null = beat;
       while (last?.isLegatoOrigin) last = last.nextBeat;
       const [from, to] = [beat, last].map((end) => end?.notes.find((note) => this.order.has(note)));
-      if (from && to) this.addLink('slur', from, to);
-      else this.reportBeat('technique', 'A slur that starts or ends at a rest is left out.', beat);
+      if (from && to) {
+        this.addLink('slur', from, to);
+        this.reportBeat('technique', 'A slur over whole beats is read back as a slur between two notes.', beat);
+      } else this.reportBeat('technique', 'A slur that starts or ends at a rest is left out.', beat);
+    }
+  }
+
+  /** alphaTab reads one slur from a note, and none if it goes along with a hammer-on to the next beat. */
+  private reportSlur(note: model.Note) {
+    let next = note.beat.nextBeat;
+    while (next && next.graceType !== 0) next = next.nextBeat;
+    const slurs = (this.linksFrom.get(note) ?? []).filter(
+      ({ kind, to }) =>
+        kind === 'slur' && !(note.isHammerPullOrigin && to.string === note.string && to.beat === next),
+    );
+    const legatoTarget = slidesOut[note.slideOutType] === 'legato' ? note.slideTarget : null;
+    const expected = note.slurDestination ?? legatoTarget;
+    if ((slurs.at(-1)?.to ?? null) !== expected && (expected === null || this.isBefore(note, expected))) {
+      this.reportBeat('technique', 'Some slurs from notes with a hammer-on, pull-off or slide are read back differently.', note.beat);
     }
   }
 
@@ -793,7 +948,16 @@ class PartWriter {
   }
 
   private reportStaff(staff: model.Staff) {
-    if (staff.isPercussion || !staff.isStringed) return;
+    const usedChords = new Set(staff.bars.flatMap(({ voices }) => voices.flatMap(({ beats }) => beats.map((beat) => beat.chordId))));
+    if ([...(staff.chords?.keys() ?? [])].some((id) => !usedChords.has(id))) {
+      this.report('layout', 'Chord diagrams that no beat uses are left out.');
+    }
+    if (staff.isPercussion || !staff.isStringed) {
+      if (staff.showSlash || staff.showNumbered || !staff.showStandardNotation) {
+        this.report('layout', 'Staves with slashes or numbers are written as standard notation.');
+      }
+      return;
+    }
     if (staff.showStandardNotation || staff.showSlash || staff.showNumbered) {
       this.report('layout', 'Only the tablature staff is written, not the other staves that show the same notes.');
     }
@@ -805,6 +969,7 @@ class PartWriter {
   private measure(bar: model.MasterBar) {
     const isFirstPart = this.track.index === 0;
     if (isFirstPart) this.reportBar(bar);
+    this.reportBarLines(bar);
     return element(
       'measure',
       { number: bar.barNumberText || bar.index + 1, implicit: bar.isAnacrusis && 'yes' },
@@ -822,6 +987,46 @@ class PartWriter {
     if (bar.isFreeTime) this.reportIssue('layout', 'Free time is written as the time signature it has.', null, bar.index);
     for (const tempo of bar.tempoAutomations) {
       if (tempo.isLinear) this.reportIssue('playback', 'A gradual tempo change is written as a sudden one.', null, bar.index);
+      if (tempo.text.trim() !== '') {
+        this.reportIssue(
+          'text',
+          'The label of a tempo is written, but Riffbook reads it back as the text of the next beat, unless that has its own.',
+          null,
+          bar.index,
+        );
+      }
+      const isDefault = bar.index === 0 && tempo.ratioPosition === 0 && tempo.value === 120;
+      if (!tempo.isVisible && !isDefault) {
+        this.reportIssue('layout', 'Hidden tempo marks are read back as visible ones.', null, bar.index);
+      }
+    }
+    if (bar.section?.text.trim()) {
+      this.reportIssue('text', 'The marker and the name of a section are read back as one marker.', null, bar.index);
+    }
+    if (bar.timeSignatureCommon && bar.previousMasterBar && timeText(bar.previousMasterBar) === timeText(bar)) {
+      this.reportIssue('layout', 'The sign for common or cut time is read back for the first of its bars only.', null, bar.index);
+    }
+    if (bar.beamingRules) this.reportIssue('layout', 'Rules for grouping beams are left out.', null, bar.index);
+    const customNumber = bar.customBarNumberText?.trim();
+    if (customNumber) {
+      const number = Number.parseInt(customNumber, 10);
+      if (bar.isAnacrusis || (!Number.isNaN(number) && String(number) !== customNumber)) {
+        this.reportIssue('text', 'Some bar numbers with letters are written, but Riffbook reads only a number.', null, bar.index);
+      }
+    }
+  }
+
+  private reportBarLines({ index, isRepeatStart, isRepeatEnd }: model.MasterBar) {
+    const [first, ...others] = this.staves.flatMap(({ bars }) => bars[index] ?? []);
+    if (!first) return;
+    const { barLineLeft: left, barLineRight: right } = first;
+    // The numbers are alphaTab's styles for automatic lines and for those of repeats.
+    if (
+      (isRepeatStart && left !== 0 && left !== 5) ||
+      (isRepeatEnd && right !== 0 && right !== 6) ||
+      others.some((bar) => bar.barLineLeft !== left || bar.barLineRight !== right)
+    ) {
+      this.report('layout', 'Bar lines that differ from a repeat sign or between staves are left out.', index);
     }
   }
 
@@ -889,8 +1094,6 @@ class PartWriter {
           ),
         );
 
-    const timeText = (own: model.MasterBar) =>
-      `${own.timeSignatureNumerator}/${own.timeSignatureDenominator} ${own.timeSignatureCommon}`;
     const time =
       (!previous || timeText(previous) !== timeText(bar)) &&
       element(
@@ -907,8 +1110,14 @@ class PartWriter {
         return [element('clef', { number: number(staff) }, element('sign', {}, sign), sign === 'TAB' && element('line', {}, 5))];
       }
       if (before && before.clef === own.clef && before.clefOttava === own.clefOttava) return [];
-      const [sign, line] = clefs[own.clef];
+      if (own.clef === 0) {
+        this.report('layout', 'A percussion clef on a staff with pitches is written as a treble clef.', bar.index);
+      }
+      const [sign, line] = clefs[own.clef === 0 ? 4 : own.clef];
       const octaves = ottavas[own.clefOttava];
+      if (octaves === 2 || (octaves === 0 && before && ottavas[before.clefOttava] !== 0)) {
+        this.report('layout', 'Some octave marks of clefs are written, but Riffbook reads back another octave mark.', bar.index);
+      }
       return [
         element(
           'clef',
@@ -1072,11 +1281,14 @@ class PartWriter {
         this.report('note', 'Notes in a bar that is shown as a repeat of the bars before it are left out.', bar.index);
       }
       const isSilent = own?.isEmpty;
+      if (own && own.sustainPedals.length > 0) this.report('playback', 'Sustain pedal marks are left out.', bar.index);
       for (const voice of own?.voices ?? []) {
+        if (!isWritten(voice) || voice.isEmpty) this.reportUnwrittenBeats(voice);
         if (!isWritten(voice)) continue;
         if (position > 0) parts.push(element('backup', {}, element('duration', {}, position)));
         const number = voicesBefore + voice.index + 1;
         if (voice.beats.length === 0 || voice.isEmpty) {
+          this.report('layout', emptyAsRest, bar.index);
           parts.push(this.barRest(number, this.staffElement(staff), barLength, !isSilent));
           position = barLength;
         } else {
@@ -1088,6 +1300,14 @@ class PartWriter {
     }
     if (isEmpty) parts.push(element('forward', {}, element('duration', {}, barLength)));
     return parts;
+  }
+
+  private reportUnwrittenBeats(voice: model.Voice) {
+    for (const beat of voice.beats) {
+      if (beat.text?.trim() || beat.chord || beat.fermata || beat.lyrics?.some((line) => line.trim()) || hasSoundChange(beat)) {
+        this.reportBeat('text', 'Text and marks on beats of an empty voice or a repeated bar are left out.', beat);
+      }
+    }
   }
 
   private staffElement(staff: model.Staff) {
@@ -1168,12 +1388,14 @@ class PartWriter {
       this.reportBeat('layout', 'Beams set by hand and slash notation are left out.', beat);
     }
     if (beat.showTimer) this.reportBeat('layout', 'Timers are left out.', beat);
-    if (beat.index === 0 && beat.voice.index === 0 && beat.voice.bar.sustainPedals.length > 0) {
-      this.reportBeat('playback', 'Sustain pedal marks are left out.', beat);
+    if (beat.isRest && !Number.isNaN(beat.restDisplayTone)) {
+      this.reportBeat('layout', 'The height at which a rest is drawn is left out.', beat);
     }
-    const { program } = this.track.playbackInfo;
-    // The numbers are alphaTab's types for the volume, instrument, balance and bank.
-    if (beat.automations.some(({ type, value }) => [1, 3, 5].includes(type) || (type === 2 && value !== program))) {
+    if (beat.isEmpty) this.reportBeat('layout', emptyAsRest, beat);
+    if (beat.fermata && beat.fermata.length !== 0) {
+      this.reportBeat('playback', 'How long a fermata lasts is left out.', beat);
+    }
+    if (hasSoundChange(beat)) {
       this.reportBeat('playback', 'Changes of sound, volume or balance during the track are left out.', beat);
     }
   }
@@ -1222,11 +1444,21 @@ class PartWriter {
     const alterOf = (sign: string | undefined) => (!sign ? null : sign === '#' || sign === '♯' ? 1 : -1);
     const [, step, sign, kind, bassStep, bassSign] =
       /^([A-G])([#b♯♭]?)(.*?)(?:\/([A-G])([#b♯♭]?))?$/s.exec(chord.name.trim()) ?? [];
-    const frame = chord.showDiagram ? this.chordFrame(chord) : null;
+    const frame = chord.showDiagram ? this.chordFrame(chord, beat) : null;
     if (step === undefined) {
       if (frame) this.reportBeat('layout', 'The diagram of a chord whose name has no root note is left out.', beat);
       if (chord.name.trim() === '') return null;
+      this.reportBeat('text', 'A chord whose name has no root note is read back as the text of its beat, in place of any other text.', beat);
       return this.direction([element('words', {}, chord.name)], { placement: 'above', voice, staff });
+    }
+    if (!chord.showDiagram || !chord.showName || !chord.showFingering) {
+      this.reportBeat('layout', 'Hidden names, diagrams and fingerings of chords are read back as shown, and hidden diagrams as empty.', beat);
+    }
+    if (frame && !this.track.score.stylesheet.globalDisplayChordDiagramsInScore) {
+      this.reportBeat('layout', 'Chord diagrams are read back as shown at their beats.', beat);
+    }
+    if (/[♯♭]/.test(`${sign}${bassSign ?? ''}`)) {
+      this.reportBeat('text', 'The signs ♯ and ♭ in chord names are read back as # and b.', beat);
     }
     const alter = alterOf(sign);
     const bassAlter = alterOf(bassSign);
@@ -1255,7 +1487,7 @@ class PartWriter {
     );
   }
 
-  private chordFrame(chord: model.Chord) {
+  private chordFrame(chord: model.Chord, beat: model.Beat) {
     const played = chord.strings.flatMap((fret, index) => (fret >= 0 ? [{ string: index + 1, fret }] : []));
     if (played.length === 0) return null;
     const firstFret = Math.max(chord.firstFret, 1);
@@ -1265,6 +1497,9 @@ class PartWriter {
         return strings.length > 1 ? [[fret, { start: Math.max(...strings), stop: Math.min(...strings) }]] : [];
       }),
     );
+    if (chord.barreFrets.some((fret) => !barres.has(fret))) {
+      this.reportBeat('layout', 'A barre over fewer than two strings of a chord diagram is left out.', beat);
+    }
     return element(
       'frame',
       {},
@@ -1305,9 +1540,15 @@ class PartWriter {
         ),
     ];
     const grace = isGrace && element('grace', { slash: beat.graceType === 2 && 'yes' });
-    const lyrics = (beat.lyrics ?? []).map(
-      (text, line) => text.trim() !== '' && element('lyric', { number: line + 1 }, element('text', {}, text)),
-    );
+    const lyrics = (beat.lyrics ?? []).map((text, line) => {
+      if (text.trim() === '') return null;
+      const isNewLine = !this.lyricsLines.has(line);
+      this.lyricsLines.add(line);
+      if (isNewLine && this.lyricsLines.size !== line + 1) {
+        this.reportBeat('text', 'Lyrics are read back in another line where a later line starts before an earlier one.', beat);
+      }
+      return element('lyric', { number: line + 1 }, element('text', {}, text));
+    });
 
     if (notes.length === 0) {
       const isBarRest = beat.isFullBarRest;
@@ -1327,6 +1568,7 @@ class PartWriter {
         ),
       ];
     }
+    this.reportSharedOrnaments(notes);
     return notes.map((note, index) => {
       const isTieStart = note.tieDestination !== null && this.isTie(note, note.tieDestination);
       const isTieStop = note.isTieDestination && note.tieOrigin !== null && this.isTie(note.tieOrigin, note);
@@ -1356,12 +1598,33 @@ class PartWriter {
     });
   }
 
+  /** alphaTab applies a trill or vibrato to all notes of its beat. */
+  private reportSharedOrnaments(notes: model.Note[]) {
+    const marks = notes
+      .filter((note) => !isDrum(note))
+      .map((note) => (note.isTrill && trillStep(note)) || (note.vibrato !== 0 && 'vibrato'));
+    if (new Set(marks).size > 1) {
+      this.reportBeat('technique', 'A trill or vibrato on some notes of a chord is read back on all of them.', notes[0].beat);
+    }
+  }
+
   private reportNoteIssues(note: model.Note) {
+    const { staff } = note.beat.voice.bar;
+    if (note.showStringNumber && !isDrum(note)) this.reportBeat('layout', 'Circled string numbers are left out.', note.beat);
+    if (note.accidentalMode === 1 && !staff.isStringed && !isDrum(note)) {
+      this.reportBeat('layout', 'Accidentals that are hidden by hand are read back as shown.', note.beat);
+    }
+    if (note.style?.noteHead !== undefined && !note.isDead && !note.isGhost && !isDrum(note)) {
+      this.reportBeat('layout', 'Note heads of another shape are left out.', note.beat);
+    }
+    if (isDrum(note) && !this.isUsualDrum(note)) {
+      this.reportBeat('layout', 'Some drum notes are written at another height or with another note head.', note.beat);
+    }
     for (const [isUsed, message] of notesLeftOut) if (isUsed(note)) this.reportBeat('technique', message, note.beat);
     if (note.durationPercent !== 1) {
       this.reportBeat('playback', 'Notes that sound shorter or longer than written are written at full length.', note.beat);
     }
-    if (!note.isStringed && !note.isPercussion && note.beat.voice.bar.staff.isStringed) {
+    if (!note.isStringed && !note.isPercussion && staff.isStringed) {
       this.reportBeat('note', 'Notes without a string and fret are written with their pitch only.', note.beat);
     }
   }
@@ -1393,8 +1656,23 @@ class PartWriter {
     return element('unpitched', {}, element('display-step', {}, step), element('display-octave', {}, octave));
   }
 
+  /** Whether a drum note is written as it is drawn in the track. */
+  private isUsualDrum(note: model.Note) {
+    if (!(note.percussionArticulation < this.track.percussionArticulations.length)) {
+      return usualDrums.has(note.percussionArticulation);
+    }
+    const { staffLine, noteHeadDefault, techniqueSymbol } = this.track.percussionArticulations[note.percussionArticulation];
+    const [, step, octave, shape = 'normal'] = drums[note.realValue] ?? ['', 'C', 5];
+    // Heights are counted down from the top line, which is an F5 on a staff with five lines.
+    const { standardNotationLineCount: lines } = note.beat.voice.bar.staff;
+    const height = 28 + 2 * lines - (octave * 7 + stepOrder.indexOf(step));
+    const symbol: number = noteHeadDefault;
+    return staffLine === height && (symbol === -1 || symbol === noteheadSymbols[shape]) && Number(techniqueSymbol) <= 0;
+  }
+
   private notehead(note: model.Note) {
-    const shape = isDrum(note) ? drums[note.realValue]?.[3] : note.isDead ? 'x' : undefined;
+    // alphaTab draws drums without a note head if the file has none.
+    const shape = isDrum(note) ? (drums[note.realValue]?.[3] ?? 'normal') : note.isDead ? 'x' : undefined;
     if (shape === undefined && !note.isGhost) return null;
     return element('notehead', { parentheses: note.isGhost && 'yes' }, shape ?? 'normal');
   }
@@ -1459,7 +1737,7 @@ class PartWriter {
     const ornament = ornaments[note.ornament];
     if (ornament !== null) parts.push(element(ornament));
     if (note.isTrill) {
-      const step = ['unison', 'half', 'whole'][note.trillValue - note.calculateRealValue(false, false)];
+      const step = trillStep(note);
       if (step === undefined) {
         this.reportBeat('technique', 'Trills that are wider than a whole step are left out.', note.beat);
       } else {
@@ -1488,7 +1766,8 @@ class PartWriter {
         element('fret', {}, Math.max(note.fret, 0)),
       );
     }
-    const left = frettingFingers[note.leftHandFinger];
+    const fingers = isKeyboard(this.track.playbackInfo.program) ? keyboardFingers : frettingFingers;
+    const left = fingers[note.leftHandFinger];
     const right = pluckingFingers[note.rightHandFinger];
     if (left !== null) parts.push(element('fingering', {}, left));
     if (right !== null) parts.push(element('pluck', {}, right));
