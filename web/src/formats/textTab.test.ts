@@ -16,6 +16,9 @@ function read(text: string): ReadTab {
 /** Joins the lines of one or more systems. */
 const tab = (...lines: string[]) => lines.join('\n');
 
+/** The issues other than the notice that every tab with unnamed strings gets. */
+const besidesNames = (issues: ReadTab['issues']) => issues.filter(({ message }) => !message.includes('without names'));
+
 /** Loads alphaTex with alphaTab itself. Strings are numbered from the top line. */
 function load({ alphaTex }: ReadTab) {
   const score = importer.ScoreLoader.loadAlphaTex(alphaTex);
@@ -141,7 +144,7 @@ describe('strings, frets and bars', () => {
     const empty = '|---------|';
     const result = read(tab('|-1--|-2--|', empty, empty, empty, empty, empty));
     expect(load(result).bars).toEqual(['1:1 1:2']);
-    expect(result.issues).toMatchObject([{ kind: 'bar', line: 1, column: 6 }]);
+    expect(besidesNames(result.issues)).toMatchObject([{ kind: 'bar', line: 1, column: 6 }]);
   });
 
   test('reads tab characters and every kind of line ending', () => {
@@ -169,38 +172,36 @@ describe('strings, frets and bars', () => {
     expect(load(read(tab(bass, bass))).bars).toEqual(['1:2', '1:2']);
   });
 
-  test('says that the split of touching strings without labels was guessed', () => {
-    const bass = tab('|-2-|', '|---|', '|---|', '|---|');
-    const eight = read(tab(bass, bass));
-    expect(load(eight).bars).toEqual(['1:2+5:2']);
-    expect(eight.issues).toMatchObject([{ kind: 'block', line: 1 }]);
-    const twelve = read(tab(bass, bass, bass));
-    expect(load(twelve).bars).toEqual(['1:2+5:2', '3:2']);
-    expect(twelve.issues).toMatchObject([{ kind: 'block', line: 1 }]);
-    expect(read(tab(bass, '', bass)).issues).toEqual([]);
-  });
+  const bass = tab('|-2-|', '|---|', '|---|', '|---|');
+  const six = tab('--0--2--3--', ...Array<string>(5).fill('-----------'));
+  const triplet = tab(' |-3-|', ...Array<string>(6).fill('|--0--2--|'));
 
   test.each([
-    ['only the first system has labels', tab('G|-2-|', 'D|---|', 'A|---|', 'E|---|', '|-3-|', '|---|', '|---|', '|---|'), ['1:2+5:3']],
-    [
-      'the labels change',
-      tab('G|-2-|', 'D|---|', 'A|---|', 'E|---|', 'G|-3-|', 'D|---|', 'A|---|', 'D|---|'),
-      ['1:2+5:3'],
-    ],
-    ['24 lines', tab(...Array<string>(6).fill(tab('|-2-|', '|---|', '|---|', '|---|'))), ['1:2+5:2', '3:2', '1:2+5:2', '3:2']],
-    ['30 lines', tab(...Array<string>(6).fill(tab('|-2-|', ...Array<string>(4).fill('|---|')))), ['1:2+6:2', '5:2', '4:2', '3:2', '2:2']],
-  ])('says that the split was guessed when %s', (_, text, bars) => {
+    ['a plain tab', six, 6, ['1:0 1:2 1:3']],
+    ['a divider above it', tab('-----------', six), 7, ['2:0 2:2 2:3']],
+    ['a divider above a bass system', tab('-----', bass.replaceAll('|', '-')), 5, ['2:2']],
+    ['two touching bass systems', tab(bass, bass), 8, ['1:2+5:2']],
+    ['three touching bass systems', tab(bass, bass, bass), 6, ['1:2+5:2', '3:2']],
+    ['names on the first system only', tab('G|-2-|', 'D|---|', 'A|---|', 'E|---|', bass), 8, ['1:2+5:2']],
+    ['two systems', tab(bass, '', bass), 4, ['1:2', '1:2']],
+  ])('says once that unnamed strings were guessed: %s', (_, text, strings, bars) => {
     const result = read(text);
     expect(load(result).bars).toEqual(bars);
-    expect(result.issues.filter(({ kind }) => kind === 'block')).toMatchObject([{ line: 1 }]);
+    expect(result.issues).toMatchObject([{ kind: 'tuning', line: text.startsWith('G') ? 5 : 1, column: 1 }]);
+    expect(result.issues[0].message).toContain(`(${strings})`);
   });
 
-  test.each([
-    ['18 lines', tab(...Array<string>(18).fill('|-2-|'))],
-    ['8 numbered strings', tab(...[1, 2, 3, 4, 5, 6, 7, 8].map((number) => `${number}|-2-|`))],
-    ['8 labelled strings', tab(...['e', 'B', 'G', 'D', 'A', 'E', 'B', 'F#'].map((label) => `${label}|-2-|`))],
-  ])('does not call the split of %s a guess', (_, text) => {
-    expect(read(text).issues).toEqual([]);
+  test('says that unnamed strings were guessed when a rhythm mark is read as a string', () => {
+    const result = read(triplet);
+    expect(result.tuning).toHaveLength(7);
+    expect(result.issues).toMatchObject([{ kind: 'tuning', line: 1, column: 2, text: '|-3-|' }]);
+    expect(result.issues[0].message).toContain('(7)');
+  });
+
+  test('does not call named strings a guess', () => {
+    const eight = ['e', 'B', 'G', 'D', 'A', 'E', 'B', 'F#'];
+    expect(read(tab(...eight.map((label) => `${label}|-2-|`))).issues).toEqual([]);
+    expect(read(tab(...eight.map((_, i) => `${i + 1}|-2-|`))).issues).toEqual([]);
   });
 
   test('leaves string numbers out of the notes', () => {
@@ -376,7 +377,7 @@ describe('lengths', () => {
   test('splits a very long bar and says so', () => {
     const result = read(line(`|${'-1-2-3-4'.repeat(10)}-|`));
     expect(load(result).bars.map((bar) => bar.split(' ').length)).toEqual([16, 16, 8]);
-    expect(result.issues).toMatchObject([{ kind: 'bar', line: 1 }]);
+    expect(besidesNames(result.issues)).toMatchObject([{ kind: 'bar', line: 1 }]);
   });
 });
 
@@ -433,7 +434,7 @@ describe('technique marks', () => {
     const { bars, notes } = load(result);
     expect(bars).toEqual(['6:7', 'r']);
     expect(notes[0].bendPoints?.map(({ value }) => value)).toEqual(points);
-    expect(result.issues).toEqual([]);
+    expect(besidesNames(result.issues)).toEqual([]);
   });
 
   test('keeps the number after a bend that cannot be right', () => {
@@ -580,6 +581,8 @@ describe('text after a string line', () => {
   test.each([
     ['e|-0-|-1- x2 |', '|---|-------|', ['1:0', '1:1 1:x 1:2'], 'x2', 11],
     ['e|-0-1- x2 -|', '|---------|', ['1:0 1:1 1:x 1:2'], 'x2', 9],
+    ['e|-0-| x 2 |', '|---|-----|', ['1:0', '1:x 1:2'], 'x 2', 8],
+    ['e|-0-| 2 x |', '|---|-----|', ['1:0', '1:2 1:x'], '2 x', 8],
     ['e|-0-|-1- 12x|', '|---|-------|', ['1:0', '1:1 1:12 1:x'], '12x', 11],
   ])('keeps the notes of what may be a repeat mark and says so: %s', (first, others, bars, text, column) => {
     const result = read(system(first, others));
@@ -725,7 +728,9 @@ describe('hostile input', () => {
       checked++;
       const written = load(result).notes.map((note) => (note.isDead ? 'x' : note.fret));
       // What may be a repeat mark is both written and reported.
-      const reported = result.issues.filter(({ message }) => !message.includes('read as notes')).map(({ text }) => text);
+      const reported = besidesNames(result.issues)
+        .filter(({ message }) => !message.includes('read as notes'))
+        .map(({ text }) => text);
       const count = (text: string) => text.replace(/[^\dx]/gi, '').length;
       expect(count(written.join() + reported.join())).toBe(count(lines.join()));
     }
@@ -752,7 +757,7 @@ describe('hostile input', () => {
       );
       const result = read(tab(...text));
       expect(load(result).bars.map((bar) => bar.replace(/^(r ?)+/, ''))).toEqual(expected);
-      expect(result.issues).toEqual([]);
+      expect(besidesNames(result.issues)).toEqual([]);
     }
   });
 });
