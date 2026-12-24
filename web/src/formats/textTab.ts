@@ -83,6 +83,12 @@ interface StringLine {
   line: number;
   source: string;
   label: Label | null;
+  /** The digit in front of a leading bar line, as in "1|---|", or null. */
+  number: number | null;
+  /** Characters taken by the label and the space after it. */
+  labelWidth: number;
+  /** Where the body starts in the source, with tab characters expanded. */
+  startPosition: number;
   /** The part after the label, with tab characters expanded. */
   body: string;
   /** Source column (0-based) of each body character. */
@@ -151,11 +157,11 @@ export function readTextTab(text: string): TextTabResult {
 
   const issues: TextTabIssue[] = [];
   const systems = chooseStringCount(findSystems(text, issues), issues);
-  const { tuning, lowestFirst } = chooseTuning(systems, issues);
+  const tuning = chooseTuning(systems, issues);
 
   const writer = new BarWriter(issues);
   for (const system of systems) {
-    readSystem(lowestFirst ? [...system].reverse() : system, writer, issues);
+    readSystem(system, writer, issues);
   }
 
   issues.sort((a, b) => a.line - b.line || a.column - b.column);
@@ -181,7 +187,7 @@ function findSystems(text: string, issues: TextTabIssue[]): System[] {
   const closeGroup = () => {
     for (const block of splitGroup(group)) {
       if (block.length >= minStrings && block.length <= maxStrings) {
-        systems.push(block);
+        systems.push(alignBodies(block));
       } else {
         const found = block.length === 1 ? '1 string line' : `${block.length} string lines`;
         reportLines(block, issues, `Not read: found ${found} together, a tab needs ${minStrings} to ${maxStrings}.`);
@@ -213,7 +219,8 @@ function findSystems(text: string, issues: TextTabIssue[]): System[] {
 }
 
 function parseStringLine(source: string, line: number): StringLine | null {
-  let bodyStart = source.length - source.trimStart().length;
+  const indent = source.length - source.trimStart().length;
+  let bodyStart = indent;
   let label: Label | null = null;
 
   const labelMatch = /^([A-Ga-g])([#♯b♭]?)(\d?)(\s*)/.exec(source.slice(bodyStart, bodyStart + 40));
@@ -234,21 +241,11 @@ function parseStringLine(source: string, line: number): StringLine | null {
     return null;
   }
 
-  // Words after the last bar line or dash ("x2", "let ring") are not part of the string.
-  const lastDash = fullBody.lastIndexOf('-');
-  const lastBar = fullBody.lastIndexOf('|');
-  let bodyLength = fullBody.length;
-  if (lastBar > lastDash) {
-    bodyLength = lastBar + 1;
-  } else {
-    const space = fullBody.slice(lastDash + 1).search(/\s/);
-    if (space >= 0) {
-      bodyLength = lastDash + 1 + space;
-    }
-  }
+  const number = !label && /^[1-8]\|/.test(fullBody) ? Number(fullBody[0]) : null;
+  const bodyLength = findBodyLength(fullBody, number === null ? 0 : 1);
   const body = fullBody.slice(0, bodyLength);
   const tail = fullBody.slice(bodyLength);
-  const barred = body.startsWith('|');
+  const barred = body.startsWith('|') || number !== null;
   if (!looksLikeString(body, barred, barred || label !== null)) {
     return null;
   }
@@ -257,11 +254,40 @@ function parseStringLine(source: string, line: number): StringLine | null {
     line,
     source,
     label,
+    number,
+    labelWidth: bodyStart - indent,
     ...expandTabs(source, body, bodyStart),
     shape: `${label ? 'label' : ''}${barred ? '|' : ''}`,
     hasNotes: /[\dxX]/.test(body),
     tailStart: tail.trim() ? bodyStart + bodyLength + (tail.length - tail.trimStart().length) : -1,
   };
+}
+
+/** Where the string ends and words after it ("x2", "repeat 2-3 times") begin. */
+function findBodyLength(text: string, contentStart: number): number {
+  const lastDash = text.lastIndexOf('-');
+  const afterBar = text.lastIndexOf('|') + 1;
+  if (afterBar > lastDash) return afterBar;
+
+  const isClosed = /[^|\s]/.test(text.slice(contentStart, Math.max(contentStart, afterBar - 1)));
+  let end = isClosed ? afterBar : -1;
+  for (const { 0: word, index } of text.slice(afterBar).matchAll(/\S+/g)) {
+    if (isStringPiece(word)) end = afterBar + index + word.length;
+  }
+  if (end >= 0) {
+    const rest = text.slice(end);
+    const onlyStringSigns = !/[^-\s\dhpbrx/\\~()<>:*]/i.test(rest);
+    const hasStringDashes = /^\s*-|^\S+-/.test(rest) || rest.indexOf('-') !== rest.lastIndexOf('-');
+    if (!onlyStringSigns || !hasStringDashes) return end;
+  }
+  const space = text.slice(lastDash + 1).search(/\s/);
+  return space < 0 ? text.length : lastDash + 1 + space;
+}
+
+/** Whether a piece without spaces is clearly part of a string. "2-3", "palm-mute" and "-->" are not. */
+function isStringPiece(piece: string): boolean {
+  if (/^[<>-]{1,3}$/.test(piece) || /^[("'[*]*(?!xx)[a-z]{2}/i.test(piece)) return false;
+  return piece.includes('--') || (piece.startsWith('-') && piece.lastIndexOf('-') > 0);
 }
 
 function looksLikeString(body: string, barred: boolean, marked: boolean): boolean {
@@ -286,13 +312,18 @@ function looksLikeString(body: string, barred: boolean, marked: boolean): boolea
   return dashes >= (marked ? 1 : 3) && known >= visible * 0.6;
 }
 
-function expandTabs(source: string, body: string, bodyStart: number): Pick<StringLine, 'body' | 'columnOf'> {
-  if (!body.includes('\t')) {
-    return { body, columnOf: (index) => bodyStart + index };
-  }
+function expandTabs(
+  source: string,
+  body: string,
+  bodyStart: number,
+): Pick<StringLine, 'body' | 'columnOf' | 'startPosition'> {
   let position = 0;
   for (let i = 0; i < bodyStart; i++) {
     position = source[i] === '\t' ? position + 8 - (position % 8) : position + 1;
+  }
+  const startPosition = position;
+  if (!body.includes('\t')) {
+    return { body, columnOf: (index) => bodyStart + index, startPosition };
   }
   const characters: string[] = [];
   const columns: number[] = [];
@@ -304,7 +335,32 @@ function expandTabs(source: string, body: string, bodyStart: number): Pick<Strin
     }
     position += width;
   }
-  return { body: characters.join(''), columnOf: (index) => columns[index] ?? bodyStart + body.length };
+  return {
+    body: characters.join(''),
+    columnOf: (index) => columns[index] ?? bodyStart + body.length,
+    startPosition,
+  };
+}
+
+/** Makes the same index in every body of a system the same place in the tab. */
+function alignBodies(system: System): System {
+  if (system.every(({ number }, i) => number === i + 1)) {
+    return system.map((line) => shiftBody(line, -1));
+  }
+  const isBarred = system.some(({ body }) => body.startsWith('|'));
+  if (isBarred || system.every(({ labelWidth }) => labelWidth === system[0].labelWidth)) {
+    return system;
+  }
+  const first = smallest(system.map(({ startPosition }) => startPosition));
+  return system.map((line) => shiftBody(line, line.startPosition - first));
+}
+
+function shiftBody(line: StringLine, by: number): StringLine {
+  return {
+    ...line,
+    body: by < 0 ? line.body.slice(-by) : ' '.repeat(by) + line.body,
+    columnOf: (index) => line.columnOf(Math.max(0, index - by)),
+  };
 }
 
 /** Splits string lines that touch each other into systems. */
@@ -330,12 +386,11 @@ function splitGroup(group: StringLine[]): StringLine[][] {
 }
 
 function splitRepeats(group: StringLine[]): StringLine[][] {
+  const names = group.map(({ label, number }) => label?.pitchClass ?? number);
   for (let size = minStrings; size <= maxStrings && size < group.length; size++) {
     const repeats =
       group.length % size === 0 &&
-      group.every(
-        ({ label }, i) => label && (i < size || label.pitchClass === group[i - size].label?.pitchClass),
-      );
+      names.every((name, i) => name !== null && (i < size || name === names[i - size]));
     if (repeats) return chunk(group, size);
   }
   return group.length > maxStrings && group.length % 6 === 0 ? chunk(group, 6) : [group];
@@ -392,17 +447,24 @@ function pitchOf(name: string): number {
   return naturalPitch(name[0]) + sharp + 12 * Number(name.at(-1));
 }
 
-function chooseTuning(systems: System[], issues: TextTabIssue[]): { tuning: string[]; lowestFirst: boolean } {
-  if (systems.length === 0) return { tuning: [], lowestFirst: false };
+function chooseTuning(systems: System[], issues: TextTabIssue[]): string[] {
+  if (systems.length === 0) return [];
 
   const strings = systems[0].length;
   const labelled = systems.find((system) => system.some(({ label }) => label));
   const candidates = knownTunings.filter(({ length }) => length === strings);
-  let labels = labelled?.map(({ label }) => label) ?? candidates[0].map(() => null);
+  const labels = labelled?.map(({ label }) => label) ?? candidates[0].map(() => null);
 
-  // Some 6-string tabs put the lowest string on the top line.
-  const lowestFirst = strings === 6 && [9, 2, 7, 11, 4].every((pitchClass, i) => labels[i + 1]?.pitchClass === pitchClass);
-  if (lowestFirst) labels = [...labels].reverse();
+  if (labelled && strings === 6 && [4, 9, 2, 7, 11, 4].every((pitchClass, i) => labels[i]?.pitchClass === pitchClass)) {
+    const { line, source } = labelled[0];
+    issues.push({
+      kind: 'tuning',
+      line: line + 1,
+      column: source.length - source.trimStart().length + 1,
+      text: labels.map((label) => label?.name).join(' '),
+      message: 'This tab looks upside down, with the lowest string on top. It was read top line first, so pitches may be wrong.',
+    });
+  }
 
   const base =
     candidates.find((tuning) => tuning.every((name, i) => labels[i]?.pitchClass === pitchOf(name) % 12)) ??
@@ -410,9 +472,9 @@ function chooseTuning(systems: System[], issues: TextTabIssue[]): { tuning: stri
   const tuning = labels.map((label, i) => {
     if (!label) return base[i];
     if (label.octave !== null) return `${label.name}${label.octave}`;
-    // The octave that lands closest to the usual string. Cb and B# belong to the octave next door.
+    // From 8 semitones below the usual string to 3 above. Cb and B# belong to the octave next door.
     const usual = pitchOf(base[i]);
-    const pitch = usual + ((label.pitchClass - usual + 126) % 12) - 6;
+    const pitch = usual + ((label.pitchClass - usual + 128) % 12) - 8;
     const written = naturalPitch(label.name[0]) + (label.name.endsWith('#') ? 1 : label.name.endsWith('b') ? -1 : 0);
     return `${label.name}${(pitch - written) / 12}`;
   });
@@ -431,7 +493,7 @@ function chooseTuning(systems: System[], issues: TextTabIssue[]): { tuning: stri
       }
     }
   }
-  return { tuning, lowestFirst };
+  return tuning;
 }
 
 function sameString(a: Label, b: Label): boolean {

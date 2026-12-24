@@ -169,6 +169,45 @@ describe('strings, frets and bars', () => {
     expect(load(read(tab(bass, bass))).bars).toEqual(['1:2', '1:2']);
   });
 
+  test('leaves string numbers out of the notes', () => {
+    const numbered = (strings: number) => tab(...Array.from({ length: strings }, (_, i) => `${i + 1}|-0-1-|`));
+    const chords = (strings: number) =>
+      [0, 1].map((fret) => Array.from({ length: strings }, (_, i) => `${i + 1}:${fret}`).join('+')).join(' ');
+
+    const result = read(numbered(6));
+    expect(load(result).bars).toEqual([chords(6)]);
+    expect(result.issues).toEqual([]);
+    expect(load(read(tab('-------------', numbered(6)))).bars).toEqual([chords(6)]);
+    expect(load(read(tab(numbered(4), numbered(4)))).bars).toEqual([chords(4), chords(4)]);
+    expect(read(numbered(6).replace('1|-0-1-|', '1|-0-?-|')).issues).toMatchObject([
+      { kind: 'symbol', line: 1, column: 6, text: '?' },
+    ]);
+  });
+
+  test('keeps a first fret before a bar line when the lines are not numbered', () => {
+    const result = read(tab('3|-0-1-|', ...Array<string>(5).fill('-|-----|')));
+    expect(load(result).bars).toEqual(['1:3', '1:0 1:1']);
+  });
+
+  test.each([
+    ['left', ['D----3---5---', 'A----3---5---', 'F#---3---5---', 'D----3---5---', 'A----3---5---', 'D----3---5---']],
+    ['right', [' D---3---5---', ' A---3---5---', 'F#---3---5---', ' D---3---5---', ' A---3---5---', ' D---3---5---']],
+    ['tab', ['D\t---3---5---', 'A\t---3---5---', 'F#\t---3---5---', 'D\t---3---5---', 'A\t---3---5---', 'D\t---3---5---']],
+  ])('lines up chords under labels of different widths: %s', (_, lines) => {
+    const result = read(tab(...lines));
+    const chord = (fret: number) => [1, 2, 3, 4, 5, 6].map((string) => `${string}:${fret}`).join('+');
+    expect(load(result).bars).toEqual([`${chord(3)} ${chord(5)}`]);
+    expect(result.issues).toEqual([]);
+  });
+
+  test('gives the source column when labels have different widths', () => {
+    const lines = ['D----3---5---', 'A--------?---', 'F#-------?---', 'D------------', 'A------------', 'D------------'];
+    expect(read(tab(...lines)).issues).toMatchObject([
+      { line: 2, column: 10, text: '?' },
+      { line: 3, column: 10, text: '?' },
+    ]);
+  });
+
   test('reports a block with another string count', () => {
     const result = read(tab(plain, '', plain, '', 'G|-7-|', 'D|---|', 'A|---|', 'E|---|'));
     expect(result.noteCount).toBe(22);
@@ -190,6 +229,8 @@ describe('tunings', () => {
     ['Eb Bb Gb Db Ab Eb', 'Eb4 Bb3 Gb3 Db3 Ab2 Eb2'],
     ['E4 B3 G3 D3 A2 C2', 'E4 B3 G3 D3 A2 C2'],
     ['Cb Cb G D A B#', 'Cb4 Cb4 G3 D3 A2 B#1'],
+    ['A E C G D A', 'A3 E3 C3 G2 D2 A1'],
+    ['e B G D A A', 'E4 B3 G3 D3 A2 A1'],
     ['e B G D A E B', 'E4 B3 G3 D3 A2 E2 B1'],
     ['e B G D A E B F#', 'E4 B3 G3 D3 A2 E2 B1 F#1'],
   ])('%s', (labels, tuning) => {
@@ -206,10 +247,10 @@ describe('tunings', () => {
     expect(result.noteCount).toBe(strings);
   });
 
-  test('turns a tab with the lowest string on top the right way up', () => {
+  test('reports a tab with the lowest string on top and reads it top line first', () => {
     const result = read(system('E A D G B e'));
-    expect(result.tuning).toEqual(['E4', 'B3', 'G3', 'D3', 'A2', 'E2']);
-    expect(load(result).bars).toEqual(['1:5+2:4+3:3+4:2+5:1+6:0']);
+    expect(load(result).bars).toEqual(['1:0+2:1+3:2+4:3+5:4+6:5']);
+    expect(result.issues).toMatchObject([{ kind: 'tuning', line: 1, column: 1, text: 'E A D G B E' }]);
   });
 
   test('reports labels that change later in the tab', () => {
@@ -356,6 +397,39 @@ describe('technique marks', () => {
   });
 });
 
+describe('text after a string line', () => {
+  const system = (first: string, others: string) => tab(first, ...['B', 'G', 'D', 'A', 'E'].map((label) => label + others));
+
+  test.each(['repeat 2-3 times', 'x4 - slower', '(palm-mute)', '- slower', '-- 2-3 times', '--> 2-3 times', '2-3x', 'P.M. 2-3-4'])(
+    'after a closing bar line: %s',
+    (comment) => {
+      const result = read(system(`e|-0-1-2-3-|  ${comment}`, '|---------|'));
+      expect(load(result).bars).toEqual(['1:0 1:1 1:2 1:3']);
+      expect(load(result).notes.some((note) => note.isHammerPullOrigin)).toBe(false);
+      expect(result.issues).toMatchObject([{ kind: 'text', line: 1, column: 15, text: comment }]);
+    },
+  );
+
+  test.each(['play 2-3 times', 'x4 - slower', '2-3x'])('without a closing bar line: %s', (comment) => {
+    for (const start of ['', '|']) {
+      const result = read(system(`e${start}---0--- ${comment}`, `${start}-------`));
+      expect(load(result).bars).toEqual(['1:0']);
+      expect(result.issues).toMatchObject([{ kind: 'text', line: 1, column: 10 + start.length, text: comment }]);
+    }
+  });
+
+  test.each([
+    ['|-0-|-1-2', ['1:0', '1:1 1:2']],
+    ['|-0-|5-7', ['1:0', '1:5 1:7']],
+    ['|-0-- -1-2-', ['1:0 1:1 1:2']],
+    ['- 0 - 1 - 2 -', ['1:0 1:1 1:2']],
+  ])('keeps an open bar: %s', (first, bars) => {
+    const result = read(system(`e${first}`, first.replace(/\d/g, '-')));
+    expect(load(result).bars).toEqual(bars);
+    expect(result.issues).toEqual([]);
+  });
+});
+
 describe('input without a readable tab', () => {
   test.each(['', '\n\n', 'Hello there\nthis is a song', 'Am  F  C  G', '- one\n- two\n- three\n- four'])(
     'gives a result for %j',
@@ -400,6 +474,9 @@ describe('hostile input', () => {
     ['notes with tab characters', sixLines('-5\t')],
     ['short string lines', fill('|-1\n')],
     ['labels', fill('E')],
+    ['words after a string', `|-1-|${fill(' 2-3 a').slice(5)}`],
+    ['labels of different widths', fill('D---1\nF#--1\nA---1\nD---1\n\n')],
+    ['a deep indent', tab('D---1', 'A---1', 'D---1', `${fill('\t').slice(40)}F#--1`)],
     ['a whole song', fill(`${plain}\n\n`)],
   ])('reads the largest input in linear time: %s', (_, text) => {
     const start = performance.now();
