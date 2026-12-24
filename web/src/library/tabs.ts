@@ -1,7 +1,6 @@
 // The library's data: what a tab looks like in the API's answers, the calls
 // that read and change the library, and the words a row shows. No React here.
-import { api, upload } from '../app/api.ts';
-import type { UploadOptions } from '../app/api.ts';
+import { api } from '../app/api.ts';
 
 /** One tab as GET /api/tabs lists it. The row uses these fields; the API sends a few more. */
 export type Tab = {
@@ -24,6 +23,9 @@ export type Instrument = (typeof INSTRUMENTS)[number];
 /** The API refuses a larger file. Checked here first, so a large file is not sent only to be refused. */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const TOO_LARGE = 'The file is larger than 10 MB.';
+
+/** Long enough to send the largest file over a slow line. */
+export const IMPORT_GIVE_UP_AFTER_MS = 5 * 60_000;
 
 const FORMAT_NAMES: Record<string, string> = {
   gp3: 'GP3',
@@ -78,8 +80,15 @@ export async function deleteTab(id: string): Promise<void> {
 }
 
 /** Stores one file as a new tab. `audioRemoved` says the file had audio in it, which Riffbook did not keep. */
-export async function importTab(file: File, options: UploadOptions): Promise<{ tab: Tab; audioRemoved: boolean }> {
-  const answer = (await upload('/api/tabs', file, options)) as { tab?: unknown; audioRemoved?: unknown } | null;
+export async function importTab(file: File, signal: AbortSignal): Promise<{ tab: Tab; audioRemoved: boolean }> {
+  const body = new FormData();
+  body.append('file', file, file.name);
+  const answer = (await api('/api/tabs', {
+    method: 'POST',
+    body,
+    signal,
+    giveUpAfterMs: IMPORT_GIVE_UP_AFTER_MS,
+  })) as { tab?: unknown; audioRemoved?: unknown } | null | undefined;
   return { tab: expectTab(answer?.tab), audioRemoved: answer?.audioRemoved === true };
 }
 

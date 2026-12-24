@@ -15,6 +15,10 @@ type TabRowProps = {
   /** This tab is the one open on the right. */
   open: boolean;
   now: Date;
+  /** A request for this tab has started: keep the row listed so its outcome can be seen. */
+  onHold: () => void;
+  /** The row is back to normal, so search and the filter may hide it again. */
+  onRelease: () => void;
   onRenamed: (tab: Tab) => void;
   onDeleted: (tab: Tab) => void;
 };
@@ -29,7 +33,7 @@ function reasonFor(error: unknown, fallback: string) {
  * about it, and a key that turns the row into a rename form. Delete is
  * in that form and asks before it deletes.
  */
-export function TabRow({ tab, open, now, onRenamed, onDeleted }: TabRowProps) {
+export function TabRow({ tab, open, now, onHold, onRelease, onRenamed, onDeleted }: TabRowProps) {
   const [mode, setMode] = useState<'row' | 'rename' | 'confirm'>('row');
   const [title, setTitle] = useState(tab.title);
   const [busy, setBusy] = useState(false);
@@ -61,6 +65,9 @@ export function TabRow({ tab, open, now, onRenamed, onDeleted }: TabRowProps) {
     moved.current = true;
     setProblem(null);
     setMode(next);
+    if (next === 'row') {
+      onRelease();
+    }
   }
 
   function startRename() {
@@ -80,6 +87,7 @@ export function TabRow({ tab, open, now, onRenamed, onDeleted }: TabRowProps) {
       return;
     }
     setBusy(true);
+    onHold();
     setProblem(null);
     try {
       onRenamed(await renameTab(tab.id, wanted));
@@ -93,6 +101,7 @@ export function TabRow({ tab, open, now, onRenamed, onDeleted }: TabRowProps) {
 
   async function remove() {
     setBusy(true);
+    onHold();
     setProblem(null);
     try {
       await deleteTab(tab.id);

@@ -35,7 +35,6 @@ function Pieces() {
               Off
             </SoftKey>
           </div>
-          <progress aria-label="Half done" max={1} value={0.5} />
         </GlassDisplay>
         <Field label="Field" placeholder="Field" value={typed} onChange={setTyped} />
         <div className="pieces-row">

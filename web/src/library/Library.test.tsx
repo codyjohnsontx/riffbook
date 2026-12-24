@@ -4,12 +4,11 @@ import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from '../app/api.ts';
 import { App } from '../app/App.tsx';
-import { FakeXhr } from '../fake-xhr.ts';
 import { MAX_FILE_BYTES } from './tabs.ts';
 import type { Tab } from './tabs.ts';
 
-// The API is mocked at fetch, and at XMLHttpRequest for uploads. Each test
-// says how it answers, by method and path, in the shapes the library API uses.
+// The API is mocked at fetch. Each test says how it answers, by method and
+// path, in the shapes the library API uses.
 type Answer = (init?: RequestInit) => Response | Promise<Response>;
 let answers: Record<string, Answer>;
 const fetchMock = vi.fn<typeof fetch>(async (input, init) => answers[`${init?.method ?? 'GET'} ${String(input)}`](init));
@@ -114,12 +113,18 @@ function pickFiles(...files: File[]) {
   fireEvent.change(screen.getByLabelText('Files to import'), { target: { files } });
 }
 const file = (name: string, size = 4) => new File([new Uint8Array(size)], name);
+const imported = (title: string, audioRemoved = false) => json(201, { tab: tab({ id: title, title }), audioRemoved });
+/** Answers the imports in this order. */
+function answerImports(...inOrder: Answer[]) {
+  answers['POST /api/tabs'] = (init) => inOrder.shift()!(init);
+}
+/** The files sent to the API, in order. */
+const sentFiles = () => calls('POST').map(([, init]) => (init!.body as FormData).get('file') as File);
+const alerts = () => screen.getAllByRole('alert').map((alert) => alert.textContent);
 
 beforeEach(() => {
   answers = { 'GET /api/me': json(200, { email: 'player@example.com' }) };
   vi.stubGlobal('fetch', fetchMock);
-  vi.stubGlobal('XMLHttpRequest', FakeXhr);
-  FakeXhr.reset();
 });
 
 afterEach(() => {
@@ -236,6 +241,7 @@ test('a search with no result says so, and Show all tabs brings the list back', 
 
   press('Show all tabs');
   expect(titles()).toHaveLength(3);
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Two Bar Walk' }));
   expect((screen.getByRole('searchbox', { name: 'Search tabs' }) as HTMLInputElement).value).toBe('');
   expect(key('All').getAttribute('aria-pressed')).toBe('true');
 });
@@ -303,8 +309,9 @@ test('a library that cannot be loaded says so, and Try again loads it', async ()
 
   answers['GET /api/tabs'] = json(200, [walk]);
   press('Try again');
-  expect(await screen.findByRole('link', { name: 'Two Bar Walk' })).toBeDefined();
+  const link = await screen.findByRole('link', { name: 'Two Bar Walk' });
   expect(screen.queryByRole('alert')).toBeNull();
+  expect(document.activeElement).toBe(link);
 });
 
 test('a server that never wakes ends as a failed load, not an empty library', async () => {
@@ -474,6 +481,41 @@ test('a failed rename puts the keyboard back in the title, where Escape closes t
   expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
 });
 
+test('a rename that no longer matches the search moves the keyboard to the row in its place', async () => {
+  await openLibrary([walk, tab({ id: 'w2', title: 'Two Step' })]);
+  answers[`PATCH /api/tabs/${walk.id}`] = json(200, { ...walk, title: 'Walk' });
+  search('two');
+
+  press('Rename or delete Two Bar Walk');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Walk' } });
+  press('Save');
+
+  expect(await screen.findByText('1 of 2 tabs')).toBeDefined();
+  expect(titles()).toEqual(['Two Step']);
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Two Step' }));
+});
+
+test('a rename that fails after a search would hide its row still shows the reason and the typed title', async () => {
+  await openLibrary();
+  const answer = answerLater(`PATCH /api/tabs/${walk.id}`);
+
+  press('Rename or delete Two Bar Walk');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Walk' } });
+  press('Save');
+  search('island');
+  await answer(status(500));
+
+  expect(screen.getByRole('alert').textContent).toBe('Riffbook could not rename the tab. Try again.');
+  expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('Walk');
+
+  // The row stays while it is still being worked on, and goes once the form is closed.
+  press('Delete');
+  expect(screen.getByRole('alertdialog', { name: 'Delete “Two Bar Walk”?' })).toBeDefined();
+  press('Keep');
+  expect(titles()).toEqual(['Island Strum']);
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Island Strum' }));
+});
+
 // ---- Delete
 
 test('Delete asks first, says it cannot be undone, and Keep deletes nothing', async () => {
@@ -566,6 +608,22 @@ test('a failed delete puts the keyboard back on Keep', async () => {
   expect(document.activeElement).toBe(key('Keep'));
 });
 
+test('a delete that fails after the filter would hide its row still says so, until Keep', async () => {
+  await openLibrary();
+  const answer = answerLater(`DELETE /api/tabs/${walk.id}`);
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+  press('Ukulele');
+  expect(key('Deleting')).toBeDefined();
+  await answer(status(500));
+
+  expect(screen.getByRole('alert').textContent).toBe('Riffbook could not delete the tab. Try again.');
+  press('Keep');
+  expect(titles()).toEqual(['Island Strum']);
+});
+
 test('a slow delete leaves the focus where the person has put it', async () => {
   await openLibrary();
   const answer = answerLater(`DELETE /api/tabs/${walk.id}`);
@@ -612,12 +670,13 @@ test('a tab that is opened while it is being deleted is closed', async () => {
 test('a tab imported during a delete does not shift the row that gets the focus', async () => {
   await openLibrary();
   const answer = answerLater(`DELETE /api/tabs/${walk.id}`);
+  const answerImport = answerLater('POST /api/tabs');
   pickFiles(file('new-riff.gp5'));
 
   press('Rename or delete Two Bar Walk');
   press('Delete');
   press('Delete');
-  await act(async () => FakeXhr.sent[0].answer(201, { tab: tab({ id: 'new', title: 'New Riff' }), audioRemoved: false }));
+  await answerImport(imported('New Riff'));
   await answer(status(204));
 
   expect(titles()).toEqual(['New Riff', 'Island Strum', 'Slow Scale']);
@@ -650,70 +709,80 @@ test('Import opens the file picker, which takes several files of any kind', asyn
   expect(picker.multiple).toBe(true);
 });
 
-test('an imported file is sent to the API with progress, then listed first', async () => {
+test('an imported file is sent to the API, named while it is under way, then listed first', async () => {
   await openLibrary();
-  search('walk');
-  const riff = file('new-riff.gp5', 2048);
+  const answer = answerLater('POST /api/tabs');
 
-  pickFiles(riff);
+  pickFiles(file('new-riff.gp5', 2048));
 
-  const [request] = FakeXhr.sent;
-  expect(request.method).toBe('POST');
-  expect(request.path).toBe('/api/tabs');
-  expect(request.headers.get('X-Riffbook')).toBe('1');
-  expect(request.file.name).toBe('new-riff.gp5');
-  expect(request.file.size).toBe(2048);
-  expect(screen.getByText('Sending', { exact: false }).textContent).toBe('Sending new-riff.gp5');
-  expect(screen.getByText('0% sent')).toBeDefined();
+  const [[path, init]] = calls('POST');
+  expect(path).toBe('/api/tabs');
+  expect(new Headers(init?.headers).get('X-Riffbook')).toBe('1');
+  expect(sentFiles()[0].name).toBe('new-riff.gp5');
+  expect(sentFiles()[0].size).toBe(2048);
+  expect(screen.getByText('new-riff.gp5').parentElement!.textContent).toBe('Importing new-riff.gp5');
   expect((key('Import') as HTMLButtonElement).disabled).toBe(true);
 
-  act(() => request.progress(512, 2048));
-  const bar = screen.getByRole('progressbar', { name: 'Import of new-riff.gp5' }) as HTMLProgressElement;
-  expect(bar.value).toBe(0.25);
-  expect(screen.getByText('25% sent')).toBeDefined();
+  await answer(imported('New Riff'));
 
-  // All sent: the wait is now for the API to read the file, which has no known length.
-  act(() => request.progress(2048, 2048));
-  expect(screen.getByText('Reading', { exact: false }).textContent).toBe('Reading new-riff.gp5');
-  expect(screen.getByText('Waiting for the server')).toBeDefined();
-  expect(bar.hasAttribute('value')).toBe(false);
-
-  const saved = tab({ id: 'new', title: 'New Riff' });
-  await act(async () => request.answer(201, { tab: saved, audioRemoved: false }));
-
-  expect(screen.queryByRole('progressbar')).toBeNull();
   expect(screen.getByText('new-riff.gp5').parentElement!.textContent).toBe('new-riff.gp5Imported.');
-  // The search that was hiding other rows is cleared, so the new tab shows, first.
   expect(titles()).toEqual(['New Riff', 'Two Bar Walk', 'Island Strum', 'Slow Scale']);
   expect(screen.getByText('4 tabs')).toBeDefined();
   expect((key('Import') as HTMLButtonElement).disabled).toBe(false);
 
   press('Close');
   expect(screen.queryByText('new-riff.gp5')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'New Riff' }));
+});
+
+test('an import leaves the search and the instrument filter as they are', async () => {
+  await openLibrary();
+  const answer = answerLater('POST /api/tabs');
+
+  pickFiles(file('new-riff.gp5'));
+  search('wal');
+  press('Bass');
+  await answer(imported('New Riff'));
+
+  expect(screen.getByText('Imported.')).toBeDefined();
+  expect((screen.getByRole('searchbox', { name: 'Search tabs' }) as HTMLInputElement).value).toBe('wal');
+  expect(key('Bass').getAttribute('aria-pressed')).toBe('true');
+  expect(titles()).toEqual(['Two Bar Walk']);
+  expect(screen.getByText('1 of 4 tabs')).toBeDefined();
+});
+
+test('a slow import is not taken for a sleeping server, and has five minutes', async () => {
+  await openLibrary();
+  answers['POST /api/tabs'] = (init) =>
+    new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(new Error('aborted'))));
+  vi.useFakeTimers();
+
+  pickFiles(file('big.gp'));
+  await act(() => vi.advanceTimersByTimeAsync(5 * 60_000 - 1));
+  expect(screen.getByText('big.gp').parentElement!.textContent).toBe('Importing big.gp');
+  expect(screen.getByRole('status').textContent).toBe('');
+
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(alerts()).toEqual(['big.gpThe server did not answer. Try again.']);
 });
 
 test('a Guitar Pro file with audio is imported, and the person is told the audio was not saved', async () => {
   await openLibrary();
+  answerImports(imported('With Backing', true));
 
   pickFiles(file('with-backing.gp'));
-  await act(async () => FakeXhr.sent[0].answer(201, { tab: tab({ id: 'new', title: 'With Backing' }), audioRemoved: true }));
 
-  expect(screen.getByText('Imported. The audio in the file was not saved.')).toBeDefined();
+  expect(await screen.findByText('Imported. The audio in the file was not saved.')).toBeDefined();
   expect(screen.getByRole('link', { name: 'With Backing' })).toBeDefined();
 });
 
 test('a file the API refuses shows the reason the API gave', async () => {
   await openLibrary();
+  answerImports(problem(422, 'Riffbook reads .gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl and .alphatex files.'));
 
   pickFiles(file('lyrics.txt'));
-  await act(async () =>
-    FakeXhr.sent[0].answer(422, {
-      status: 422,
-      detail: 'Riffbook reads .gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl and .alphatex files.',
-    }),
-  );
 
-  expect(screen.getByRole('alert').textContent).toBe(
+  expect((await screen.findByRole('alert')).textContent).toBe(
     'lyrics.txtRiffbook reads .gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl and .alphatex files.',
   );
   expect(titles()).toHaveLength(3);
@@ -725,18 +794,18 @@ test('a file over 10 MB is refused with the limit, without being sent', async ()
   pickFiles(file('whole-album.gp', MAX_FILE_BYTES + 1));
 
   expect((await screen.findByRole('alert')).textContent).toBe('whole-album.gpThe file is larger than 10 MB.');
-  expect(FakeXhr.sent).toHaveLength(0);
+  expect(calls('POST')).toHaveLength(0);
 });
 
 test('a file of exactly 10 MB is sent, and the limit the API or a gateway gives is shown', async () => {
   await openLibrary();
+  // A gateway in front of the API refuses with a bare 413.
+  answerImports(problem(413, 'The file is larger than 10 MB without its audio.'), status(413));
 
   pickFiles(file('just-fits.gp', MAX_FILE_BYTES), file('behind-a-gateway.gp'));
-  await act(async () => FakeXhr.sent[0].answer(413, { status: 413, detail: 'The file is larger than 10 MB without its audio.' }));
-  // A gateway in front of the API refuses with a bare 413.
-  await act(async () => FakeXhr.sent[1].answer(413));
 
-  expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+  await screen.findByRole('button', { name: 'Close' });
+  expect(alerts()).toEqual([
     'just-fits.gpThe file is larger than 10 MB without its audio.',
     'behind-a-gateway.gpThe file is larger than 10 MB.',
   ]);
@@ -744,36 +813,36 @@ test('a file of exactly 10 MB is sent, and the limit the API or a gateway gives 
 
 test('several files are imported one after the other, each with its own result', async () => {
   await openLibrary();
+  const first = answerLater('POST /api/tabs');
 
   pickFiles(file('first.gp5'), file('broken.gp5'), file('third.musicxml'));
 
-  expect(FakeXhr.sent).toHaveLength(1);
-  expect(screen.getByText('0% sent, file 1 of 3')).toBeDefined();
-  await act(async () => FakeXhr.sent[0].answer(201, { tab: tab({ id: 'n1', title: 'First' }), audioRemoved: false }));
+  expect(calls('POST')).toHaveLength(1);
+  expect(screen.getByText('first.gp5').parentElement!.textContent).toBe('Importing first.gp5, 1 of 3');
+  const second = answerLater('POST /api/tabs');
+  await first(imported('First'));
 
-  expect(FakeXhr.sent).toHaveLength(2);
-  expect(screen.getByText('0% sent, file 2 of 3')).toBeDefined();
+  expect(calls('POST')).toHaveLength(2);
+  expect(screen.getByText('broken.gp5').parentElement!.textContent).toBe('Importing broken.gp5, 2 of 3');
   expect(screen.getByText('first.gp5')).toBeDefined();
-  await act(async () =>
-    FakeXhr.sent[1].answer(422, { status: 422, detail: 'The file is damaged or is not a tab Riffbook can read.' }),
-  );
+  const third = answerLater('POST /api/tabs');
+  await second(problem(422, 'The file is damaged or is not a tab Riffbook can read.'));
+  await third(imported('Third'));
 
-  expect(FakeXhr.sent[2].file.name).toBe('third.musicxml');
-  await act(async () => FakeXhr.sent[2].answer(201, { tab: tab({ id: 'n3', title: 'Third' }), audioRemoved: false }));
-
+  expect(sentFiles().map((sent) => sent.name)).toEqual(['first.gp5', 'broken.gp5', 'third.musicxml']);
   expect(titles()).toEqual(['Third', 'First', 'Two Bar Walk', 'Island Strum', 'Slow Scale']);
-  expect(screen.getByRole('alert').textContent).toBe('broken.gp5The file is damaged or is not a tab Riffbook can read.');
-  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(alerts()).toEqual(['broken.gp5The file is damaged or is not a tab Riffbook can read.']);
+  expect(key('Close')).toBeDefined();
 });
 
 test('an import the server never answers says so', async () => {
   await openLibrary();
+  answerImports(dropped, status(502));
 
   pickFiles(file('first.gp5'), file('second.gp5'));
-  await act(async () => FakeXhr.sent[0].fail());
-  await act(async () => FakeXhr.sent[1].answer(502));
 
-  expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+  await screen.findByRole('button', { name: 'Close' });
+  expect(alerts()).toEqual([
     'first.gp5The server did not answer. Try again.',
     'second.gp5The server did not answer. Try again.',
   ]);
@@ -781,36 +850,39 @@ test('an import the server never answers says so', async () => {
 
 test('an import that fails without a reason, or answers with something else than a tab, says so', async () => {
   await openLibrary();
+  answerImports(status(500), json(201, { saved: true }), status(200));
 
-  pickFiles(file('first.gp5'), file('second.gp5'));
-  await act(async () => FakeXhr.sent[0].answer(500));
-  await act(async () => FakeXhr.sent[1].answer(201, { saved: true }));
+  pickFiles(file('first.gp5'), file('second.gp5'), file('third.gp5'));
 
-  expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+  await screen.findByRole('button', { name: 'Close' });
+  expect(alerts()).toEqual([
     'first.gp5Riffbook could not import this file.',
     'second.gp5Riffbook could not import this file.',
+    'third.gp5Riffbook could not import this file.',
   ]);
   expect(titles()).toHaveLength(3);
 });
 
 test('a lost sign-in while importing goes to the sign-in screen and sends no more files', async () => {
   await openLibrary();
+  answerImports(status(401));
 
   pickFiles(file('first.gp5'), file('second.gp5'));
-  await act(async () => FakeXhr.sent[0].answer(401));
 
   expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeDefined();
-  expect(FakeXhr.sent).toHaveLength(1);
+  expect(calls('POST')).toHaveLength(1);
 });
 
 test('leaving the library stops the upload under way', async () => {
   await openLibrary();
   answers['POST /api/auth/logout'] = status(204);
+  answerLater('POST /api/tabs');
 
   pickFiles(file('first.gp5'));
-  const stopped = vi.spyOn(FakeXhr.sent[0], 'abort');
+  const { signal } = calls('POST')[0][1]!;
+  expect(signal!.aborted).toBe(false);
   press('Sign out');
 
   expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeDefined();
-  expect(stopped).toHaveBeenCalledTimes(1);
+  expect(signal!.aborted).toBe(true);
 });

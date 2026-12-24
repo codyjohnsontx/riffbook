@@ -16,8 +16,8 @@ type Load = { status: 'loading' } | { status: 'failed' } | { status: 'ready'; ta
 /** How often the library checks whether a new day has begun. */
 const CHECK_DAY_EVERY_MS = 60_000;
 
-/** The file being imported now. `sent` runs from 0 to 1 as the file leaves the device. */
-type Progress = { name: string; position: number; count: number; sent: number };
+/** The file being imported now, and its place among the picked files. */
+type Progress = { name: string; position: number; count: number };
 
 type Outcome = { name: string; imported: boolean; text: string };
 
@@ -49,13 +49,15 @@ export function Library({ openTabId }: { openTabId?: string }) {
   const [instrument, setInstrument] = useState<Instrument | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
+  /** The rows with a request under way or failed. Search and the filter do not hide them. */
+  const [held, setHeld] = useState<string[]>([]);
   const [now, setNow] = useState(() => new Date());
   const navigate = useNavigate();
   const filePicker = useRef<HTMLInputElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const uploading = useRef<AbortController | null>(null);
-  /** After a delete: the place in the list whose row gets the focus, or -1. */
+  /** After a control or its row is gone: the place in the list whose row gets the focus, or -1. */
   const focusRow = useRef(-1);
 
   useEffect(() => {
@@ -83,7 +85,8 @@ export function Library({ openTabId }: { openTabId?: string }) {
   }, []);
 
   const tabs = load.status === 'ready' ? load.tabs : [];
-  const found = findTabs(tabs, search, instrument);
+  const matches = findTabs(tabs, search, instrument);
+  const found = held.length === 0 ? matches : tabs.filter((tab) => matches.includes(tab) || held.includes(tab.id));
 
   /** What is on the screen now, for a request that answers after later renders. */
   const latest = useRef({ openTabId, found });
@@ -91,9 +94,12 @@ export function Library({ openTabId }: { openTabId?: string }) {
     latest.current = { openTabId, found };
   });
 
-  // After a delete the keyboard moves to the row that took the deleted one's place,
+  // When the control with the focus is gone, the keyboard moves to the row in its place,
   // unless the person has gone on to another control.
   useLayoutEffect(() => {
+    if (load.status === 'loading') {
+      return;
+    }
     const place = focusRow.current;
     focusRow.current = -1;
     if (place < 0 || document.activeElement !== document.body) {
@@ -102,24 +108,36 @@ export function Library({ openTabId }: { openTabId?: string }) {
     const links = list.current?.querySelectorAll<HTMLElement>('.tab-link') ?? [];
     const next = links[Math.min(place, links.length - 1)] ?? searchField.current;
     next?.focus();
-  }, [load]);
+  });
 
   function changeTabs(change: (tabs: Tab[]) => Tab[]) {
     setLoad((current) => (current.status === 'ready' ? { status: 'ready', tabs: change(current.tabs) } : current));
   }
 
+  function release(id: string) {
+    focusRow.current = latest.current.found.findIndex((tab) => tab.id === id);
+    setHeld((current) => current.filter((other) => other !== id));
+  }
+
   function retry() {
+    focusRow.current = 0;
     setLoad({ status: 'loading' });
     setAttempt((n) => n + 1);
   }
 
   function showAll() {
+    focusRow.current = 0;
     setSearch('');
     setInstrument(null);
   }
 
+  function closeReport() {
+    focusRow.current = 0;
+    setOutcomes([]);
+  }
+
   function handleDeleted(deleted: Tab) {
-    focusRow.current = latest.current.found.findIndex((tab) => tab.id === deleted.id);
+    release(deleted.id);
     changeTabs((current) => current.filter((tab) => tab.id !== deleted.id));
     if (deleted.id === latest.current.openTabId) {
       navigate('/');
@@ -132,20 +150,14 @@ export function Library({ openTabId }: { openTabId?: string }) {
     const done: Outcome[] = [];
     setOutcomes([]);
     for (const [index, file] of files.entries()) {
-      const step = { name: file.name, position: index + 1, count: files.length };
       try {
         if (file.size > MAX_FILE_BYTES) {
           // The API would say the same, after the whole file had been sent.
           throw new ApiError(413, TOO_LARGE);
         }
-        setProgress({ ...step, sent: 0 });
-        const saved = await importTab(file, {
-          signal: controller.signal,
-          onProgress: (sent, total) => setProgress({ ...step, sent: total > 0 ? sent / total : 0 }),
-        });
+        setProgress({ name: file.name, position: index + 1, count: files.length });
+        const saved = await importTab(file, controller.signal);
         changeTabs((current) => [saved.tab, ...current]);
-        // The new tab is at the top; make sure a search or filter is not hiding it.
-        showAll();
         done.push({
           name: file.name,
           imported: true,
@@ -205,21 +217,10 @@ export function Library({ openTabId }: { openTabId?: string }) {
       {(progress !== null || outcomes.length > 0) && (
         <GlassDisplay className="import-report">
           {progress !== null && (
-            <div className="import-progress" aria-live="polite">
-              <p>
-                {progress.sent < 1 ? 'Sending' : 'Reading'} <span className="as-typed">{progress.name}</span>
-              </p>
-              <progress
-                aria-label={`Import of ${progress.name}`}
-                max={1}
-                // Without a value the bar shows work of unknown length: the server is reading the file.
-                {...(progress.sent < 1 ? { value: progress.sent } : {})}
-              />
-              <p className="quiet">
-                {progress.sent < 1 ? `${Math.round(progress.sent * 100)}% sent` : 'Waiting for the server'}
-                {progress.count > 1 && `, file ${progress.position} of ${progress.count}`}
-              </p>
-            </div>
+            <p className="import-progress" aria-live="polite">
+              Importing <span className="as-typed">{progress.name}</span>
+              {progress.count > 1 && `, ${progress.position} of ${progress.count}`}
+            </p>
           )}
           {outcomes.length > 0 && (
             <ul className="import-outcomes as-typed">
@@ -231,7 +232,7 @@ export function Library({ openTabId }: { openTabId?: string }) {
               ))}
             </ul>
           )}
-          {progress === null && <SoftKey onClick={() => setOutcomes([])}>Close</SoftKey>}
+          {progress === null && <SoftKey onClick={closeReport}>Close</SoftKey>}
         </GlassDisplay>
       )}
 
@@ -266,6 +267,8 @@ export function Library({ openTabId }: { openTabId?: string }) {
                 tab={tab}
                 open={tab.id === openTabId}
                 now={now}
+                onHold={() => setHeld((current) => [...current, tab.id])}
+                onRelease={() => release(tab.id)}
                 onRenamed={(renamed) => changeTabs((current) => current.map((t) => (t.id === renamed.id ? renamed : t)))}
                 onDeleted={handleDeleted}
               />

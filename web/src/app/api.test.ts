@@ -8,10 +8,7 @@ import {
   RETRY_EVERY_MS,
   ServerUnreachableError,
   SLOW_AFTER_MS,
-  upload,
 } from './api.ts';
-import type { UploadOptions } from './api.ts';
-import { FakeXhr } from '../fake-xhr.ts';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -222,128 +219,21 @@ test('an error status without a reason has no detail', async () => {
   expect((error as ApiError).detail).toBeUndefined();
 });
 
-function startUpload(options: UploadOptions = {}) {
-  vi.stubGlobal('XMLHttpRequest', FakeXhr);
-  FakeXhr.reset();
-  const file = new File(['notes'], 'scale.gp5');
-  const outcome = upload('/api/tabs', file, options).then(
-    (value) => ({ value }),
-    (error: unknown) => ({ error }),
+test('a request with its own limit runs past the usual one, without marking the server as waking', async () => {
+  let signal!: AbortSignal;
+  fetchMock.mockImplementation(
+    (_input, init) =>
+      new Promise((_resolve, reject) => {
+        signal = init!.signal!;
+        signal.addEventListener('abort', () => reject(signal.reason));
+      }),
   );
-  return { file, request: FakeXhr.sent[0], outcome };
-}
 
-test('an upload posts the file as multipart with the CSRF header and returns the JSON answer', async () => {
-  const { file, request, outcome } = startUpload();
+  const outcome = api('/api/tabs', { method: 'POST', giveUpAfterMs: 300_000 }).catch((e: unknown) => e);
+  await vi.advanceTimersByTimeAsync(299_999);
+  expect(signal.aborted).toBe(false);
+  expect(isServerWaking()).toBe(false);
 
-  expect(request.method).toBe('POST');
-  expect(request.path).toBe('/api/tabs');
-  expect(request.headers.get('X-Riffbook')).toBe('1');
-  expect(request.headers.has('Content-Type')).toBe(false);
-  expect(request.file.name).toBe('scale.gp5');
-  expect(request.file.size).toBe(file.size);
-
-  request.answer(201, { tab: { id: '1' }, audioRemoved: false });
-  expect(await outcome).toEqual({ value: { tab: { id: '1' }, audioRemoved: false } });
-});
-
-test('an upload reports how much of the file has been sent', () => {
-  const onProgress = vi.fn();
-  const { request } = startUpload({ onProgress });
-
-  request.progress(512, 2048);
-  request.progress(2048, 2048);
-
-  expect(onProgress.mock.calls).toEqual([
-    [512, 2048],
-    [2048, 2048],
-  ]);
-});
-
-test('a refused upload rejects with the status and the reason the API gave', async () => {
-  const { request, outcome } = startUpload();
-
-  request.answer(422, { status: 422, detail: 'The file has no music in it.' });
-
-  const { error } = (await outcome) as { error: ApiError };
-  expect(error).toBeInstanceOf(ApiError);
-  expect(error.status).toBe(422);
-  expect(error.detail).toBe('The file has no music in it.');
-});
-
-test('a 401 on an upload tells the unauthorized listeners', async () => {
-  const listener = vi.fn();
-  const unsubscribe = onUnauthorized(listener);
-  const { request, outcome } = startUpload();
-
-  request.answer(401);
-
-  expect(((await outcome) as { error: ApiError }).error.status).toBe(401);
-  expect(listener).toHaveBeenCalledTimes(1);
-  unsubscribe();
-});
-
-test('an upload is sent once: a dropped connection or a server that is not ready is unreachable', async () => {
-  const dropped = startUpload();
-  dropped.request.fail();
-  expect(((await dropped.outcome) as { error: unknown }).error).toBeInstanceOf(ServerUnreachableError);
-
-  const notReady = startUpload();
-  notReady.request.answer(503);
-  expect(((await notReady.outcome) as { error: unknown }).error).toBeInstanceOf(ServerUnreachableError);
-  expect(FakeXhr.sent).toHaveLength(1);
-});
-
-test('a good status without a JSON answer is not taken for a saved file', async () => {
-  const { request, outcome } = startUpload();
-
-  request.answer(200);
-
-  expect(((await outcome) as { error: unknown }).error).toBeInstanceOf(ServerUnreachableError);
-});
-
-test('aborting an upload stops the request and rejects with the reason', async () => {
-  const controller = new AbortController();
-  const { request, outcome } = startUpload({ signal: controller.signal });
-  const stopped = vi.spyOn(request, 'abort');
-
-  controller.abort(new Error('left the screen'));
-
-  expect(stopped).toHaveBeenCalledTimes(1);
-  expect(await outcome).toEqual({ error: new Error('left the screen') });
-});
-
-test('an upload with an already aborted signal sends nothing', async () => {
-  const controller = new AbortController();
-  controller.abort(new Error('left the screen'));
-  const { request, outcome } = startUpload({ signal: controller.signal });
-
-  expect(request).toBeUndefined();
-  expect(await outcome).toEqual({ error: new Error('left the screen') });
-});
-
-test('an upload that stalls after the last byte gives up with ServerUnreachableError', async () => {
-  const { request, outcome } = startUpload();
-  const stopped = vi.spyOn(request, 'abort');
-
-  request.progress(2048, 2048);
-  await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS);
-
-  expect(stopped).toHaveBeenCalledTimes(1);
-  expect(((await outcome) as { error: unknown }).error).toBeInstanceOf(ServerUnreachableError);
-});
-
-test('a slow upload that keeps moving is not cut off, and leaves no timer behind', async () => {
-  const { request, outcome } = startUpload();
-  const stopped = vi.spyOn(request, 'abort');
-
-  for (const sent of [512, 1024, 1536, 2048]) {
-    await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS - 1);
-    request.progress(sent, 2048);
-  }
-  request.answer(201, { tab: { id: '1' } });
-
-  expect(await outcome).toEqual({ value: { tab: { id: '1' } } });
-  expect(stopped).not.toHaveBeenCalled();
-  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await outcome).toBeInstanceOf(ServerUnreachableError);
 });

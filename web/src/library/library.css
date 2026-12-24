@@ -158,11 +158,14 @@
 }
 
 .import-report > .glass-body,
-.import-progress,
 .import-outcomes {
   display: flex;
   flex-direction: column;
   gap: var(--gap-small);
+}
+
+.import-progress {
+  overflow-wrap: anywhere;
 }
 
 .import-outcomes {

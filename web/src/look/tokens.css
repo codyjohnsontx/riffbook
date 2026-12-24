@@ -95,7 +95,6 @@
   --more-dots: 22px;
   --field-rim: 3px;
   --field-height: calc(var(--key-height) - 2 * var(--field-rim));
-  --bar-height: 10px;
   --row-pad: 12px;
   --row-gap: 4px;
   --knob: 60px;

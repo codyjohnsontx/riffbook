@@ -38,6 +38,11 @@ export type ApiOptions = {
   /** Sent as JSON, or as multipart when it is a FormData. */
   body?: unknown;
   signal?: AbortSignal;
+  /**
+   * A limit other than GIVE_UP_AFTER_MS, for a request that takes long by nature, such as
+   * sending a file. Being slow then does not mark the server as waking.
+   */
+  giveUpAfterMs?: number;
 };
 
 type Listener = () => void;
@@ -164,8 +169,8 @@ export async function api(path: string, options: ApiOptions = {}): Promise<unkno
     abort();
   }
   caller?.addEventListener('abort', abort);
-  const giveUpTimer = setTimeout(abort, GIVE_UP_AFTER_MS);
-  const slow = trackSlowRequest();
+  const giveUpTimer = setTimeout(abort, options.giveUpAfterMs ?? GIVE_UP_AFTER_MS);
+  const slow = options.giveUpAfterMs === undefined ? trackSlowRequest() : undefined;
 
   try {
     for (;;) {
@@ -185,7 +190,7 @@ export async function api(path: string, options: ApiOptions = {}): Promise<unkno
       if (controller.signal.aborted || method !== 'GET') {
         throw new ServerUnreachableError();
       }
-      slow.mark();
+      slow?.mark();
       await wait(RETRY_EVERY_MS, controller.signal);
       if (caller?.aborted) {
         throw caller.reason;
@@ -197,78 +202,6 @@ export async function api(path: string, options: ApiOptions = {}): Promise<unkno
   } finally {
     clearTimeout(giveUpTimer);
     caller?.removeEventListener('abort', abort);
-    slow.done();
+    slow?.done();
   }
-}
-
-export type UploadOptions = {
-  /** Called as the file leaves the device, with the bytes sent so far and the bytes to send. */
-  onProgress?: (sent: number, total: number) => void;
-  signal?: AbortSignal;
-};
-
-/**
- * Posts one file as multipart and returns the parsed JSON answer. It is sent
- * once, like any other change. This uses XMLHttpRequest because fetch cannot
- * report how much of a request body has been sent.
- *
- * It gives up after GIVE_UP_AFTER_MS without progress or an answer, so a slow
- * upload that is still moving is not cut off.
- */
-export function upload(path: string, file: File, options: UploadOptions = {}): Promise<unknown> {
-  const { onProgress, signal } = options;
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const request = new XMLHttpRequest();
-    const abort = () => request.abort();
-    let giveUpTimer = setTimeout(abort, GIVE_UP_AFTER_MS);
-    const settle = (finish: () => void) => {
-      clearTimeout(giveUpTimer);
-      signal?.removeEventListener('abort', abort);
-      finish();
-    };
-
-    request.open('POST', path);
-    request.setRequestHeader('Accept', 'application/json');
-    request.setRequestHeader('X-Riffbook', '1');
-    request.upload.onprogress = (event) => {
-      clearTimeout(giveUpTimer);
-      giveUpTimer = setTimeout(abort, GIVE_UP_AFTER_MS);
-      onProgress?.(event.loaded, event.total);
-    };
-    request.onerror = () => settle(() => reject(new ServerUnreachableError()));
-    request.onabort = () => settle(() => reject(signal?.aborted ? signal.reason : new ServerUnreachableError()));
-    request.onload = () =>
-      settle(() => {
-        const { status } = request;
-        if (NOT_READY.has(status)) {
-          reject(new ServerUnreachableError());
-          return;
-        }
-        if (status === 401) {
-          unauthorizedListeners.forEach((listener) => listener());
-        }
-        let answer: unknown;
-        try {
-          answer = JSON.parse(request.responseText);
-        } catch {
-          // No JSON body. Fine after an error status, and not an answer after a good one.
-        }
-        if (status < 200 || status > 299) {
-          reject(new ApiError(status, reasonIn(answer)));
-        } else if (answer === undefined) {
-          reject(new ServerUnreachableError());
-        } else {
-          resolve(answer);
-        }
-      });
-    signal?.addEventListener('abort', abort);
-
-    const form = new FormData();
-    form.append('file', file, file.name);
-    request.send(form);
-  });
 }
