@@ -182,13 +182,23 @@ describe('strings, frets and bars', () => {
     ['a divider above a bass system', tab('-----', bass.replaceAll('|', '-')), 5, ['2:2']],
     ['two touching bass systems', tab(bass, bass), 8, ['1:2+5:2']],
     ['three touching bass systems', tab(bass, bass, bass), 6, ['1:2+5:2', '3:2']],
-    ['names on the first system only', tab('G|-2-|', 'D|---|', 'A|---|', 'E|---|', bass), 8, ['1:2+5:2']],
+    ['names on the first of two touching systems', tab('G|-2-|', 'D|---|', 'A|---|', 'E|---|', bass), 8, ['1:2+5:2']],
     ['two systems', tab(bass, '', bass), 4, ['1:2', '1:2']],
   ])('says once that unnamed strings were guessed: %s', (_, text, strings, bars) => {
     const result = read(text);
     expect(load(result).bars).toEqual(bars);
     expect(result.issues).toMatchObject([{ kind: 'tuning', line: text.startsWith('G') ? 5 : 1, column: 1 }]);
-    expect(result.issues[0].message).toContain(`(${strings})`);
+    expect(result.issues[0].message).toContain(`number of strings (${strings}) and the tuning were guessed`);
+  });
+
+  test('says that unnamed strings were read with the names of the first system', () => {
+    const named = tab('d|-2-|', 'A|---|', 'F|---|', 'C|---|', 'G|---|', 'C|---|');
+    const result = read(tab(named, '', named.replace(/^./gm, '')));
+    expect(result.tuning.join(' ')).toBe('D4 A3 F3 C3 G2 C2');
+    expect(load(result).bars).toEqual(['1:2', '1:2']);
+    expect(result.issues).toMatchObject([{ kind: 'tuning', line: 8, column: 1 }]);
+    expect(result.issues[0].message).toContain('read with the names given elsewhere');
+    expect(result.issues[0].message).not.toContain('guessed');
   });
 
   test('says that unnamed strings were guessed when a rhythm mark is read as a string', () => {

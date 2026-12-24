@@ -4,7 +4,8 @@
  * The input is untrusted, so every pass over it is linear, its size is capped, and none of its text is
  * copied into the alphaTex. Anything that is not understood ends up in `issues` with its position.
  *
- * Plain-text tabs are ambiguous. The reader reports what it guessed, and odd layouts can still be misread.
+ * Plain-text tabs are ambiguous. The reader reports most of what it guessed, but not every guess, and odd
+ * layouts can still be misread without an issue.
  */
 
 export const maxTextTabLength = 200_000;
@@ -508,7 +509,9 @@ function chooseTuning(systems: System[], issues: TextTabIssue[]): string[] {
       line: unnamed.line + 1,
       column: unnamed.source.length - unnamed.source.trimStart().length + 1,
       text: shorten(unnamed.source.trim()),
-      message: `There are strings without names, so the number of strings (${strings}) and the tuning were guessed from the line count.`,
+      message: labels.every((label) => label)
+        ? 'The strings without names were read with the names given elsewhere in the tab.'
+        : `There are strings without names, so the number of strings (${strings}) and the tuning were guessed from the line count.`,
     });
   }
 
