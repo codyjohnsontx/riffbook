@@ -27,6 +27,7 @@ const sheet = {
   play: vi.fn<Sheet['play']>(),
   pause: vi.fn<Sheet['pause']>(),
   seekBar: vi.fn<Sheet['seekBar']>(),
+  restart: vi.fn<Sheet['restart']>(),
   loadSound: vi.fn<Sheet['loadSound']>(),
   destroy: vi.fn<Sheet['destroy']>(),
 };
@@ -679,9 +680,9 @@ test('the bar keys, Restart and a click on the sheet move the player as well as 
   expect(screen.getByText('Bar 6 of 8')).toBeDefined();
 
   fireEvent.click(key('Restart'));
-  expect(sheet.seekBar).toHaveBeenLastCalledWith(0);
+  expect(sheet.restart).toHaveBeenCalledTimes(1);
   expect(screen.getByText('Bar 1 of 8')).toBeDefined();
-  expect(sheet.seekBar).toHaveBeenCalledTimes(5);
+  expect(sheet.seekBar).toHaveBeenCalledTimes(4);
 });
 
 test('a bar chosen while playing starts at its first notes, and the player plays on from there', async () => {

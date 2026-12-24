@@ -90,8 +90,13 @@ export type Sheet = {
   /** Starts playing from where the player is. Does nothing until the sounds are ready. */
   play(): void;
   pause(): void;
-  /** Moves the player to the start of a bar. If it is playing, it plays on from there. */
+  /**
+   * Moves the player to the start of a bar. If it is playing, it plays on from there.
+   * A bar that is played more than once is gone to at the nearest time it is played, forward for a later bar and back for an earlier one.
+   */
   seekBar(barIndex: number): void;
+  /** Moves the player to the start of the tune. */
+  restart(): void;
   /** Fetches the sounds again after they failed to load. */
   loadSound(): void;
   /**
@@ -210,10 +215,12 @@ export function createSheet(
   /** A bar chosen before the player was ready, to go to once it is. */
   let waitingBar: number | null = null;
   /**
-   * The bar the player was last sent to, until it reports being there, and
-   * when to stop waiting for that. Older positions still on their way are dropped.
+   * The tick at which the bar the player was last sent to starts, until it reports being there,
+   * and when to stop waiting for that. Older positions still on their way are dropped.
    */
-  let sought: { bar: number; until: number } | null = null;
+  let sought: { start: number; until: number } | null = null;
+  /** The bar the player is at or was last sent to, and which time of playing it. */
+  let current: alphaTab.midi.MasterBarTickLookup | null = null;
   let heldTimer: ReturnType<typeof setTimeout> | undefined;
 
   // With repeats a bar is played more than once, so the bar is looked up by the tick being played.
@@ -221,10 +228,15 @@ export function createSheet(
     return api.tickCache?.masterBars.findLast((bar) => bar.start <= tick) ?? null;
   }
 
+  function sendTo(bar: alphaTab.midi.MasterBarTickLookup, offset: number) {
+    current = bar;
+    sought = { start: bar.start, until: Date.now() + JUMP_WAIT_MS };
+    api.tickPosition = bar.start + offset;
+  }
+
   function seekBar(barIndex: number) {
-    const masterBar = score.masterBars[barIndex];
     const cache = api.tickCache;
-    if (!masterBar) {
+    if (!score.masterBars[barIndex]) {
       return;
     }
     if (!cache || !api.isReadyForPlayback) {
@@ -232,8 +244,30 @@ export function createSheet(
       return;
     }
     waitingBar = null;
-    sought = { bar: barIndex, until: Date.now() + JUMP_WAIT_MS };
-    api.tickPosition = cache.getMasterBarStart(masterBar);
+    const from = current?.start ?? 0;
+    const times = cache.masterBars.filter((bar) => bar.masterBar.index === barIndex);
+    const before = times.findLast((bar) => bar.start <= from);
+    const after = times.find((bar) => bar.start > from);
+    const target = barIndex > (current?.masterBar.index ?? 0) ? (after ?? before) : (before ?? after);
+    if (target) {
+      sendTo(target, 0);
+    }
+  }
+
+  function restart() {
+    current = null;
+    seekBar(0);
+  }
+
+  // On a pause alphaTab goes back to the start of the beat, but always to the first time the beat is
+  // played. This keeps the beat and puts the player back in the repeat it was in.
+  function stayInRepeat() {
+    if (!current || !api.tickCache) {
+      return;
+    }
+    const offset = api.tickPosition - api.tickCache.getMasterBarStart(current.masterBar);
+    const inBar = sought === null && offset >= 0 && offset < current.end - current.start;
+    sendTo(current, inBar ? offset : 0);
   }
 
   // The context alphaTab plays through. It is not part of alphaTab's public types, so it may be missing.
@@ -263,21 +297,28 @@ export function createSheet(
   api.playerStateChanged.on((change) => {
     if (change.state !== alphaTab.synth.PlayerState.Playing) {
       clearTimeout(heldTimer);
+      if (!change.stopped) {
+        stayInRepeat();
+      }
     }
     events.onPlaying(change.state === alphaTab.synth.PlayerState.Playing);
   });
   api.playerPositionChanged.on((position) => {
+    if (waitingBar !== null) {
+      return;
+    }
     const bar = barAtTick(position.currentTick);
     if (!bar) {
       return;
     }
     if (sought !== null) {
-      const arrived = position.isSeek && bar.masterBar.index === sought.bar;
+      const arrived = position.isSeek && bar.start === sought.start;
       if (!arrived && Date.now() < sought.until) {
         return;
       }
       sought = null;
     }
+    current = bar;
     events.onPosition(bar.masterBar.index, position.currentTick - bar.start);
   });
 
@@ -311,6 +352,7 @@ export function createSheet(
       api.pause();
     },
     seekBar,
+    restart,
     loadSound() {
       events.onSound({ status: 'loading', percent: null });
       api.loadSoundFontFromUrl(soundFontUrl, false);

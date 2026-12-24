@@ -24,7 +24,7 @@ function readLook(element: HTMLElement): SheetLook {
 }
 
 /** The player that comes with the sheet, as the screen's keys use it. */
-export type Transport = Pick<Sheet, 'play' | 'pause' | 'seekBar' | 'loadSound'>;
+export type Transport = Pick<Sheet, 'play' | 'pause' | 'seekBar' | 'restart' | 'loadSound'>;
 
 /** What the player reports while the sheet is on the screen. */
 export type PlayerEvents = Pick<SheetEvents, 'onSound' | 'onPlaying' | 'onPosition' | 'onHeld'>;
@@ -65,6 +65,7 @@ export function SheetDisplay({ score, trackIndex, bar, autoScroll, choices, onPi
       play: () => player.current?.play(),
       pause: () => player.current?.pause(),
       seekBar: (barIndex) => player.current?.seekBar(barIndex),
+      restart: () => player.current?.restart(),
       loadSound: () => player.current?.loadSound(),
     }),
     [],

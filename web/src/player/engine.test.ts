@@ -23,7 +23,7 @@ const alphaTabApi = vi.hoisted(() => {
     renderer: { error: ReturnType<typeof emitter<void>>; boundsLookup: unknown } = { error: emitter(), boundsLookup: null };
     soundFontLoad = emitter<{ loaded: number; total: number }>();
     playerReady = emitter();
-    playerStateChanged = emitter<{ state: number }>();
+    playerStateChanged = emitter<{ state: number; stopped: boolean }>();
     playerPositionChanged = emitter<{ currentTick: number; isSeek: boolean }>();
     /** The audio context alphaTab plays through. Chrome makes it suspended until the page has been clicked. */
     context = { state: 'running' };
@@ -32,7 +32,7 @@ const alphaTabApi = vi.hoisted(() => {
       midiLoadFailed: emitter(),
       output: { context: this.context },
     };
-    tickCache: unknown = null;
+    tickCache: alphaTab.midi.MidiTickLookup | null = null;
     isReadyForPlayback = false;
     /** Every tick the player was sent to, in order. */
     sought: number[] = [];
@@ -43,6 +43,18 @@ const alphaTabApi = vi.hoisted(() => {
     constructor() {
       this.renderer.error.on(() => this.error.trigger());
       AlphaTabApi.made = this;
+      // On a pause alphaTab itself goes to the start of the beat, the first time that beat is played.
+      let reached = 0;
+      this.playerPositionChanged.on(({ currentTick }) => (reached = currentTick));
+      this.playerStateChanged.on(({ state, stopped }) => {
+        const beat = this.tickCache?.findBeat(new Set([0]), reached)?.beat;
+        if (state === 0 && !stopped && beat) {
+          this.tickPosition = this.tickCache!.getBeatStart(beat);
+        }
+      });
+    }
+    get tickPosition() {
+      return this.sought.at(-1) ?? 0;
     }
     set tickPosition(tick: number) {
       this.sought.push(tick);
@@ -162,9 +174,9 @@ test('play does nothing until the player is ready', () => {
 });
 
 test("alphaTab's change of state is reported as playing or not", () => {
-  alphaTabApi.made.playerStateChanged.trigger({ state: alphaTab.synth.PlayerState.Playing });
+  alphaTabApi.made.playerStateChanged.trigger({ state: alphaTab.synth.PlayerState.Playing, stopped: false });
   expect(events.onPlaying).toHaveBeenLastCalledWith(true);
-  alphaTabApi.made.playerStateChanged.trigger({ state: alphaTab.synth.PlayerState.Paused });
+  alphaTabApi.made.playerStateChanged.trigger({ state: alphaTab.synth.PlayerState.Paused, stopped: false });
   expect(events.onPlaying).toHaveBeenLastCalledWith(false);
 });
 
@@ -204,6 +216,64 @@ test('a repeated bar is reported again the second time it is played', () => {
   ]);
 });
 
+const REPEAT = '\\ro 3.3.4 5.3 7.3 8.3 | \\rc 2 3.3.4 5.3 7.3 8.3 | 7.3.1';
+const changeState = (state: alphaTab.synth.PlayerState, stopped = false) =>
+  alphaTabApi.made.playerStateChanged.trigger({ state, stopped });
+
+test('a pause in the second time through a repeat stays there, at the start of the beat', () => {
+  open(REPEAT);
+  playerIsReady();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  playerAt(3 * BAR + 960 + 100);
+  events.onPosition.mockClear();
+
+  changeState(alphaTab.synth.PlayerState.Paused);
+  expect(alphaTabApi.made.sought).toEqual([BAR + 960, 3 * BAR + 960]);
+
+  // Both jumps are reported, and the bar keys go on from the second.
+  playerAt(BAR + 960, true);
+  expect(events.onPosition).not.toHaveBeenCalled();
+  playerAt(3 * BAR + 960, true);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(1, 960);
+});
+
+test('a pause right after a jump stays at the bar that was jumped to', () => {
+  playerIsReady();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  playerAt(960);
+
+  sheet.seekBar(3);
+  changeState(alphaTab.synth.PlayerState.Paused);
+  expect(alphaTabApi.made.tickPosition).toBe(3 * BAR);
+});
+
+test('the end of the tune leaves the player where alphaTab puts it', () => {
+  playerIsReady();
+  playerAt(5 * BAR - 1);
+  changeState(alphaTab.synth.PlayerState.Paused, true);
+  expect(alphaTabApi.made.sought).toEqual([]);
+});
+
+test('the next and previous bars are the ones played next to the current one, and Restart goes to the start', () => {
+  open(REPEAT);
+  playerIsReady();
+
+  // Played in the order 1 2 1 2 3.
+  playerAt(2 * BAR + 100);
+  sheet.seekBar(1);
+  expect(alphaTabApi.made.tickPosition).toBe(3 * BAR);
+  sheet.seekBar(0);
+  expect(alphaTabApi.made.tickPosition).toBe(2 * BAR);
+  sheet.seekBar(2);
+  expect(alphaTabApi.made.tickPosition).toBe(4 * BAR);
+  sheet.seekBar(1);
+  expect(alphaTabApi.made.tickPosition).toBe(3 * BAR);
+  sheet.restart();
+  expect(alphaTabApi.made.tickPosition).toBe(0);
+  sheet.seekBar(1);
+  expect(alphaTabApi.made.tickPosition).toBe(BAR);
+});
+
 test('going to a bar sends the player to the tick the bar starts at', () => {
   playerIsReady();
 
@@ -222,6 +292,20 @@ test('a bar chosen before the player is ready is gone to once it is', () => {
 
   playerIsReady();
   expect(alphaTabApi.made.sought).toEqual([2 * BAR]);
+});
+
+test('a bar chosen before the player is ready is not lost when the notes finish loading', () => {
+  playerIsReady();
+  alphaTabApi.made.isReadyForPlayback = false;
+  sheet.seekBar(2);
+  // alphaTab goes to the start each time it has loaded the notes, sounds or not.
+  playerAt(0, true);
+  expect(events.onPosition).not.toHaveBeenCalled();
+
+  alphaTabApi.made.isReadyForPlayback = true;
+  alphaTabApi.made.playerReady.trigger();
+  playerAt(2 * BAR, true);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(2, 0);
 });
 
 test('positions from before a jump are dropped until the player reports the jump', () => {
@@ -271,7 +355,7 @@ test('when the browser holds the sound back, the player is paused again and the 
   alphaTabApi.made.context.state = 'suspended';
 
   sheet.play();
-  alphaTabApi.made.playerStateChanged.trigger({ state: alphaTab.synth.PlayerState.Playing });
+  alphaTabApi.made.playerStateChanged.trigger({ state: alphaTab.synth.PlayerState.Playing, stopped: false });
   vi.advanceTimersByTime(HELD_AFTER_MS - 1);
   expect(events.onHeld).not.toHaveBeenCalled();
 
@@ -298,7 +382,7 @@ test('pausing or leaving before the wait is over ends the wait', () => {
   alphaTabApi.made.context.state = 'suspended';
 
   sheet.play();
-  alphaTabApi.made.playerStateChanged.trigger({ state: alphaTab.synth.PlayerState.Paused });
+  alphaTabApi.made.playerStateChanged.trigger({ state: alphaTab.synth.PlayerState.Paused, stopped: false });
   vi.advanceTimersByTime(HELD_AFTER_MS * 2);
   expect(events.onHeld).not.toHaveBeenCalled();
 

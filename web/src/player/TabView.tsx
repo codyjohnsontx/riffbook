@@ -110,11 +110,20 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
     );
   }
 
+  function showChosen(chosen: number) {
+    setPlace({ bar: chosen, tick: 0 });
+    setChoices((was) => was + 1);
+  }
+
   function goToBar(to: number) {
     const next = Math.min(barCount - 1, Math.max(0, to));
-    setPlace({ bar: next, tick: 0 });
-    setChoices((was) => was + 1);
+    showChosen(next);
     transport.current?.seekBar(next);
+  }
+
+  function restart() {
+    showChosen(0);
+    transport.current?.restart();
   }
 
   function playOrPause() {
@@ -208,7 +217,7 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
       <div className="player-keys">
         <div className="key-group" role="group" aria-label="Transport">
           <PlayKey playing={playing} disabled={!ready} onClick={playOrPause} />
-          <LitButton onClick={() => goToBar(0)}>Restart</LitButton>
+          <LitButton onClick={restart}>Restart</LitButton>
           <LitButton disabled={bar === 0} onClick={() => goToBar(bar - 1)}>
             Prev bar
           </LitButton>
