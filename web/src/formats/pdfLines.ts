@@ -35,6 +35,8 @@ interface StringRow {
   tail: Row;
   /** Whether it has a name and an opening bar line, used to tell strings from a heading next to them. */
   shape: string;
+  /** Whether the string goes on after its last bar line. Words such as "2-3 times" stand apart from that bar line. */
+  isOpen: boolean;
 }
 
 /** A visible character and its column, or its left edge on the page. */
@@ -205,10 +207,12 @@ function layOutBlock(block: Row[]): { lines: string[]; problem?: string } {
   const counted = rows.map(({ core }) => inOrder(core));
   const isString = findStrings(rows);
   const columns = counted.map((text) => [...text].map((text, place) => ({ text, place })).filter(isVisible));
-  const byCount = disagreements(columns.filter((_, i) => isString[i]), 0);
+  const markersIn = (placed: Placed[][]) =>
+    rows.flatMap(({ isOpen }, i) => (isString[i] ? [findMarkers(placed[i], isOpen)] : []));
+  const byCount = disagreements(markersIn(columns), 0);
   // Lining up by adding dashes gets no closer than half a dash.
   const places = rows.map(({ core }) => core.filter(isVisible).map(({ text, x }) => ({ text, place: x })));
-  const byPlace = disagreements(places.filter((_, i) => isString[i]), cell);
+  const byPlace = disagreements(markersIn(places), cell);
   const { cores, hasSplits } =
     byCount <= byPlace ? { cores: counted, hasSplits: false } : byPosition(rows, isString, cell);
   return {
@@ -235,11 +239,19 @@ function splitRow(row: Row, cell: number): StringRow {
     while (end < row.length && isVisible(row[end]) && areTouching(row[end - 1], row[end], cell)) end++;
     if (!row.slice(last + 1, end).every(isMark)) end = last + 1;
   }
+  const core = row.slice(start, end);
+  const lastBar = core.findLastIndex(isBar);
+  const rest = core.slice(lastBar + 1).filter(isVisible);
   return {
     label: row.slice(0, start),
-    core: row.slice(start, end),
+    core,
     tail: row.slice(end),
     shape: `${name ? 'name' : ''}${isBar(row[start]) ? '|' : ''}`,
+    isOpen:
+      rest.length > 0 &&
+      (lastBar < 0 ||
+        areTouching(core[lastBar], rest[0], cell) ||
+        rest.some((glyph, i) => isDash(glyph) && (i === 0 || isDash(rest[i - 1])))),
   };
 }
 
@@ -400,21 +412,17 @@ function areTouching(previous: PdfGlyph, glyph: PdfGlyph, cell: number): boolean
  * Where the bar lines of a string are, and where it ends when no bar line closes it, each as a first and last place.
  * A fret at the end has both, so that "12" can end together with "3" and with a dash.
  */
-function findMarkers(row: Placed[]): [number, number][] {
+function findMarkers(row: Placed[], isOpen: boolean): [number, number][] {
   const bars = row.filter(isBar).map(({ place }): [number, number] => [place, place]);
+  if (!isOpen) return bars;
   const rest = row.slice(row.findLastIndex(isBar) + 1);
-  // Words such as "repeat 2-3 times" can follow the closing bar line.
-  const startsWithWord = /^(?:(?!x)\p{L}){2}/iu.test(rest.slice(0, 2).map(({ text }) => text).join(''));
-  const isOpen = rest.some(isDash) && !startsWithWord;
-  if (bars.length > 0 && !isOpen) return bars;
   const last = rest[rest.length - 1];
   const fret = rest[rest.findLastIndex(isStringSign) + 1] ?? last;
   return [...bars, [fret.place, last.place]];
 }
 
 /** How many strings have other bar lines, or another end, than the string above them. */
-function disagreements(rows: Placed[][], tolerance: number): number {
-  const markers = rows.map(findMarkers);
+function disagreements(markers: [number, number][][], tolerance: number): number {
   return markers.filter((row, i) => {
     if (i === 0) return false;
     const above = markers[i - 1];

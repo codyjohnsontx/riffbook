@@ -180,7 +180,13 @@ describe('lining up columns', () => {
     ['frets right after a bar line', ['e|--0--|5-7-5-7', 'B|--1--|-------', 'G|--0--|x-x-x-x', 'D|--2--|-------', 'A|--3--|-------', 'E|-----|0-0-0-0']],
     ['frets right after the only bar line', ['e|5-7-5-7', 'B|-------', 'G|-------', 'D|-------', 'A|-------', 'E|0-0-0-0']],
     ['frets of different widths', ['e|---0---12', 'B|---1-----', 'G|---0---10', 'D|---2---3', 'A|---3---5h7', 'E|--------']],
-    ['words', ['e|---0---| repeat 2-3 times', 'B|---1---|', 'G|---0---|', 'D|---2---|', 'A|---3---|', 'E|-------|']],
+    ['spaced dashes', ['e| - 5 - 7 -', 'B| - - - - -', 'G| - - - - -', 'D| - - - - -', 'A| - - - - -', 'E| - 0 - 0 -']],
+    ...['repeat 2-3 times', '(repeat 2-3 times)', '2-3 times', 'x2-3', '(x2 - let ring)', '1st time - soft', '[2-3 times]'].map(
+      (words): [string, string[]] => [
+        `the words "${words}"`,
+        [`e|---0---| ${words}`, 'B|---1---|', 'G|---0---|', 'D|---2---|', 'A|---3---|', 'E|-------|'],
+      ],
+    ),
   ])('accepts strings that were typed evenly and end in %s', async (_, lines) => {
     const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));
     expect(result.alphaTex).toBe(typed(lines));
