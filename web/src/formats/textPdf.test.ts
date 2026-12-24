@@ -90,6 +90,74 @@ describe('lining up columns', () => {
     expect(issues.filter(({ kind }) => kind === 'layout')).toEqual([]);
   });
 
+  it('keeps opening bar lines together when names of different widths are typed in front of them', async () => {
+    const lines = [
+      'e|-------12-------3---|',
+      'B|-------3--------3---|',
+      'G|-------3--------3---|',
+      'D|-7b9-----------3---|',
+      'A|-----------------3---|',
+      'E|-------3--------3---|',
+    ];
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));
+    expect(new Set(result.text.split('\n').map((line) => line.indexOf('|')))).toEqual(new Set([1]));
+    expect(result.alphaTex).toContain('(12.1 3.2 3.3 3.6)');
+    expect(result.alphaTex).toContain('(3.1 3.2 3.3 3.4 3.5 3.6)');
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it.each([
+    ['', ''],
+    ['e ', 'B '],
+  ])('keeps frets before the first dash in their column (names "%s" and "%s")', async (top, other) => {
+    const names = [top, other, ...(other ? ['G ', 'D ', 'A ', 'E '] : ['', '', '', ''])];
+    const strings = ['----3-------', '----3-------', '----3-------', '5---5---5---', '------------', '------------'];
+    const lines = strings.map((string, i) => names[i] + string);
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines) }]));
+    expect(result.text).toBe(lines.join('\n'));
+    expect(result.alphaTex).toBe(typed(lines));
+    expect(result.alphaTex).toContain('(3.1 3.2 3.3 5.4)');
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it('keeps frets that every string starts with', async () => {
+    const lines = ['0---3---', '1---3---', '0---0---', '2---0---', '3---2---', 'x---3---'];
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines) }]));
+    expect(result.text).toBe(lines.join('\n'));
+  });
+
+  it('keeps frets after the last dash, but not words', async () => {
+    const lines = ['e|---0---3', 'B|---1---5h7', 'G|---0---0', 'D|---2---0', 'A|---3---x', 'E|-------3'];
+    const content = lines.map((line, i) => spreadAt(50, 700 - i * 12, line, 6.2));
+    const result = await read(makePdf([{ content: [...content, textAt(140, 700, 'twice', { font: 'helvetica' })] }]));
+    expect(result.text.split('\n').slice(1)).toEqual(lines.slice(1));
+    expect(result.text.split('\n')[0]).toMatch(/^e\|---0---3 +twice$/);
+    expect(result.alphaTex).toBe(typed(lines));
+  });
+
+  it('reports notes that almost line up but end up in different columns', async () => {
+    // Each 3 is as close to 7.5 dashes after the bar line of the top string as whole dashes allow.
+    const lines = [
+      'e|-------3--------|',
+      'B|------3---------|',
+      'G|------3---------|',
+      'D|------3---------|',
+      'A|-12------------|',
+      'E|------3---------|',
+    ];
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));
+    const bars = result.text.split('\n').map((line) => line.lastIndexOf('|'));
+    expect(new Set(bars).size).toBe(1);
+    expect(result.alphaTex).not.toContain('(3.1 3.2');
+    expect(layoutIssues(result)).toEqual([expect.stringContaining('could not be lined up')]);
+  });
+
+  it.each(['PM-----|', '---- Chorus ----', '---- Chorus 2 ----'])('does not count "%s" above the strings as a string', async (heading) => {
+    const result = await read(makePdf([{ content: linesAt(50, 700, [heading, ...first], { font: 'helvetica' }) }]));
+    expect(result.alphaTex).toBe(typed(first));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
   it('reports a proportional block that lines up neither way', async () => {
     const lines = first.map((line, i) => (i === 2 ? line.replace('|-5', '|-----5') : line));
     const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));

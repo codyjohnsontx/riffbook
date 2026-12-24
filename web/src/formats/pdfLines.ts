@@ -4,7 +4,8 @@
  * A tab only means something while its columns line up, so the lines of a tab block are laid out together:
  * - Characters that stand on an even grid, as with a fixed-width font, go to the column of their place.
  * - Other blocks, as with a proportional font, are laid out either by counting characters or by place,
- *   whichever makes the bar lines of the strings agree. If neither does, that is reported.
+ *   whichever makes the bar lines of the strings agree. If neither does, or if notes that almost line up
+ *   end up in different columns, that is reported.
  */
 
 import type { PdfGlyph, PdfPage } from './pdfGlyphs.ts';
@@ -27,11 +28,13 @@ export interface PdfText {
 type Row = PdfGlyph[];
 
 interface StringRow {
-  /** Everything before the first dash or bar line, usually the name of the string. */
+  /** Everything before the string, usually its name. */
   label: Row;
-  /** From the first to the last dash or bar line. */
+  /** From the first to the last dash or bar line, with the frets and marks right before and after them. */
   core: Row;
   tail: Row;
+  /** Whether it has a name and an opening bar line, used to tell strings from a heading next to them. */
+  shape: string;
 }
 
 /** Shares of the font size. */
@@ -184,29 +187,62 @@ function layOutBlock(block: Row[]): { lines: string[]; problem?: string } {
   if (block.length === 0) return { lines: [''] };
   if (!looksLikeString(block[0])) return { lines: block.map((row) => inOrder(row).trimEnd()) };
 
-  const rows = block.map(splitRow);
-  const cell = findCell(rows);
+  const cell = findCell(block);
+  const rows = block.map((row) => splitRow(row, cell));
   const grid = onGrid(rows, cell);
   if (grid) return { lines: join(rows, grid, cell) };
 
   const counted = rows.map(({ core }) => inOrder(core));
-  const byCount = disagreements(counted.map(barColumns), 0);
+  const isString = findStrings(rows);
+  const byCount = disagreements(counted.filter((_, i) => isString[i]).map(barColumns), 0);
   // Lining up by adding dashes gets no closer than half a dash.
-  const byPlace = disagreements(rows.map(barPlaces), cell);
-  const cores = byCount <= byPlace ? counted : byPosition(rows, cell);
+  const byPlace = disagreements(rows.filter((_, i) => isString[i]).map(barPlaces), cell);
+  const { cores, hasSplits } =
+    byCount <= byPlace ? { cores: counted, hasSplits: false } : byPosition(rows, isString, cell);
   return {
     lines: join(rows, cores, usualSpace * rows[0].core[0].size),
     problem:
-      Math.min(byCount, byPlace) > 0
+      Math.min(byCount, byPlace) > 0 || hasSplits
         ? 'The strings of this block could not be lined up exactly, so notes may be in the wrong place or chords split.'
         : undefined,
   };
 }
 
-function splitRow(row: Row): StringRow {
+function splitRow(row: Row, cell: number): StringRow {
   const first = row.findIndex(isStringSign);
   const last = row.findLastIndex(isStringSign);
-  return { label: row.slice(0, first), core: row.slice(first, last + 1), tail: row.slice(last + 1) };
+
+  // "E2|" is a string called E2, but "E2--" is fret 2 on the E string.
+  const before = row.slice(0, first + 1).map(({ text }) => text).join('');
+  const name = /^\s*(?:[A-Ga-g][#♯b♭]?(?:\d(?=\s*\|))?|[1-8][:.)]?(?=\s*\|))/.exec(before)?.[0] ?? '';
+  const opening = row.slice(name.length, first).filter(isVisible);
+  const start = opening.length > 0 && opening.every(isMark) ? row.indexOf(opening[0]) : first;
+
+  let end = last + 1;
+  if (isDash(row[last])) {
+    while (end < row.length && isVisible(row[end]) && areTouching(row[end - 1], row[end], cell)) end++;
+    if (!row.slice(last + 1, end).every(isMark)) end = last + 1;
+  }
+  return {
+    label: row.slice(0, start),
+    core: row.slice(start, end),
+    tail: row.slice(end),
+    shape: `${name ? 'name' : ''}${isBar(row[start]) ? '|' : ''}`,
+  };
+}
+
+/** Tells the strings from rows like "PM----|", which do not start like most of the block and have no notes. */
+function findStrings(rows: StringRow[]): boolean[] {
+  const counts = new Map<string, number>();
+  for (const { shape } of rows) counts.set(shape, (counts.get(shape) ?? 0) + 1);
+  const most = Math.max(...counts.values());
+  return rows.map(({ core, shape }) => {
+    const visible = core.filter(isVisible);
+    return (
+      counts.get(shape) === most ||
+      (visible.some(isFret) && visible.every((glyph) => isStringSign(glyph) || isMark(glyph)))
+    );
+  });
 }
 
 /** Puts names, strings and the text after them together, with all strings starting in the same column. */
@@ -239,11 +275,11 @@ function inOrder(row: Row): string {
 }
 
 /** The distance between neighbouring characters, taken from pairs of dashes where there are any. */
-function findCell(rows: StringRow[]): number {
+function findCell(rows: Row[]): number {
   const steps: number[] = [];
   const dashSteps: number[] = [];
-  for (const { core } of rows) {
-    const visible = core.filter(isVisible);
+  for (const row of rows) {
+    const visible = row.slice(row.findIndex(isStringSign), row.findLastIndex(isStringSign) + 1).filter(isVisible);
     for (let i = 1; i < visible.length; i++) {
       const step = visible[i].x - visible[i - 1].x;
       steps.push(step);
@@ -251,7 +287,7 @@ function findCell(rows: StringRow[]): number {
     }
   }
   const sorted = (dashSteps.length ? dashSteps : steps).sort((a, b) => a - b);
-  const { size } = rows[0].core[0];
+  const { size } = rows[0].find(isStringSign)!;
   return Math.max(sorted[sorted.length >> 1] ?? 0, size * 0.1);
 }
 
@@ -265,10 +301,12 @@ function onGrid(rows: StringRow[], cell: number): string[] | null {
     const all = places.flat().filter(({ glyph }) => isStringSign(glyph));
     const origin = all.reduce((least, { x }) => Math.min(least, x), Infinity);
     const exact = refineCell(all.map(({ x }) => x - origin), cell);
+    // A fret in front of the first dash can stand left of all string signs.
+    const start = places.reduce((least, [{ x }]) => Math.min(least, Math.round((x - origin) / exact)), 0);
     const cores = places.map((row) => {
       let text = '';
       for (const { glyph, x } of row) {
-        const place = (x - origin) / exact;
+        const place = (x - origin) / exact - start;
         const column = Math.round(place);
         if (Math.abs(place - column) > 0.25 || column < text.length || column > maxColumns) return null;
         text = text.padEnd(column) + glyph.text;
@@ -292,27 +330,39 @@ function refineCell(offsets: number[], cell: number): number {
 }
 
 /** Puts characters in the column of their place, where a digit is wider than the cell of a dash. */
-function byPosition(rows: StringRow[], cell: number): string[] {
+function byPosition(
+  rows: StringRow[],
+  isString: boolean[],
+  cell: number,
+): { cores: string[]; hasSplits: boolean } {
   const origin = rows.reduce((least, { core }) => Math.min(least, core[0].x), Infinity);
   const toColumn = (x: number) => Math.min(maxColumns, Math.round((x - origin) / cell));
 
   // The same bar line can be a little apart on two strings, but has to end up in one column.
-  const bars = rows.map(({ core }) => core.filter(isBar).map(({ x }) => x));
+  const bars = rows.filter((_, i) => isString[i]).map(({ core }) => core.filter(isBar).map(({ x }) => x));
   const shared = bars.every(({ length }) => length === bars[0].length)
     ? bars[0].map((_, n) => toColumn(bars.reduce((sum, row) => sum + row[n], 0) / bars.length))
     : null;
 
-  return rows.map(({ core }) => {
+  const notes: { x: number; column: number }[] = [];
+  const cores = rows.map(({ core }, i) => {
     let text = '';
     let barCount = 0;
+    let wordHasNote = false;
     let previous: PdfGlyph | null = null;
     for (const glyph of core.filter(isVisible)) {
-      const column = (isBar(glyph) && shared?.[barCount++]) || toColumn(glyph.x);
-      const gap = previous ? glyph.x - previous.x - previous.width : Infinity;
-      const touches = previous !== null && gap <= Math.max(touching * glyph.size, cell - previous.width / 2);
+      const column = (isString[i] && isBar(glyph) ? shared?.[barCount++] : undefined) ?? toColumn(glyph.x);
+      const touches = previous !== null && areTouching(previous, glyph, cell);
       // "7b9" and "12" stay together. The space they take up beyond one cell each is filled after them.
       const isInWord = touches && previous !== null && !isStringSign(previous) && !isStringSign(glyph);
-      if (!isInWord) text = text.padEnd(column, touches ? '-' : ' ');
+      if (!isInWord) {
+        text = text.padEnd(column, touches ? '-' : ' ');
+        wordHasNote = false;
+      }
+      if (isString[i] && isFret(glyph) && !wordHasNote) {
+        notes.push({ x: glyph.x, column: text.length });
+        wordHasNote = true;
+      }
       if (isBar(glyph) && text.length > column && text.endsWith('-')) text = text.slice(0, -1);
       // A dash that falls under the end of a wide character has nothing to add.
       if (!isDash(glyph) || column >= text.length) text += glyph.text;
@@ -320,6 +370,18 @@ function byPosition(rows: StringRow[], cell: number): string[] {
     }
     return text;
   });
+
+  notes.sort((a, b) => a.x - b.x);
+  const hasSplits = notes.some(
+    ({ x, column }, i) => i > 0 && column !== notes[i - 1].column && x - notes[i - 1].x < 0.99 * cell,
+  );
+  return { cores, hasSplits };
+}
+
+/** Whether nothing was left out between two neighbours, also where narrow characters stand on a wide grid. */
+function areTouching(previous: PdfGlyph, glyph: PdfGlyph, cell: number): boolean {
+  const gap = glyph.x - previous.x - previous.width;
+  return gap <= Math.max(touching * glyph.size, cell - previous.width / 2);
 }
 
 /** Where the bar lines of a string are, or else where it ends. */
@@ -357,4 +419,13 @@ function isDash({ text }: PdfGlyph): boolean {
 
 function isStringSign(glyph: PdfGlyph): boolean {
   return isBar(glyph) || isDash(glyph);
+}
+
+function isFret({ text }: PdfGlyph): boolean {
+  return /^[\dx]$/i.test(text);
+}
+
+/** A fret or a sign for how it is played. */
+function isMark({ text }: PdfGlyph): boolean {
+  return /^[\dhpbrx/\\~()<>:*]$/i.test(text);
 }
