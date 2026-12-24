@@ -172,7 +172,6 @@ export function Library({ openTabId }: { openTabId?: string }) {
       setOutcomes([...done]);
     }
     setProgress(null);
-    list.current?.firstElementChild?.scrollIntoView?.({ block: 'nearest' });
   }
 
   function handleFilesPicked(event: ChangeEvent<HTMLInputElement>) {
