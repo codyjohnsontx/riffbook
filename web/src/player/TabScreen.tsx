@@ -12,7 +12,9 @@ type State =
   | { status: 'loading' }
   | { status: 'ready'; tab: Tab; file: TabFile; view: typeof import('./TabView.tsx') }
   | { status: 'missing' }
-  | { status: 'failed' };
+  | { status: 'failed' }
+  /** The playing screen's own files did not load. After a new release only a fresh page knows their addresses. */
+  | { status: 'noScreen' };
 
 function isTab(value: unknown): value is Tab {
   return typeof value === 'object' && value !== null && typeof (value as { title?: unknown }).title === 'string';
@@ -35,10 +37,15 @@ function OpenTab({ tabId }: { tabId: string }) {
       api(path, { signal: controller.signal }),
       apiFile(`${path}/content`, { signal: controller.signal }),
       // The playing screen, with alphaTab, is fetched here: only once a tab is opened.
-      import('./TabView.tsx'),
+      import('./TabView.tsx').catch(() => null),
     ]).then(
       ([tab, file, view]) => {
-        if (!controller.signal.aborted) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (view === null) {
+          setState({ status: 'noScreen' });
+        } else {
           setState(isTab(tab) ? { status: 'ready', tab, file, view } : { status: 'failed' });
         }
       },
@@ -92,6 +99,10 @@ function OpenTab({ tabId }: { tabId: string }) {
       <div className="player-keys">
         <LitButton
           onClick={() => {
+            if (state.status === 'noScreen') {
+              location.reload();
+              return;
+            }
             setState({ status: 'loading' });
             setAttempt(attempt + 1);
           }}

@@ -95,7 +95,7 @@ export function SheetDisplay({ score, trackIndex, bar, onPickBar, hidden }: Shee
       const room = Math.max(0, (view.clientHeight - markHeight) / 4);
       view.scrollTo({ top: Math.max(0, top - room), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     }
-  }, [markTop, markHeight, hidden]);
+  }, [bar, markTop, markHeight, hidden]);
 
   function pick(event: MouseEvent) {
     const box = host.current!.getBoundingClientRect();

@@ -348,6 +348,23 @@ test('clicking a bar in the sheet chooses it, marks it and brings it into view',
   expect(screen.getByText('Bar 6 of 8')).toBeDefined();
 });
 
+test('stepping to a bar on the same line brings it back into view after the sheet was scrolled away', async () => {
+  await openPorchSteps();
+  const view = screen.getByRole('region', { name: 'Sheet' });
+  await waitFor(() => expect(view.querySelector('.sheet-mark')).not.toBeNull());
+  Object.defineProperty(view, 'clientHeight', { value: 200 });
+  const scrollTo = vi.mocked(Element.prototype.scrollTo);
+
+  // Bars 1 to 4 are on the first line, 80 high, so bar 2 is in view already.
+  scrollTo.mockClear();
+  fireEvent.click(key('Next bar'));
+  expect(scrollTo).not.toHaveBeenCalled();
+
+  view.scrollTop = 500;
+  fireEvent.click(key('Next bar'));
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ top: 0 }));
+});
+
 test('a Guitar Pro file is read as well as a text one', async () => {
   const score = new alphaTab.importer.AlphaTexImporter();
   score.initFromString(porchSteps, new alphaTab.Settings());
@@ -466,6 +483,8 @@ test('a tab that does not exist says so', async () => {
 test('a tab that fails to load can be tried again', async () => {
   answers[TAB] = status(500);
   answers[CONTENT] = status(500);
+  const reload = vi.fn();
+  vi.stubGlobal('location', { reload });
   openTab();
 
   expect((await screen.findByRole('alert')).textContent).toBe('Riffbook could not load this tab.');
@@ -474,6 +493,26 @@ test('a tab that fails to load can be tried again', async () => {
   answers[CONTENT] = file(text(porchSteps), 'alphatex');
   fireEvent.click(key('Try again'));
   expect(await screen.findByRole('heading', { name: 'Porch Steps' })).toBeDefined();
+  expect(reload).not.toHaveBeenCalled();
+});
+
+test('when the files of the playing screen cannot be fetched, Try again reloads the page', async () => {
+  const reload = vi.fn();
+  vi.stubGlobal('location', { reload });
+  vi.doMock('./TabView.tsx', () => {
+    throw new TypeError('Failed to fetch dynamically imported module');
+  });
+  onTestFinished(() => {
+    vi.doUnmock('./TabView.tsx');
+  });
+  answers[TAB] = json(porchTab);
+  answers[CONTENT] = file(text(porchSteps), 'alphatex');
+  openTab();
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Riffbook could not load this tab.');
+  expect(reload).not.toHaveBeenCalled();
+  fireEvent.click(key('Try again'));
+  expect(reload).toHaveBeenCalledTimes(1);
 });
 
 test('an answer that is not a tab counts as a failed load', async () => {
