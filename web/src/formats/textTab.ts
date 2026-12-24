@@ -10,7 +10,7 @@ export const maxTextTabLength = 200_000;
 export type TextTabIssueKind =
   /** A line that is not part of a tab, such as a title, lyrics or chord names. */
   | 'text'
-  /** String lines that do not form a block that can be read. */
+  /** String lines that do not form a block that can be read, or whose columns do not line up. */
   | 'block'
   /** A fret number that is unclear or out of range. No note was written for it. */
   | 'fret'
@@ -18,7 +18,7 @@ export type TextTabIssueKind =
   | 'mark'
   /** A character inside a string line that has no meaning here. */
   | 'symbol'
-  /** String labels that disagree with the tuning used for the tab. */
+  /** String labels that disagree with the tuning used for the tab, or a tuning that had to be guessed. */
   | 'tuning'
   /** A bar line that the other strings do not have, or a bar that had to be split. */
   | 'bar';
@@ -29,7 +29,7 @@ export interface TextTabIssue {
   line: number;
   /** 1-based column in that line. A tab character counts as one column. */
   column: number;
-  /** The text this is about, shortened if it is long. */
+  /** The text this is about, shortened if it is long. Text after a string line is given in full. */
   text: string;
   message: string;
 }
@@ -57,6 +57,8 @@ const maxBarsToTarget = 3;
 /** alphaTab's largest time signature numerator, so the most units one bar can hold. */
 const maxUnitsPerBar = 32;
 const splitBarBeats = 16;
+/** The most semitones that labels are taken to be below a standard tuning. */
+const maxLowering = 8;
 
 /** Tunings from the top line down. The first one for a string count is used when there are no labels. */
 const knownTunings = [
@@ -83,7 +85,7 @@ interface StringLine {
   line: number;
   source: string;
   label: Label | null;
-  /** The digit in front of a leading bar line, as in "1|---|", or null. */
+  /** The string number in front of a leading bar line, as in "1|---|" or "1 |---|", or null. */
   number: number | null;
   /** Characters taken by the label and the space after it. */
   labelWidth: number;
@@ -187,7 +189,7 @@ function findSystems(text: string, issues: TextTabIssue[]): System[] {
   const closeGroup = () => {
     for (const block of splitGroup(group)) {
       if (block.length >= minStrings && block.length <= maxStrings) {
-        systems.push(alignBodies(block));
+        systems.push(alignBodies(block, issues));
       } else {
         const found = block.length === 1 ? '1 string line' : `${block.length} string lines`;
         reportLines(block, issues, `Not read: found ${found} together, a tab needs ${minStrings} to ${maxStrings}.`);
@@ -241,8 +243,9 @@ function parseStringLine(source: string, line: number): StringLine | null {
     return null;
   }
 
-  const number = !label && /^[1-8]\|/.test(fullBody) ? Number(fullBody[0]) : null;
-  const bodyLength = findBodyLength(fullBody, number === null ? 0 : 1);
+  const numberMatch = label ? null : /^([1-8])[:.)]?\s*(?=\|)/.exec(fullBody);
+  const number = numberMatch && Number(numberMatch[1]);
+  const bodyLength = findBodyLength(fullBody, numberMatch?.[0].length ?? 0);
   const body = fullBody.slice(0, bodyLength);
   const tail = fullBody.slice(bodyLength);
   const barred = body.startsWith('|') || number !== null;
@@ -343,16 +346,38 @@ function expandTabs(
 }
 
 /** Makes the same index in every body of a system the same place in the tab. */
-function alignBodies(system: System): System {
-  if (system.every(({ number }, i) => number === i + 1)) {
-    return system.map((line) => shiftBody(line, -1));
-  }
-  const isBarred = system.some(({ body }) => body.startsWith('|'));
-  if (isBarred || system.every(({ labelWidth }) => labelWidth === system[0].labelWidth)) {
-    return system;
+function alignBodies(system: System, issues: TextTabIssue[]): System {
+  if (system.every(({ number }, i) => number === i + 1) || isNumberedUpwards(system)) {
+    return system.map((line) => shiftBody(line, -line.body.indexOf('|')));
   }
   const first = smallest(system.map(({ startPosition }) => startPosition));
+  if (
+    system.some(({ body }) => body.startsWith('|')) ||
+    system.every(({ labelWidth }) => labelWidth === system[0].labelWidth) ||
+    system.every(({ startPosition }) => startPosition === first)
+  ) {
+    return system;
+  }
+
+  // Either the bodies or the source columns line up. The first bar lines, or else the ends, show which.
+  const ends = system.map(({ body }) => (body.includes('|') ? body.indexOf('|') : body.trimEnd().length));
+  const inBody = mostEqual(ends);
+  const inSource = mostEqual(ends.map((end, i) => end + system[i].startPosition));
+  if (inBody === inSource || Math.max(inBody, inSource) * 2 <= system.length) {
+    reportLines(system.slice(0, 1), issues, 'The strings of this block do not line up, so chords may be split.');
+  }
+  if (inBody > inSource) return system;
   return system.map((line) => shiftBody(line, line.startPosition - first));
+}
+
+/** How many times the most common value occurs. */
+function mostEqual(values: number[]): number {
+  return Math.max(...values.map((value) => values.filter((other) => other === value).length));
+}
+
+/** Whether the strings are numbered with 1 on the bottom line. */
+function isNumberedUpwards(system: System): boolean {
+  return system.every(({ number }, i) => number === system.length - i);
 }
 
 function shiftBody(line: StringLine, by: number): StringLine {
@@ -455,29 +480,49 @@ function chooseTuning(systems: System[], issues: TextTabIssue[]): string[] {
   const candidates = knownTunings.filter(({ length }) => length === strings);
   const labels = labelled?.map(({ label }) => label) ?? candidates[0].map(() => null);
 
-  if (labelled && strings === 6 && [4, 9, 2, 7, 11, 4].every((pitchClass, i) => labels[i]?.pitchClass === pitchClass)) {
-    const { line, source } = labelled[0];
+  const reportTuning = ([{ line, source, number }]: System, message: string) =>
     issues.push({
       kind: 'tuning',
       line: line + 1,
       column: source.length - source.trimStart().length + 1,
-      text: labels.map((label) => label?.name).join(' '),
-      message: 'This tab looks upside down, with the lowest string on top. It was read top line first, so pitches may be wrong.',
+      text: number === null ? labels.map((label) => label?.name ?? '?').join(' ') : String(number),
+      message,
     });
+
+  const upsideDown =
+    systems.find(isNumberedUpwards) ??
+    (strings === 6 && [4, 9, 2, 7, 11, 4].every((pitchClass, i) => labels[i]?.pitchClass === pitchClass) ? labelled : undefined);
+  if (upsideDown) {
+    reportTuning(
+      upsideDown,
+      'This tab looks upside down, with the lowest string on top. It was read top line first, so pitches may be wrong.',
+    );
   }
 
+  const exact = candidates.find((tuning) => tuning.every((name, i) => labels[i]?.pitchClass === pitchOf(name) % 12));
+  const lowered = exact ? null : loweredShifts(labels, candidates[0]);
   const base =
-    candidates.find((tuning) => tuning.every((name, i) => labels[i]?.pitchClass === pitchOf(name) % 12)) ??
-    candidates[0];
+    exact ??
+    (lowered
+      ? candidates[0]
+      : candidates.reduce((best, tuning) => (distance(labels, tuning) < distance(labels, best) ? tuning : best)));
+  const shifts = lowered ?? nearestShifts(labels, base);
   const tuning = labels.map((label, i) => {
     if (!label) return base[i];
     if (label.octave !== null) return `${label.name}${label.octave}`;
-    // From 8 semitones below the usual string to 3 above. Cb and B# belong to the octave next door.
-    const usual = pitchOf(base[i]);
-    const pitch = usual + ((label.pitchClass - usual + 128) % 12) - 8;
+    // Cb and B# belong to the octave next door.
     const written = naturalPitch(label.name[0]) + (label.name.endsWith('#') ? 1 : label.name.endsWith('b') ? -1 : 0);
-    return `${label.name}${(pitch - written) / 12}`;
+    return `${label.name}${(pitchOf(base[i]) + shifts[i] - written) / 12}`;
   });
+
+  const isGuess =
+    !exact &&
+    !lowered &&
+    labels.some((label) => label?.octave === null) &&
+    (candidates.length > 1 || shifts.some((shift) => Math.abs(shift) > 4));
+  if (labelled && isGuess && !upsideDown) {
+    reportTuning(labelled, `This tuning is not a known one. The octaves were guessed: ${tuning.join(' ')}.`);
+  }
 
   for (const system of systems) {
     for (const [i, { label, line, source }] of system.entries()) {
@@ -496,13 +541,32 @@ function chooseTuning(systems: System[], issues: TextTabIssue[]): string[] {
   return tuning;
 }
 
+/** Semitones from each usual string to the closest pitch with the name in the label. */
+function nearestShifts(labels: (Label | null)[], tuning: string[]): number[] {
+  return labels.map((label, i) => (label ? ((label.pitchClass - pitchOf(tuning[i]) + 126) % 12) - 6 : 0));
+}
+
+function distance(labels: (Label | null)[], tuning: string[]): number {
+  return nearestShifts(labels, tuning).reduce((sum, shift) => sum + Math.abs(shift), 0);
+}
+
+/** Shifts for a standard tuning with all strings lowered alike, and the lowest string maybe further, or null. */
+function loweredShifts(labels: (Label | null)[], standard: string[]): number[] | null {
+  const down = labels.map((label, i) => (label ? (pitchOf(standard[i]) - label.pitchClass) % 12 : NaN));
+  const all = down[0];
+  const drop = (down[down.length - 1] - all + 12) % 12;
+  const isLowered = all <= maxLowering && drop <= maxLowering && down.slice(0, -1).every((shift) => shift === all);
+  return isLowered ? down.map((_, i) => -all - (i === down.length - 1 ? drop : 0)) : null;
+}
+
 function sameString(a: Label, b: Label): boolean {
   return a.pitchClass === b.pitchClass && (a.octave === null || b.octave === null || a.octave === b.octave);
 }
 
 // Reading one system
 
-function readSystem(system: System, writer: BarWriter, issues: TextTabIssue[]) {
+function readSystem(uncut: System, writer: BarWriter, issues: TextTabIssue[]) {
+  const system = cutTails(uncut);
   const { bars, sharedBarLines } = findBars(system);
   system.forEach((line, i) => readString(line, i + 1, bars, sharedBarLines, issues));
 
@@ -512,7 +576,7 @@ function readSystem(system: System, writer: BarWriter, issues: TextTabIssue[]) {
         kind: 'text',
         line: line.line + 1,
         column: line.tailStart + 1,
-        text: shorten(line.source.slice(line.tailStart).trim()),
+        text: line.source.slice(line.tailStart).trim(),
         message: 'Text after the string line, so it was left out.',
       });
     }
@@ -521,6 +585,37 @@ function readSystem(system: System, writer: BarWriter, issues: TextTabIssue[]) {
     writer.addBar(bar, system[0]);
   }
   writer.endSystem();
+}
+
+/** Moves what a string has after the end of most other strings, such as "x2 |", to its tail. */
+function cutTails(system: System): System {
+  const segments = system.map(({ body }) => splitAtBarLines(body));
+  const barCount = reachedByMost(segments.map(({ length }) => length));
+  const end = reachedByMost(system.map(({ body }) => contentEnd(body)));
+
+  return system.map((line, i) => {
+    const lastBar = segments[i][barCount - 1];
+    if (!lastBar) return line;
+    // One less, because a string can be a character shorter than the others.
+    const from = Math.max(end - 1, lastBar.start);
+    const gap = line.body.slice(from).search(/[|\s]/);
+    if (gap < 0) return line;
+    const cut = from + gap + 1;
+    const tail = line.body.slice(cut);
+    if (!/[^-|\s]/.test(tail)) return line;
+    return { ...line, body: line.body.slice(0, cut), tailStart: line.columnOf(cut + tail.search(/[^|\s]/)) };
+  });
+}
+
+/** The largest value that more than half of the strings reach. */
+function reachedByMost(values: number[]): number {
+  return [...values].sort((a, b) => b - a)[Math.floor(values.length / 2)];
+}
+
+function contentEnd(body: string): number {
+  let end = body.length;
+  while (end > 0 && /[|\s]/.test(body[end - 1])) end--;
+  return end;
 }
 
 function findBars(system: System): { bars: Bar[]; sharedBarLines: Set<number> | null } {
@@ -686,10 +781,12 @@ function readString(
     return end;
   };
 
+  let i = 0;
   for (let bar = 0; bar < bars.length; bar++) {
     const segment = bars[bar].segments[string - 1];
     const end = Math.min(segment.end, body.length);
-    let i = segment.start;
+    // A bend target can reach past the end of its bar.
+    i = Math.max(i, segment.start);
     while (i < end) {
       const index = i;
       const character = body[i].toLowerCase();

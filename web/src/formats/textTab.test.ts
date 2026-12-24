@@ -184,6 +184,19 @@ describe('strings, frets and bars', () => {
     ]);
   });
 
+  test.each([' |', ':|', '.|', ')|'])('leaves string numbers out of the notes when written as "1%s"', (end) => {
+    const result = read(tab(...[1, 2, 3, 4, 5, 6].map((number) => `${number}${end}-0-1-|`)));
+    expect(load(result).bars).toEqual(['1:0+2:0+3:0+4:0+5:0+6:0 1:1+2:1+3:1+4:1+5:1+6:1']);
+    expect(result.issues).toEqual([]);
+  });
+
+  test('reports strings numbered from the bottom line up and reads them top line first', () => {
+    const system = tab('6|-3-1-|', ...[5, 4, 3, 2, 1].map((number) => `${number}|-----|`));
+    const result = read(tab(system, '', system));
+    expect(load(result).bars).toEqual(['1:3 1:1', '1:3 1:1']);
+    expect(result.issues).toMatchObject([{ kind: 'tuning', line: 1, column: 1, text: '6' }]);
+  });
+
   test('keeps a first fret before a bar line when the lines are not numbered', () => {
     const result = read(tab('3|-0-1-|', ...Array<string>(5).fill('-|-----|')));
     expect(load(result).bars).toEqual(['1:3', '1:0 1:1']);
@@ -192,12 +205,20 @@ describe('strings, frets and bars', () => {
   test.each([
     ['left', ['D----3---5---', 'A----3---5---', 'F#---3---5---', 'D----3---5---', 'A----3---5---', 'D----3---5---']],
     ['right', [' D---3---5---', ' A---3---5---', 'F#---3---5---', ' D---3---5---', ' A---3---5---', ' D---3---5---']],
+    ['body', ['D---3---5---|', 'A---3---5---|', 'F#---3---5---|', 'D---3---5---|', 'A---3---5---|', 'D---3---5---|']],
+    ['body without bar lines', ['D---3---5---', 'A---3---5---', 'F#---3---5---', 'D---3---5---', 'A---3---5---', 'D---3---5---']],
     ['tab', ['D\t---3---5---', 'A\t---3---5---', 'F#\t---3---5---', 'D\t---3---5---', 'A\t---3---5---', 'D\t---3---5---']],
   ])('lines up chords under labels of different widths: %s', (_, lines) => {
     const result = read(tab(...lines));
     const chord = (fret: number) => [1, 2, 3, 4, 5, 6].map((string) => `${string}:${fret}`).join('+');
     expect(load(result).bars).toEqual([`${chord(3)} ${chord(5)}`]);
     expect(result.issues).toEqual([]);
+  });
+
+  test('reports strings that line up neither by body nor by source column', () => {
+    const result = read(tab('D---3---', 'A---3-----', 'F#---3----', 'D---3-', 'A---3--', 'D---3---------'));
+    expect(result.noteCount).toBe(6);
+    expect(result.issues).toMatchObject([{ kind: 'block', line: 1 }]);
   });
 
   test('gives the source column when labels have different widths', () => {
@@ -239,6 +260,34 @@ describe('tunings', () => {
     expect(result.tuning.join(' ')).toBe(tuning);
     expect(loaded.tuning).toEqual(tuning.split(' ').map((name) => openString(name)));
     expect(loaded.bars).toEqual([result.tuning.map((_, i) => `${i + 1}:${i}`).join('+')]);
+  });
+
+  // Published pitches, with the lowest pitch or the short fifth string on the bottom line.
+  test.each([
+    ['D C G C G', 'D4 C4 G3 C3 G4'],
+    ['D C G D G', 'D4 C4 G3 D3 G4'],
+    ['B F# D A', 'B4 F#4 D4 A4'],
+    ['G E A D G C', 'G4 E4 A3 D3 G2 C2'],
+  ])('guesses %s and says so', (labels, tuning) => {
+    const result = read(system(labels));
+    expect(result.tuning.join(' ')).toBe(tuning);
+    expect(result.issues).toMatchObject([{ kind: 'tuning', line: 1, column: 1, text: labels }]);
+  });
+
+  test.each([
+    ['F C G D', 'F2 C2 G1 D1'],
+    ['G D A D', 'G2 D2 A1 D1'],
+    ['F C G C', 'F2 C2 G1 C1'],
+    ['Gb Db Ab Eb Bb', 'Gb2 Db2 Ab1 Eb1 Bb0'],
+    ['G D A E A', 'G2 D2 A1 E1 A0'],
+    ['d A F C G C', 'D4 A3 F3 C3 G2 C2'],
+    ['A E C G D G', 'A3 E3 C3 G2 D2 G1'],
+    ['e B G D A E A', 'E4 B3 G3 D3 A2 E2 A1'],
+    ['eb Bb Gb Db Ab Eb Bb F', 'Eb4 Bb3 Gb3 Db3 Ab2 Eb2 Bb1 F1'],
+  ])('reads the lowered standard tuning %s without an issue', (labels, tuning) => {
+    const result = read(system(labels));
+    expect(result.tuning.join(' ')).toBe(tuning);
+    expect(result.issues).toEqual([]);
   });
 
   test.each([4, 5, 6, 7, 8])('%i strings without labels', (strings) => {
@@ -342,6 +391,17 @@ describe('technique marks', () => {
     expect(issues).toEqual([]);
   });
 
+  test.each([
+    ['|---|---|', '|-7b9--', [0, 4]],
+    ['|-----|---|', '|-7b9r7--', [0, 4, 4, 0]],
+  ])('reads a bend target on the bar line of the other strings once: %s %s', (others, line, points) => {
+    const result = read(tab(...Array<string>(5).fill(others), line));
+    const { bars, notes } = load(result);
+    expect(bars).toEqual(['6:7', 'r']);
+    expect(notes[0].bendPoints?.map(({ value }) => value)).toEqual(points);
+    expect(result.issues).toEqual([]);
+  });
+
   test('keeps the number after a bend that cannot be right', () => {
     const { bars, issues } = read1('-7b5---');
     expect(bars).toEqual(['1:7 1:5']);
@@ -400,7 +460,24 @@ describe('technique marks', () => {
 describe('text after a string line', () => {
   const system = (first: string, others: string) => tab(first, ...['B', 'G', 'D', 'A', 'E'].map((label) => label + others));
 
-  test.each(['repeat 2-3 times', 'x4 - slower', '(palm-mute)', '- slower', '-- 2-3 times', '--> 2-3 times', '2-3x', 'P.M. 2-3-4'])(
+  test.each([
+    'repeat 2-3 times',
+    'x4 - slower',
+    '(palm-mute)',
+    '- slower',
+    '-- 2-3 times',
+    '--> 2-3 times',
+    '2-3x',
+    'P.M. 2-3-4',
+    'x2 |',
+    'x2|',
+    '2x |',
+    'x2 - |',
+    '--2x--',
+    'repeat 2--3 times',
+    '2-3 x-x',
+    'x2 | 2-3 times, and then 4-5 times more slowly',
+  ])(
     'after a closing bar line: %s',
     (comment) => {
       const result = read(system(`e|-0-1-2-3-|  ${comment}`, '|---------|'));
@@ -410,7 +487,21 @@ describe('text after a string line', () => {
     },
   );
 
-  test.each(['play 2-3 times', 'x4 - slower', '2-3x'])('without a closing bar line: %s', (comment) => {
+  test('reads bars in order when the empty strings are shorter', () => {
+    const result = read(system('e|-0-1-2-3-|-5-|', '|---|---|'));
+    expect(load(result).bars).toEqual(['1:0 1:1 1:2 1:3', '1:5']);
+    expect(result.issues).toEqual([]);
+  });
+
+  test('leaves out a comment on a string that is a character shorter or longer', () => {
+    for (const first of ['e|-0-1-2--| x2 |', 'e|-0-1-2----| x2 |']) {
+      const result = read(system(first, '|---------|'));
+      expect(load(result).bars).toEqual(['1:0 1:1 1:2']);
+      expect(result.issues).toMatchObject([{ kind: 'text', line: 1, text: 'x2 |' }]);
+    }
+  });
+
+  test.each(['play 2-3 times', 'x4 - slower', '2-3x', '--2x--', 'play 2--3 times'])('without a closing bar line: %s', (comment) => {
     for (const start of ['', '|']) {
       const result = read(system(`e${start}---0--- ${comment}`, `${start}-------`));
       expect(load(result).bars).toEqual(['1:0']);
