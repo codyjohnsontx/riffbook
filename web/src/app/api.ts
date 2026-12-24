@@ -211,6 +211,9 @@ export type UploadOptions = {
  * Posts one file as multipart and returns the parsed JSON answer. It is sent
  * once, like any other change. This uses XMLHttpRequest because fetch cannot
  * report how much of a request body has been sent.
+ *
+ * It gives up after GIVE_UP_AFTER_MS without progress or an answer, so a slow
+ * upload that is still moving is not cut off.
  */
 export function upload(path: string, file: File, options: UploadOptions = {}): Promise<unknown> {
   const { onProgress, signal } = options;
@@ -221,7 +224,9 @@ export function upload(path: string, file: File, options: UploadOptions = {}): P
     }
     const request = new XMLHttpRequest();
     const abort = () => request.abort();
+    let giveUpTimer = setTimeout(abort, GIVE_UP_AFTER_MS);
     const settle = (finish: () => void) => {
+      clearTimeout(giveUpTimer);
       signal?.removeEventListener('abort', abort);
       finish();
     };
@@ -229,9 +234,13 @@ export function upload(path: string, file: File, options: UploadOptions = {}): P
     request.open('POST', path);
     request.setRequestHeader('Accept', 'application/json');
     request.setRequestHeader('X-Riffbook', '1');
-    request.upload.onprogress = (event) => onProgress?.(event.loaded, event.total);
+    request.upload.onprogress = (event) => {
+      clearTimeout(giveUpTimer);
+      giveUpTimer = setTimeout(abort, GIVE_UP_AFTER_MS);
+      onProgress?.(event.loaded, event.total);
+    };
     request.onerror = () => settle(() => reject(new ServerUnreachableError()));
-    request.onabort = () => settle(() => reject(signal?.reason));
+    request.onabort = () => settle(() => reject(signal?.aborted ? signal.reason : new ServerUnreachableError()));
     request.onload = () =>
       settle(() => {
         const { status } = request;

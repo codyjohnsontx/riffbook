@@ -13,6 +13,9 @@ import './library.css';
 
 type Load = { status: 'loading' } | { status: 'failed' } | { status: 'ready'; tabs: Tab[] };
 
+/** How often the library checks whether a new day has begun. */
+const CHECK_DAY_EVERY_MS = 60_000;
+
 /** The file being imported now. `sent` runs from 0 to 1 as the file leaves the device. */
 type Progress = { name: string; position: number; count: number; sent: number };
 
@@ -46,14 +49,14 @@ export function Library({ openTabId }: { openTabId?: string }) {
   const [instrument, setInstrument] = useState<Instrument | null>(null);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
-  const [now] = useState(() => new Date());
+  const [now, setNow] = useState(() => new Date());
   const navigate = useNavigate();
   const filePicker = useRef<HTMLInputElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const uploading = useRef<AbortController | null>(null);
-  /** After a delete: the place in the list whose row gets the focus. */
-  const focusRow = useRef<number | null>(null);
+  /** After a delete: the place in the list whose row gets the focus, or -1. */
+  const focusRow = useRef(-1);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -71,17 +74,33 @@ export function Library({ openTabId }: { openTabId?: string }) {
   // Leaving the library stops an upload that is under way.
   useEffect(() => () => uploading.current?.abort(), []);
 
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const today = new Date();
+      setNow((current) => (current.toDateString() === today.toDateString() ? current : today));
+    }, CHECK_DAY_EVERY_MS);
+    return () => clearInterval(timer);
+  }, []);
+
   const tabs = load.status === 'ready' ? load.tabs : [];
   const found = findTabs(tabs, search, instrument);
 
-  // After a delete the keyboard moves to the row that took the deleted one's place.
+  /** What is on the screen now, for a request that answers after later renders. */
+  const latest = useRef({ openTabId, found });
   useLayoutEffect(() => {
-    if (focusRow.current === null) {
+    latest.current = { openTabId, found };
+  });
+
+  // After a delete the keyboard moves to the row that took the deleted one's place,
+  // unless the person has gone on to another control.
+  useLayoutEffect(() => {
+    const place = focusRow.current;
+    focusRow.current = -1;
+    if (place < 0 || document.activeElement !== document.body) {
       return;
     }
     const links = list.current?.querySelectorAll<HTMLElement>('.tab-link') ?? [];
-    const next = links[Math.min(focusRow.current, links.length - 1)] ?? searchField.current;
-    focusRow.current = null;
+    const next = links[Math.min(place, links.length - 1)] ?? searchField.current;
     next?.focus();
   }, [load]);
 
@@ -100,9 +119,9 @@ export function Library({ openTabId }: { openTabId?: string }) {
   }
 
   function handleDeleted(deleted: Tab) {
-    focusRow.current = found.findIndex((tab) => tab.id === deleted.id);
+    focusRow.current = latest.current.found.findIndex((tab) => tab.id === deleted.id);
     changeTabs((current) => current.filter((tab) => tab.id !== deleted.id));
-    if (deleted.id === openTabId) {
+    if (deleted.id === latest.current.openTabId) {
       navigate('/');
     }
   }

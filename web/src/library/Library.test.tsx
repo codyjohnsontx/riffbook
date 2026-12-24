@@ -1,5 +1,6 @@
+import { useEffect } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from '../app/api.ts';
 import { App } from '../app/App.tsx';
@@ -65,12 +66,30 @@ const scale = tab({
   sourceFormat: 'gp',
 });
 
+/** Goes to a path without a click, as the browser's Back and Forward keys do. */
+let goTo: (path: string) => void;
+function Navigation() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    goTo = (path) => void navigate(path);
+  });
+  return null;
+}
+
 function renderAt(path: string) {
   render(
     <MemoryRouter initialEntries={[path]}>
+      <Navigation />
       <App />
     </MemoryRouter>,
   );
+}
+
+/** Holds back the answer to a request until the test gives it. */
+function answerLater(request: string) {
+  let resolve!: (response: Response | Promise<Response>) => void;
+  answers[request] = () => new Promise((done) => (resolve = done));
+  return (answer: Answer) => act(async () => resolve(answer()));
 }
 
 /** Opens the library with these tabs and waits for the list. */
@@ -175,6 +194,19 @@ test('500 tabs are all listed, and a search narrows them', async () => {
   search('exercise 499');
   expect(titles()).toEqual(['Exercise 499']);
   expect(screen.getByText('1 of 500 tabs')).toBeDefined();
+});
+
+test('a library left open past midnight counts the days from the new day', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 11, 24, 23, 50));
+  answers['GET /api/tabs'] = json(200, [{ ...walk, lastPlayedAtUtc: new Date(2026, 11, 24, 20, 0).toISOString() }]);
+  renderAt('/');
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(row('Two Bar Walk').getByText('GP5 · Played today')).toBeDefined();
+
+  await act(() => vi.advanceTimersByTimeAsync(15 * 60_000));
+
+  expect(row('Two Bar Walk').getByText('GP5 · Played yesterday')).toBeDefined();
 });
 
 // ---- Search and the instrument filter
@@ -410,6 +442,38 @@ test('a lost sign-in while renaming goes to the sign-in screen', async () => {
   expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeDefined();
 });
 
+test('a slow rename leaves the focus where the person has put it', async () => {
+  await openLibrary();
+  const answer = answerLater(`PATCH /api/tabs/${walk.id}`);
+
+  press('Rename or delete Two Bar Walk');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Walk' } });
+  press('Save');
+  const searchBox = screen.getByRole('searchbox', { name: 'Search tabs' });
+  searchBox.focus();
+  await answer(json(200, { ...walk, title: 'Walk' }));
+
+  expect(screen.getByRole('link', { name: 'Walk' })).toBeDefined();
+  expect(document.activeElement).toBe(searchBox);
+});
+
+test('a failed rename puts the keyboard back in the title, where Escape closes the form', async () => {
+  await openLibrary();
+  const answer = answerLater(`PATCH /api/tabs/${walk.id}`);
+
+  press('Rename or delete Two Bar Walk');
+  const field = screen.getByRole('textbox', { name: 'Title' });
+  fireEvent.change(field, { target: { value: 'Walk' } });
+  press('Save');
+  // A browser takes the focus from a control that becomes disabled; jsdom does not.
+  field.blur();
+  await answer(status(500));
+
+  expect(document.activeElement).toBe(field);
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(screen.queryByRole('textbox', { name: 'Title' })).toBeNull();
+});
+
 // ---- Delete
 
 test('Delete asks first, says it cannot be undone, and Keep deletes nothing', async () => {
@@ -486,6 +550,78 @@ test('a delete that fails says so and keeps the row', async () => {
 
   press('Keep');
   expect(titles()).toHaveLength(3);
+});
+
+test('a failed delete puts the keyboard back on Keep', async () => {
+  await openLibrary();
+  const answer = answerLater(`DELETE /api/tabs/${walk.id}`);
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+  // A browser takes the focus from a control that becomes disabled; jsdom does not.
+  key('Keep').blur();
+  await answer(status(500));
+
+  expect(document.activeElement).toBe(key('Keep'));
+});
+
+test('a slow delete leaves the focus where the person has put it', async () => {
+  await openLibrary();
+  const answer = answerLater(`DELETE /api/tabs/${walk.id}`);
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+  key('Bass').focus();
+  await answer(status(204));
+
+  expect(titles()).toEqual(['Island Strum', 'Slow Scale']);
+  expect(document.activeElement).toBe(key('Bass'));
+});
+
+test('a tab opened while another is being deleted stays open', async () => {
+  await openLibrary([walk, strum], `/tabs/${walk.id}`);
+  const answer = answerLater(`DELETE /api/tabs/${walk.id}`);
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+  fireEvent.click(screen.getByRole('link', { name: 'Island Strum' }));
+  await answer(status(204));
+
+  expect(titles()).toEqual(['Island Strum']);
+  expect(screen.getByRole('link', { name: 'Island Strum' }).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByLabelText('Transport')).toBeDefined();
+});
+
+test('a tab that is opened while it is being deleted is closed', async () => {
+  await openLibrary([walk, strum]);
+  const answer = answerLater(`DELETE /api/tabs/${walk.id}`);
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+  act(() => goTo(`/tabs/${walk.id}`));
+  expect(screen.getByLabelText('Transport')).toBeDefined();
+  await answer(status(204));
+
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+});
+
+test('a tab imported during a delete does not shift the row that gets the focus', async () => {
+  await openLibrary();
+  const answer = answerLater(`DELETE /api/tabs/${walk.id}`);
+  pickFiles(file('new-riff.gp5'));
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+  await act(async () => FakeXhr.sent[0].answer(201, { tab: tab({ id: 'new', title: 'New Riff' }), audioRemoved: false }));
+  await answer(status(204));
+
+  expect(titles()).toEqual(['New Riff', 'Island Strum', 'Slow Scale']);
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Island Strum' }));
 });
 
 test('a tab that is already gone on the API counts as deleted', async () => {

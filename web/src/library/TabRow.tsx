@@ -41,9 +41,10 @@ export function TabRow({ tab, open, now, onRenamed, onDeleted }: TabRowProps) {
   const moved = useRef(false);
 
   // Focus follows the row as it changes, so the keyboard is never left on a control that is
-  // gone. A layout effect, so the focus has moved before the changed row is painted.
+  // gone or was disabled during a request. Focus the person has put elsewhere stays there.
+  // A layout effect, so the focus has moved before the changed row is painted.
   useLayoutEffect(() => {
-    if (!moved.current) {
+    if (!moved.current || busy || document.activeElement !== document.body) {
       return;
     }
     if (mode === 'rename') {
@@ -54,7 +55,7 @@ export function TabRow({ tab, open, now, onRenamed, onDeleted }: TabRowProps) {
     } else {
       editKey.current?.focus();
     }
-  }, [mode]);
+  }, [mode, busy]);
 
   function show(next: typeof mode) {
     moved.current = true;

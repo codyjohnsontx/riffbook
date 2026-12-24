@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import { GIVE_UP_AFTER_MS, RETRY_EVERY_MS, SLOW_AFTER_MS } from './api.ts';
 import { App } from './App.tsx';
+import appStyles from './App.css?raw';
 
 // The API is mocked at fetch. Each test says how it answers, by path.
 type Answer = () => Response | Promise<Response>;
@@ -168,4 +169,32 @@ test('a failed sign-out keeps the session and says so', async () => {
 
   expect((await screen.findByRole('alert')).textContent).toBe('Could not sign out. Try again.');
   expect(screen.getByText('player@example.com')).toBeDefined();
+});
+
+/** Applies the app's layout as on a screen wider than a phone. jsdom has no width, so the media rules are picked here. */
+function applyWideLayout() {
+  const style = document.head.appendChild(document.createElement('style'));
+  style.textContent = appStyles;
+  const wide = Array.from(style.sheet!.cssRules)
+    .filter((rule) => rule instanceof CSSMediaRule)
+    .filter((rule) => rule.media.mediaText.includes('min-width'))
+    .flatMap((rule) => Array.from(rule.cssRules, (inner) => inner.cssText));
+  style.textContent = wide.join('\n');
+  onTestFinished(() => style.remove());
+}
+
+test('on a wide screen the right column fills all three rows, or leaves the last to the transport', async () => {
+  answers['/api/me'] = signedIn;
+  applyWideLayout();
+  renderAt('/');
+
+  const rows = async () => {
+    await screen.findByRole('complementary', { name: 'Library' });
+    return getComputedStyle(screen.getByRole('main')).getPropertyValue('grid-row');
+  };
+  expect(await rows()).toBe('1 / -1');
+
+  cleanup();
+  renderAt('/tabs/1');
+  expect(await rows()).toBe('1 / span 2');
 });

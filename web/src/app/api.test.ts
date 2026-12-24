@@ -321,3 +321,29 @@ test('an upload with an already aborted signal sends nothing', async () => {
   expect(request).toBeUndefined();
   expect(await outcome).toEqual({ error: new Error('left the screen') });
 });
+
+test('an upload that stalls after the last byte gives up with ServerUnreachableError', async () => {
+  const { request, outcome } = startUpload();
+  const stopped = vi.spyOn(request, 'abort');
+
+  request.progress(2048, 2048);
+  await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS);
+
+  expect(stopped).toHaveBeenCalledTimes(1);
+  expect(((await outcome) as { error: unknown }).error).toBeInstanceOf(ServerUnreachableError);
+});
+
+test('a slow upload that keeps moving is not cut off, and leaves no timer behind', async () => {
+  const { request, outcome } = startUpload();
+  const stopped = vi.spyOn(request, 'abort');
+
+  for (const sent of [512, 1024, 1536, 2048]) {
+    await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS - 1);
+    request.progress(sent, 2048);
+  }
+  request.answer(201, { tab: { id: '1' } });
+
+  expect(await outcome).toEqual({ value: { tab: { id: '1' } } });
+  expect(stopped).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});

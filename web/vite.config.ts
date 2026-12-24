@@ -42,5 +42,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['src/test-setup.ts'],
+    // Vitest empties style sheets unless told otherwise; the layout test needs this one.
+    css: { include: [/App\.css\?raw$/] },
   },
 });
