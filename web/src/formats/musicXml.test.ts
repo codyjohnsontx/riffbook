@@ -1084,6 +1084,79 @@ describe('text and issues', () => {
     expect(writeMusicXml(after).issues).toEqual([]);
   });
 
+  const frets = (score: model.Score) =>
+    beatsOf(score).map(({ notes }) =>
+      notes.map(({ string, fret, isTieDestination }) => `${fret}.${string}${isTieDestination ? ' tied' : ''}`).sort(),
+    );
+  const mixedUpTie = 'A tie is left out where Riffbook would mix it up with one of the same pitch on another string.';
+
+  test('keeps ties of the same pitch on two strings when the beats list their notes in another order', async () => {
+    const { before, after, issues } = await expectSameMusic('(0.1 5.2).2 (-.2 -.1).2');
+    expect(frets(after)).toEqual(frets(before));
+    // String 6 is the highest one in the model.
+    expect(frets(after)).toEqual([
+      ['0.6', '5.5'],
+      ['0.6 tied', '5.5 tied'],
+    ]);
+    expect(besidesLayout(issues)).toEqual([]);
+  });
+
+  test.each([
+    ['(0.1 5.2)', '(-.1 -.2)', '0.6', '5.5'],
+    ['(5.6 0.5)', '(-.6 -.5)', '0.2', '5.1'],
+  ])('keeps strings and frets of %s held over more than two beats, and reports the ties left out', async (first, next, a, b) => {
+    const { after, issues } = await roundTrip(`${first}.2 ${next}.2 | ${next}.1 | ${next}.1`);
+    const beats = frets(after);
+    expect(beats.map((notes) => notes.map((note) => note.replace(' tied', '')))).toEqual(Array(4).fill([a, b]));
+    expect(beats.map((notes) => notes.filter((note) => note.endsWith('tied')).length)).toEqual([0, 2, 1, 1]);
+    expect(issues.filter(({ kind }) => kind === 'note')).toEqual([
+      { kind: 'note', message: mixedUpTie, track: 0, bar: 2, count: 2 },
+    ]);
+  });
+
+  test('keeps a long tied chord without the same pitch twice', async () => {
+    const { issues } = await expectSameMusic('(0.1 1.2 0.3).2 (-.1 -.2 -.3).2 | (-.3 -.1 -.2).1 | (-.1 -.2 -.3).1');
+    expect(besidesLayout(issues)).toEqual([]);
+  });
+
+  const twoStaves = (first: string, second: string) =>
+    `\\track "P" \\instrument 0 \\staff {score} \\tuning piano \\clef g2 ${first} \\staff {score} \\tuning piano \\clef f4 ${second}`;
+  const septuplets = (note: string) => `${`${note}.16 { tu 7 4 } `.repeat(21)} ${note}.4`;
+  const triplets = (note: string) => `${note}.8 { tu 3 } `.repeat(12);
+  const lostTie = 'A tie into a bar is written, but Riffbook does not read it after some tuplets in an earlier voice or staff.';
+  const emptyBeat = 'Riffbook reads an extra empty beat after some tuplets in an earlier voice or staff.';
+
+  test.each([
+    ['a second voice', `\\voice 0.1.1 | ${septuplets('0.1')} \\voice 0.6.1 | -.6.1`, true, [lostTie]],
+    ['a second voice without a tie', `\\voice 0.1.1 | ${septuplets('0.1')} \\voice 0.6.1 | 0.6.1`, true, [emptyBeat]],
+    ['the second staff of a piano', twoStaves(`c5.1 | ${septuplets('c5')}`, 'c3.1 | c3 { t }.1'), true, [lostTie]],
+    ['a second voice after triplets', `\\voice 0.1.1 | ${triplets('0.1')} \\voice 0.6.1 | -.6.1`, false, []],
+    ['a second staff after triplets', twoStaves(`c5.1 | ${triplets('c5')}`, 'c3.1 | c3 { t }.1'), false, []],
+  ])('reports an extra empty beat and a lost tie in %s only if there is one', async (_name, alphaTex, isExtra, expected) => {
+    const { before, after, issues } = await roundTrip(alphaTex);
+    const lastVoice = (score: model.Score) => score.tracks[0].staves.at(-1)!.bars[1].voices.at(-1)!.beats;
+    const ties = (score: model.Score) => lastVoice(score).flatMap(({ notes }) => notes.map((note) => note.isTieDestination));
+    expect(lastVoice(after)).toHaveLength(isExtra ? 2 : 1);
+    expect(ties(after)).toEqual(expected.includes(lostTie) ? [false] : ties(before));
+    expect(besidesLayout(issues)).toEqual(expected);
+  });
+
+  test.each([
+    ['c#', 'Snare (hit)', 3, 4],
+    ['cb', 'Kick (hit)', 8, 7],
+    ['f#', 'Snare (hit)', 3, 3],
+    ['c', 'Snare (hit)', 3, 3],
+    ['c', 'Kick (hit)', 8, 8],
+  ])('reports the height of a drum in %s major only if the key changes it: %s', async (key, name, line, readBack) => {
+    const { before, after, issues } = await roundTrip(
+      `\\track "D" \\instrument percussion \\articulation defaults \\ks ${key} "${name}".1 | \\ks c "${name}".1`,
+    );
+    const heights = (score: model.Score) =>
+      notesOf(score).map((note) => score.tracks[0].percussionArticulations[note.percussionArticulation].staffLine);
+    expect([heights(before), heights(after)]).toEqual([[line, line], [readBack, readBack]]);
+    expect(issues.filter(({ message }) => message.startsWith('Some drum notes'))).toHaveLength(line === readBack ? 0 : 1);
+  });
+
   test('does not write a score without tracks', () => {
     expect(() => writeMusicXml(new model.Score())).toThrow('without tracks');
   });

@@ -542,6 +542,18 @@ const hasSoundChange = ({ automations, voice }: model.Beat) => {
   return automations.some(({ type, value }) => [1, 3, 5].includes(type) || (type === 2 && value !== program));
 };
 
+/** The notes of a beat in the order of their strings. */
+const chordNotes = (beat: model.Beat) => {
+  const stringOf = (note: model.Note) => (note.isStringed && !isDrum(note) ? note.string : 0);
+  return beat.notes.toSorted((a, b) => stringOf(a) - stringOf(b));
+};
+
+/** The pitch of a note without its harmonic. For strings, the pitch of the fret. */
+const plainPitch = (note: model.Note) =>
+  note.isStringed ? note.calculateRealValue(false, false) : note.realValueWithoutHarmonic;
+
+const drumPlace = (note: model.Note) => drums[note.realValue] ?? (['', 'C', 5] as const);
+
 const range = (length: number) => Array.from({ length }, (_, index) => index);
 
 const naturals = [
@@ -553,6 +565,7 @@ const naturals = [
   ['A', 9],
   ['B', 11],
 ] as const;
+const naturalTones: Record<string, number> = Object.fromEntries(naturals);
 /** Steps in the order in which key signatures add sharps. Flats are added in the opposite order. */
 const sharpOrder = 'FCGDAEB';
 
@@ -712,6 +725,8 @@ class PartWriter {
   private readonly staves: model.Staff[];
   /** Written notes in the order of the file. */
   private readonly order = new Map<model.Note, number>();
+  /** Notes that are written with a tie to the note before. */
+  private readonly tied = new Set<model.Note>();
   private readonly linksFrom = new Map<model.Note, Link[]>();
   private readonly linksTo = new Map<model.Note, Link[]>();
   private readonly numbers = {
@@ -727,8 +742,8 @@ class PartWriter {
   private readonly beatsWithDynamics = new Set<model.Beat>();
   /** Numbers of the lyrics lines written so far. */
   private readonly lyricsLines = new Set<number>();
-  /** MIDI numbers of the drums used. */
-  private readonly drums = new Set<number>();
+  /** MIDI numbers of the drums used, with the key where each comes first. */
+  private readonly drums = new Map<number, model.KeySignature>();
   private readonly divisions: number;
 
   constructor(
@@ -739,6 +754,7 @@ class PartWriter {
     this.bars = track.score.masterBars;
     this.staves = track.staves;
     this.collectNotes();
+    this.collectTies();
     this.collectLinks();
     this.divisions = this.findDivisions();
     this.collectDynamics();
@@ -764,13 +780,15 @@ class PartWriter {
 
   private collectNotes() {
     for (const beat of this.beats()) {
-      for (const note of beat.notes) {
+      for (const note of chordNotes(beat)) {
         if (!hasPitch(note) || (isDrum(note) && !(note.realValue >= 0 && note.realValue <= 127))) {
           this.reportBeat('note', 'A note without a pitch is left out.', beat);
           continue;
         }
         this.order.set(note, this.order.size);
-        if (isDrum(note)) this.drums.add(note.realValue);
+        if (isDrum(note) && !this.drums.has(note.realValue)) {
+          this.drums.set(note.realValue, beat.voice.bar.keySignature);
+        }
       }
     }
   }
@@ -783,6 +801,33 @@ class PartWriter {
 
   private isTie(from: model.Note, to: model.Note) {
     return this.isBefore(from, to) && isNextBeat(from.beat, to.beat);
+  }
+
+  /** Finds the ties to write. alphaTab pairs their ends by voice and pitch only, so those it would mix up are left out. */
+  private collectTies() {
+    const written = new Map<string, { from: model.Note; to: model.Note }[]>();
+    for (const to of this.order.keys()) {
+      if (!to.isTieDestination) continue;
+      const from = to.tieOrigin;
+      if (!from || from.tieDestination !== to || !this.isTie(from, to)) {
+        this.reportBeat('note', 'A tie to a note that does not come right after the first one is left out.', to.beat);
+        continue;
+      }
+      const { voice } = to.beat;
+      const [, step, octave] = drumPlace(to);
+      const pitch = isDrum(to) ? `${step}${octave}` : plainPitch(to);
+      const key = `${voice.bar.staff.index} ${voice.index} ${pitch}`;
+      const others = written.get(key) ?? [];
+      const isMixedUp = others.some(
+        (other) => this.isBefore(from, other.to) && (from.beat !== other.from.beat || this.isBefore(from, other.from)),
+      );
+      if (isMixedUp) {
+        this.reportBeat('note', 'A tie is left out where Riffbook would mix it up with one of the same pitch on another string.', to.beat);
+        continue;
+      }
+      this.tied.add(to);
+      written.set(key, [...others.filter((other) => this.isBefore(from, other.to)), { from, to }]);
+    }
   }
 
   private addLink(kind: LinkKind, from: model.Note, to: model.Note) {
@@ -907,7 +952,7 @@ class PartWriter {
     const { playbackInfo: playback } = track;
     const { drums: used } = this;
     const name = track.name.trim();
-    const instruments = used.size === 0 ? [null] : [...used].sort((a, b) => a - b);
+    const instruments = used.size === 0 ? [null] : [...used.keys()].sort((a, b) => a - b);
     const channel = playback.primaryChannel + 1;
     return element(
       'score-part',
@@ -1272,7 +1317,10 @@ class PartWriter {
   private voices(bar: model.MasterBar): Content[] {
     const parts: Content[] = [];
     const barLength = this.toDivisions(this.barLength(bar));
+    const toTicks = (duration: number) => (duration * quarterTicks) / this.divisions;
     let position = 0;
+    /** The position as alphaTab adds it up, with its rounding errors. */
+    let ticks = 0;
     let voicesBefore = 0;
     let isEmpty = true;
     for (const staff of this.staves) {
@@ -1286,13 +1334,17 @@ class PartWriter {
         if (!isWritten(voice) || voice.isEmpty) this.reportUnwrittenBeats(voice);
         if (!isWritten(voice)) continue;
         if (position > 0) parts.push(element('backup', {}, element('duration', {}, position)));
+        ticks = Math.max(0, ticks - toTicks(position));
+        if (ticks > 0) this.reportGap(voice);
         const number = voicesBefore + voice.index + 1;
         if (voice.beats.length === 0 || voice.isEmpty) {
           this.report('layout', emptyAsRest, bar.index);
           parts.push(this.barRest(number, this.staffElement(staff), barLength, !isSilent));
           position = barLength;
+          ticks += toTicks(barLength);
         } else {
           position = this.voice(voice, number, parts);
+          for (const { start, end } of this.timedBeats(voice)) ticks += toTicks(end - start);
         }
         isEmpty = false;
       }
@@ -1300,6 +1352,19 @@ class PartWriter {
     }
     if (isEmpty) parts.push(element('forward', {}, element('duration', {}, barLength)));
     return parts;
+  }
+
+  /** alphaTab fills even the smallest gap with a beat, and then no longer finds the ties across it. */
+  private reportGap(voice: model.Voice) {
+    const { index } = voice.bar;
+    const hasLostTie = voice.beats.some(({ notes }) =>
+      notes.some((note) => this.tied.has(note) && note.tieOrigin?.beat.voice.bar.index !== index),
+    );
+    if (hasLostTie) {
+      this.report('note', 'A tie into a bar is written, but Riffbook does not read it after some tuplets in an earlier voice or staff.', index);
+    } else {
+      this.report('layout', 'Riffbook reads an extra empty beat after some tuplets in an earlier voice or staff.', index);
+    }
   }
 
   private reportUnwrittenBeats(voice: model.Voice) {
@@ -1523,7 +1588,7 @@ class PartWriter {
   // Notes
 
   private beat(beat: model.Beat, voice: number, staff: Content, length: number): Content[] {
-    const notes = beat.notes.filter((note) => this.order.has(note));
+    const notes = chordNotes(beat).filter((note) => this.order.has(note));
     const { isAsWritten } = beatLength(beat);
     const isGrace = beat.graceType !== 0;
     const duration = !isGrace && element('duration', {}, length);
@@ -1570,12 +1635,8 @@ class PartWriter {
     }
     this.reportSharedOrnaments(notes);
     return notes.map((note, index) => {
-      const isTieStart = note.tieDestination !== null && this.isTie(note, note.tieDestination);
-      const isTieStop = note.isTieDestination && note.tieOrigin !== null && this.isTie(note.tieOrigin, note);
-      if (note.isTieDestination && !isTieStop) {
-        // alphaTab would tie the first note to any note of the same pitch that comes in between.
-        this.reportBeat('note', 'A tie to a note that does not come right after the first one is left out.', beat);
-      }
+      const isTieStart = note.tieDestination !== null && this.tied.has(note.tieDestination);
+      const isTieStop = this.tied.has(note);
       this.reportNoteIssues(note);
       return element(
         'note',
@@ -1631,9 +1692,8 @@ class PartWriter {
 
   private pitch(note: model.Note) {
     const { bar } = note.beat.voice;
-    // For strings, the pitch of the fret. A harmonic is marked as one, and its sounding pitch follows from that.
-    const sounding = note.isStringed ? note.calculateRealValue(false, false) : note.realValueWithoutHarmonic;
-    let written = sounding - bar.staff.displayTranspositionPitch;
+    // A harmonic is marked as one, and its sounding pitch follows from that.
+    let written = plainPitch(note) - bar.staff.displayTranspositionPitch;
     if (written < 12 || written > 131) {
       this.reportBeat('note', 'A pitch outside of the range of MusicXML is moved by octaves.', note.beat);
       written = (written < 12 ? 12 : 120) + (((written % 12) + 12) % 12);
@@ -1649,7 +1709,7 @@ class PartWriter {
   }
 
   private drumPosition(note: model.Note) {
-    const [, step, octave] = drums[note.realValue] ?? ['', 'C', 5];
+    const [, step, octave] = drumPlace(note);
     if (!drums[note.realValue]) {
       this.reportBeat('layout', 'Less common percussion sounds are all drawn at the same height.', note.beat);
     }
@@ -1658,11 +1718,13 @@ class PartWriter {
 
   /** Whether a drum note is written as it is drawn in the track. */
   private isUsualDrum(note: model.Note) {
+    const [, step, octave, shape = 'normal'] = drumPlace(note);
+    // alphaTab spells the height in the key where the drum comes first, for example C as B sharp.
+    if (spell(naturalTones[step], this.drums.get(note.realValue) ?? 0).step !== step) return false;
     if (!(note.percussionArticulation < this.track.percussionArticulations.length)) {
       return usualDrums.has(note.percussionArticulation);
     }
     const { staffLine, noteHeadDefault, techniqueSymbol } = this.track.percussionArticulations[note.percussionArticulation];
-    const [, step, octave, shape = 'normal'] = drums[note.realValue] ?? ['', 'C', 5];
     // Heights are counted down from the top line, which is an F5 on a staff with five lines.
     const { standardNotationLineCount: lines } = note.beat.voice.bar.staff;
     const height = 28 + 2 * lines - (octave * 7 + stepOrder.indexOf(step));
