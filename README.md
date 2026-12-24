@@ -73,7 +73,7 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 16 kB | 6 kB |
+| The playing screen (`TabView`), code and styles | 15 kB | 6 kB |
 | alphaTab | 1,250 kB | 307 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
@@ -84,4 +84,4 @@ To see the screen without an API or a sign-in, run `npm run dev` and open `/play
 
 ## License
 
-MIT, see `LICENSE`. The bundled fonts have their own licences, listed in `THIRD_PARTY_NOTICES.md`.
+MIT, see `LICENSE`. alphaTab, the SoundFont and the fonts have their own licences, listed in `THIRD_PARTY_NOTICES.md`.
