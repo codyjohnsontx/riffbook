@@ -85,6 +85,16 @@
   min-height: var(--window-min);
 }
 
+/* The keys under the open tab's window, level with the last key of the library column. */
+.player-keys {
+  display: flex;
+  align-self: end;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-small) var(--gap);
+}
+
 /*
  * A phone shows one screen at a time: the library, or the open tab with a key
  * back to the library. The library stays loaded behind the tab, so a search

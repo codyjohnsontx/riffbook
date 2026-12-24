@@ -89,7 +89,7 @@ function OpenTab({ tabId }: { tabId: string }) {
       <GlassDisplay>
         <p role="alert">Riffbook could not load this tab.</p>
       </GlassDisplay>
-      <div className="tab-keys">
+      <div className="player-keys">
         <LitButton
           onClick={() => {
             setState({ status: 'loading' });

@@ -190,16 +190,7 @@
   text-transform: none;
 }
 
-/* ---- The keys under the window, level with the last key of the library column. */
-.tab-keys {
-  display: flex;
-  align-self: end;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gap-small) var(--gap);
-}
-
+/* ---- The keys under the window, in groups. */
 .key-group {
   display: flex;
   flex-wrap: wrap;

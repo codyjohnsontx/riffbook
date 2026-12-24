@@ -1,11 +1,14 @@
 import * as alphaTab from '@coderline/alphatab';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import appStyles from '../app/App.css?raw';
 import { App } from '../app/App.tsx';
+import libraryStyles from '../library/library.css?raw';
 import type { Sheet } from './engine.ts';
 import { longStudy } from './fixtures/long-study.ts';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
+import playerStyles from './player.css?raw';
 
 alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
 
@@ -390,6 +393,65 @@ test('the message about a failed drawing goes once a later one succeeds', async 
   expect(screen.getByRole('alert').textContent).toBe('The sheet could not be drawn.');
   act(() => onDrawn());
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('another track can be drawn after the first drawing failed', async () => {
+  createSheet.mockImplementation((...args: unknown[]) => {
+    queueMicrotask(args[5] as () => void);
+    return sheet;
+  });
+  await openPorchSteps();
+  expect((await screen.findByRole('alert')).textContent).toBe('The sheet could not be drawn.');
+  expect(sheet.showTrack).not.toHaveBeenCalled();
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Track' }), { target: { value: '1' } });
+  expect(sheet.showTrack).toHaveBeenCalledExactlyOnceWith(1);
+
+  const onDrawn = createSheet.mock.calls[0][4];
+  act(() => onDrawn());
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+function applyStyles(css: string) {
+  const style = document.head.appendChild(document.createElement('style'));
+  style.textContent = css;
+  onTestFinished(() => style.remove());
+}
+
+test('the styles that come with the playing screen leave the library as it was', async () => {
+  answers['/api/tabs'] = json([porchTab]);
+  await openPorchSteps();
+  applyStyles(appStyles);
+  applyStyles(libraryStyles);
+
+  const library = screen.getByRole('complementary', { name: 'Library' });
+  const looks = () =>
+    [...library.querySelectorAll('*')].map((element) => {
+      const style = getComputedStyle(element);
+      return Array.from(style, (name) => `${name}: ${style.getPropertyValue(name)}`);
+    });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Rename or delete Porch Steps' }));
+  const renaming = looks();
+  fireEvent.click(key('Delete'));
+  const deleting = looks();
+
+  applyStyles(playerStyles);
+  expect(looks()).toEqual(deleting);
+  fireEvent.click(key('Keep'));
+  fireEvent.click(screen.getByRole('button', { name: 'Rename or delete Porch Steps' }));
+  expect(looks()).toEqual(renaming);
+});
+
+test('the Try again key is laid out without the styles of the playing screen', async () => {
+  answers[TAB] = status(500);
+  answers[CONTENT] = status(500);
+  applyStyles(appStyles);
+  openTab();
+
+  const keys = getComputedStyle((await screen.findByRole('button', { name: 'Try again' })).parentElement!);
+  expect(keys.display).toBe('flex');
+  expect(keys.getPropertyValue('align-self')).toBe('end');
 });
 
 test('a tab that does not exist says so', async () => {

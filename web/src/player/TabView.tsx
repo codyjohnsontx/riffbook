@@ -71,7 +71,7 @@ function Player({ score, tags, head }: { score: Score; tags: string; head: React
         )}
         <SheetDisplay score={score} trackIndex={trackIndex} bar={bar} onPickBar={setBar} hidden={!shown.sheet} />
       </GlassDisplay>
-      <div className="tab-keys">
+      <div className="player-keys">
         <div className="key-group">
           <LitButton disabled={bar === 0} onClick={() => step(-1)}>
             Prev bar

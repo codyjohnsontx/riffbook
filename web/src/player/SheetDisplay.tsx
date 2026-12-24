@@ -42,7 +42,7 @@ export function SheetDisplay({ score, trackIndex, bar, onPickBar, hidden }: Shee
   const scroller = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const shownTrack = useRef(trackIndex);
-  // Replaced after every finished drawing, so the mark is placed again.
+  // Replaced each time a drawing finishes or fails, so the mark is placed again.
   const [drawing, setDrawing] = useState<{ sheet: Sheet } | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -60,7 +60,12 @@ export function SheetDisplay({ score, trackIndex, bar, onPickBar, hidden }: Shee
           setFailed(false);
         }
       },
-      () => setFailed(true),
+      () => {
+        if (made.sheet) {
+          setDrawing({ sheet: made.sheet });
+        }
+        setFailed(true);
+      },
     );
     return () => {
       made.sheet?.destroy();
@@ -68,7 +73,7 @@ export function SheetDisplay({ score, trackIndex, bar, onPickBar, hidden }: Shee
     };
   }, [score]);
 
-  // Waits for the first drawing: alphaTab is not ready to be given another track before it.
+  // Waits for the first drawing to finish or fail: alphaTab is not ready to be given another track before it.
   useEffect(() => {
     if (drawing && shownTrack.current !== trackIndex) {
       shownTrack.current = trackIndex;
