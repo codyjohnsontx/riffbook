@@ -18,6 +18,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@coderline/alphatab": "1.9.0",
     "@eslint/js": "10.0.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",

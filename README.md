@@ -1,6 +1,6 @@
 # Riffbook
 
-An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). Both are empty skeletons for now.
+An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). Both are still skeletons: the web app has a reader for plain-text tabs (`web/src/formats/textTab.ts`), but no screen uses it yet.
 
 ## Requirements
 
