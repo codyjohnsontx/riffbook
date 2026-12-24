@@ -115,30 +115,34 @@ function toRows(glyphs: PdfGlyph[]): Row[] {
 
 /** Splits a page with two tabs side by side into parts, in reading order. */
 function splitColumns(rows: Row[]): { parts: Row[][]; hasColumns: boolean } {
-  const starts = rows.map(secondStringStart).filter((x) => x !== null);
+  const ownStarts = rows.map(secondStringStart);
+  const starts = ownStarts.filter((x) => x !== null);
   if (starts.length < minColumnRows) return { parts: rows.length ? [rows] : [], hasColumns: false };
 
   const middle = starts.sort((a, b) => a - b)[starts.length >> 1];
   const parts: Row[][] = [];
   let left: Row[] = [];
   let right: Row[] = [];
+  let across: Row[] = [];
   const closeBand = () => {
-    parts.push(...[left, right].filter((part) => part.length > 0));
+    parts.push(...[left, right, across].filter((part) => part.length > 0));
     left = [];
     right = [];
+    across = [];
   };
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
     const visible = row.filter(isVisible);
-    const cut = middle - visible[0].size / 2;
+    const cut = (ownStarts[i] ?? middle) - visible[0].size / 2;
     const before = visible.filter(({ x }) => x < cut);
     const after = visible.filter(({ x }) => x >= cut);
     const last = before.at(-1);
     if (last && last.x + last.width > cut - (after.length ? last.size / 2 : 0)) {
-      // A heading that runs across both columns.
-      closeBand();
-      parts.push([row]);
+      // A heading or a wide tab that runs across both columns.
+      if (left.length > 0 || right.length > 0) closeBand();
+      across.push(row);
       continue;
     }
+    if (across.length > 0) closeBand();
     if (before.length) left.push(row.filter(({ x }) => x < cut));
     if (after.length) right.push(row.filter(({ x }) => x >= cut));
   }
@@ -394,13 +398,14 @@ function areTouching(previous: PdfGlyph, glyph: PdfGlyph, cell: number): boolean
 
 /**
  * Where the bar lines of a string are, and where it ends when no bar line closes it, each as a first and last place.
- * A fret at the end takes up all of its characters, so that "12" can end together with "3" and with a dash.
+ * A fret at the end has both, so that "12" can end together with "3" and with a dash.
  */
 function findMarkers(row: Placed[]): [number, number][] {
   const bars = row.filter(isBar).map(({ place }): [number, number] => [place, place]);
   const rest = row.slice(row.findLastIndex(isBar) + 1);
   // Words such as "repeat 2-3 times" can follow the closing bar line.
-  const isOpen = rest.some((sign, i) => isDash(sign) && (i === 0 || isDash(rest[i - 1])));
+  const startsWithWord = /^(?:(?!x)\p{L}){2}/iu.test(rest.slice(0, 2).map(({ text }) => text).join(''));
+  const isOpen = rest.some(isDash) && !startsWithWord;
   if (bars.length > 0 && !isOpen) return bars;
   const last = rest[rest.length - 1];
   const fret = rest[rest.findLastIndex(isStringSign) + 1] ?? last;
@@ -415,7 +420,7 @@ function disagreements(rows: Placed[][], tolerance: number): number {
     const above = markers[i - 1];
     return (
       row.length !== above.length ||
-      row.some(([from, to], n) => from - above[n][1] > tolerance || above[n][0] - to > tolerance)
+      row.some(([from, to], n) => Math.min(Math.abs(from - above[n][0]), Math.abs(to - above[n][1])) > tolerance)
     );
   }).length;
 }

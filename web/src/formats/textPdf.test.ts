@@ -163,7 +163,22 @@ describe('lining up columns', () => {
     expect(layoutIssues(result)).toEqual([expect.stringContaining('could not be lined up')]);
   });
 
+  it('reports a last chord that splits because frets of different widths end the strings', async () => {
+    const lines = [
+      'e|-----5---------------------------------------5h7',
+      'B|----------------------------------------------5',
+      'G|-------------7b9----------------------------7b9',
+      'D|-------------5-----------------5------------5h7',
+      'A|--------------------------------10----------12',
+      'E|-----5------5-------------------------------5h7',
+    ];
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));
+    expect(layoutIssues(result)).toEqual([expect.stringContaining('could not be lined up')]);
+  });
+
   it.each([
+    ['frets right after a bar line', ['e|--0--|5-7-5-7', 'B|--1--|-------', 'G|--0--|x-x-x-x', 'D|--2--|-------', 'A|--3--|-------', 'E|-----|0-0-0-0']],
+    ['frets right after the only bar line', ['e|5-7-5-7', 'B|-------', 'G|-------', 'D|-------', 'A|-------', 'E|0-0-0-0']],
     ['frets of different widths', ['e|---0---12', 'B|---1-----', 'G|---0---10', 'D|---2---3', 'A|---3---5h7', 'E|--------']],
     ['words', ['e|---0---| repeat 2-3 times', 'B|---1---|', 'G|---0---|', 'D|---2---|', 'A|---3---|', 'E|-------|']],
   ])('accepts strings that were typed evenly and end in %s', async (_, lines) => {
@@ -256,6 +271,19 @@ describe('pages and blocks', () => {
     const result = await read(makePdf([{ content }]));
     expect(result.alphaTex).toBe(typed([...second, '', ...first.map((line) => line.slice(0, 18)), '', ...second]));
     expect(layoutIssues(result)).toEqual([expect.stringContaining('two columns')]);
+  });
+
+  it('reads columns and full-width tabs of different widths on one page', async () => {
+    const narrow = ['e|--0--|', 'B|--1--|', 'G|--0--|', 'D|--2--|', 'A|--3--|', 'E|-----|'];
+    const wide = ['e|--0----5--|', 'B|--1----5--|', 'G|--0----5--|', 'D|--2----7--|', 'A|--3----7--|', 'E|-------5--|'];
+    const content = [
+      ...linesAt(50, 700, narrow.map((line) => `${line}    ${line}`)),
+      ...linesAt(50, 600, wide.map((line) => `${line}    ${line}`)),
+      ...linesAt(50, 500, first),
+    ];
+    const result = await read(makePdf([{ content }]));
+    expect(result.alphaTex).toBe(typed([narrow, wide, narrow, wide, first].flatMap((tab) => [...tab, ''])));
+    expect(result.issues.map(({ kind }) => kind)).toEqual(['layout']);
   });
 
   it('names the pages without text', async () => {
