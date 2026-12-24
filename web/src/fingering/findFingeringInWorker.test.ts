@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { findFingeringInWorker } from './findFingeringInWorker.ts';
+import './pathFinder.worker.ts';
 import { tunings } from './tunings.ts';
 
 // jsdom has no workers, so this stands in for one and lets each test decide how it ends.
@@ -20,12 +21,14 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-test('sends the passage and resolves with the answer', async () => {
-  const result = findFingeringInWorker([[64]], tunings[0], 2);
+test('the worker fingers the passage it is sent, and is then stopped', async () => {
+  const result = findFingeringInWorker([[66]], tunings[0], 2);
   const worker = FakeWorker.last!;
-  expect(worker.postMessage).toHaveBeenCalledWith([[[64]], tunings[0], 2]);
-  worker.onmessage!({ data: [[{ string: 2, fret: 3 }]] });
-  await expect(result).resolves.toEqual([[{ string: 2, fret: 3 }]]);
+  vi.stubGlobal('postMessage', (data: unknown) => worker.onmessage!({ data: structuredClone(data) }));
+  const [message] = worker.postMessage.mock.calls[0];
+  self.onmessage!(new MessageEvent('message', { data: structuredClone(message) }));
+  // The open first string is E (64), so a capo at 2 makes it F# (66).
+  await expect(result).resolves.toEqual([[{ string: 1, fret: 0 }]]);
   expect(worker.terminate).toHaveBeenCalledOnce();
 });
 

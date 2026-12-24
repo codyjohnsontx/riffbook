@@ -48,13 +48,24 @@ function fingerCost(positions: readonly Position[], lowestFret: number): number 
   if (fretted.length <= maxFingers) {
     return fretted.length * costs.finger;
   }
-  // The index finger lies across the lowest fret. It would stop any open string it crosses.
-  const barred = fretted.filter(({ fret }) => fret === lowestFret).map(({ string }) => string);
-  const from = Math.min(...barred);
-  const to = Math.max(...barred);
-  const stopsOpen = positions.some(({ string, fret }) => fret === 0 && string > from && string < to);
-  const fingers = 1 + fretted.length - barred.length;
-  return stopsOpen || fingers > maxFingers ? undefined : fingers * costs.finger + costs.barre;
+  // A barring finger comes from the side of string 1. It would stop any open string it crosses, and
+  // no other finger can reach a lower fret underneath it. On the lowest fret it is the index finger,
+  // which has to take every note there.
+  let fewest = Infinity;
+  for (const barreFret of new Set(fretted.map(({ fret }) => fret))) {
+    const strings = fretted.filter(({ fret }) => fret === barreFret).map(({ string }) => string);
+    const from = Math.min(...strings);
+    const ends = barreFret === lowestFret ? [Math.max(...strings)] : strings;
+    for (const to of ends) {
+      const blocked = positions.some(
+        ({ string, fret }) => fret < barreFret && string < to && (fret > 0 || string > from),
+      );
+      if (blocked) continue;
+      const barred = strings.filter((string) => string <= to).length;
+      fewest = Math.min(fewest, 1 + fretted.length - barred);
+    }
+  }
+  return fewest > maxFingers ? undefined : fewest * costs.finger + costs.barre;
 }
 
 /** The hand placements that can hold these positions. Empty when none can. */
@@ -69,7 +80,7 @@ function holdsFor(positions: readonly Position[], highestFret: number): Hold[] {
   const centre = positions.reduce((sum, { string }) => sum + string, 0) / positions.length;
   const open = positions.length - frets.length;
   const holds: Hold[] = [];
-  // A barre needs the index finger on the lowest fret. With only open strings, the hand can be anywhere.
+  // With a barre, the index finger plays the lowest fret. With only open strings, the hand can be anywhere.
   const firstHand = frets.length > maxFingers ? lowest : Math.max(1, highest - maxReach);
   for (let hand = firstHand; hand <= lowest; hand++) {
     const cost =
