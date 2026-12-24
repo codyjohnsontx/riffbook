@@ -29,8 +29,8 @@ export type TextPdfResult =
   | (Omit<Extract<TextTabResult, { status: 'ok' }>, 'issues'> & FoundText)
   /** There is text, but no tab in it. */
   | ({ status: 'no-tab' } & FoundText)
-  /** Only images or drawings, as in a scan. Such a file needs a scanning app that exports MusicXML. */
-  | { status: 'no-text'; pageCount: number }
+  /** Only images or drawings, as in a scan. The message tells the player what to do instead. */
+  | { status: 'no-text'; pageCount: number; message: string }
   /** The file does not open without a password. */
   | { status: 'password' }
   /** Damaged, or not a PDF. */

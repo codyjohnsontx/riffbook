@@ -8,6 +8,9 @@ import { layOutPages } from './pdfLines.ts';
 import { maxTextPdfPages, type TextPdfIssue, type TextPdfResult } from './textPdf.ts';
 import { maxTextTabLength, readTextTab } from './textTab.ts';
 
+const noTextMessage =
+  'This PDF is a picture, with no text to read. A scanning app that exports MusicXML can turn it into a file that Riffbook opens.';
+
 /** Takes over the bytes: the array is empty afterwards. */
 export async function readPdf(data: Uint8Array): Promise<TextPdfResult> {
   const task = getDocument({
@@ -55,7 +58,7 @@ export async function readPdf(data: Uint8Array): Promise<TextPdfResult> {
 
 function readPages(pages: PdfPage[], unreadable: number[], pageCount: number): TextPdfResult {
   const hasText = pages.some(({ glyphs, slanted }) => slanted > 0 || glyphs.some(({ text }) => text !== ' '));
-  if (!hasText) return unreadable.length ? { status: 'damaged' } : { status: 'no-text', pageCount };
+  if (!hasText) return unreadable.length ? { status: 'damaged' } : { status: 'no-text', pageCount, message: noTextMessage };
 
   const layout = layOutPages(pages, maxTextTabLength);
   if (!layout) return { status: 'too-long', maxLength: maxTextTabLength };

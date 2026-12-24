@@ -4,7 +4,7 @@
  * A tab only means something while its columns line up, so the lines of a tab block are laid out together:
  * - Characters that stand on an even grid, as with a fixed-width font, go to the column of their place.
  * - Other blocks, as with a proportional font, are laid out either by counting characters or by place,
- *   whichever makes the bar lines of the strings agree. If neither does, or if notes that almost line up
+ *   whichever makes the bar lines and open ends of the strings agree. If neither does, or if notes that almost line up
  *   end up in different columns, that is reported.
  */
 
@@ -35,6 +35,12 @@ interface StringRow {
   tail: Row;
   /** Whether it has a name and an opening bar line, used to tell strings from a heading next to them. */
   shape: string;
+}
+
+/** A visible character and its column, or its left edge on the page. */
+interface Placed {
+  text: string;
+  place: number;
 }
 
 /** Shares of the font size. */
@@ -194,9 +200,11 @@ function layOutBlock(block: Row[]): { lines: string[]; problem?: string } {
 
   const counted = rows.map(({ core }) => inOrder(core));
   const isString = findStrings(rows);
-  const byCount = disagreements(counted.filter((_, i) => isString[i]).map(barColumns), 0);
+  const columns = counted.map((text) => [...text].map((text, place) => ({ text, place })).filter(isVisible));
+  const byCount = disagreements(columns.filter((_, i) => isString[i]), 0);
   // Lining up by adding dashes gets no closer than half a dash.
-  const byPlace = disagreements(rows.filter((_, i) => isString[i]).map(barPlaces), cell);
+  const places = rows.map(({ core }) => core.filter(isVisible).map(({ text, x }) => ({ text, place: x })));
+  const byPlace = disagreements(places.filter((_, i) => isString[i]), cell);
   const { cores, hasSplits } =
     byCount <= byPlace ? { cores: counted, hasSplits: false } : byPosition(rows, isString, cell);
   return {
@@ -384,40 +392,47 @@ function areTouching(previous: PdfGlyph, glyph: PdfGlyph, cell: number): boolean
   return gap <= Math.max(touching * glyph.size, cell - previous.width / 2);
 }
 
-/** Where the bar lines of a string are, or else where it ends. */
-function barPlaces({ core }: StringRow): number[] {
-  const bars = core.filter(isBar).map(({ x }) => x);
-  const last = core[core.length - 1];
-  return bars.length ? bars : [last.x + last.width];
+/**
+ * Where the bar lines of a string are, and where it ends when no bar line closes it, each as a first and last place.
+ * A fret at the end takes up all of its characters, so that "12" can end together with "3" and with a dash.
+ */
+function findMarkers(row: Placed[]): [number, number][] {
+  const bars = row.filter(isBar).map(({ place }): [number, number] => [place, place]);
+  const rest = row.slice(row.findLastIndex(isBar) + 1);
+  // Words such as "repeat 2-3 times" can follow the closing bar line.
+  const isOpen = rest.some((sign, i) => isDash(sign) && (i === 0 || isDash(rest[i - 1])));
+  if (bars.length > 0 && !isOpen) return bars;
+  const last = rest[rest.length - 1];
+  const fret = rest[rest.findLastIndex(isStringSign) + 1] ?? last;
+  return [...bars, [fret.place, last.place]];
 }
 
-function barColumns(text: string): number[] {
-  const bars = [...text].flatMap((character, i) => (character === '|' ? [i] : []));
-  return bars.length ? bars : [text.length];
-}
-
-/** How many strings have other bar lines than the string above them. */
-function disagreements(places: number[][], tolerance: number): number {
-  return places.filter((row, i) => {
+/** How many strings have other bar lines, or another end, than the string above them. */
+function disagreements(rows: Placed[][], tolerance: number): number {
+  const markers = rows.map(findMarkers);
+  return markers.filter((row, i) => {
     if (i === 0) return false;
-    const above = places[i - 1];
-    return row.length !== above.length || row.some((place, n) => Math.abs(place - above[n]) > tolerance);
+    const above = markers[i - 1];
+    return (
+      row.length !== above.length ||
+      row.some(([from, to], n) => from - above[n][1] > tolerance || above[n][0] - to > tolerance)
+    );
   }).length;
 }
 
-function isVisible({ text }: PdfGlyph): boolean {
+function isVisible({ text }: Pick<PdfGlyph, 'text'>): boolean {
   return text !== ' ';
 }
 
-function isBar({ text }: PdfGlyph): boolean {
+function isBar({ text }: Pick<PdfGlyph, 'text'>): boolean {
   return text === '|';
 }
 
-function isDash({ text }: PdfGlyph): boolean {
+function isDash({ text }: Pick<PdfGlyph, 'text'>): boolean {
   return /^[-‐-―−]$/.test(text);
 }
 
-function isStringSign(glyph: PdfGlyph): boolean {
+function isStringSign(glyph: Pick<PdfGlyph, 'text'>): boolean {
   return isBar(glyph) || isDash(glyph);
 }
 

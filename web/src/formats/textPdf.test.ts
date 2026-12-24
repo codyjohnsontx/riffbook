@@ -152,6 +152,26 @@ describe('lining up columns', () => {
     expect(layoutIssues(result)).toEqual([expect.stringContaining('could not be lined up')]);
   });
 
+  it.each([
+    ['dashes', ['-----', '----', '----', '----', '-----', '----']],
+    ['frets', ['', '', '', '', '', '']],
+  ])('goes by place when strings without a closing bar line end in %s', async (_, ends) => {
+    // The dashes are chosen so that the last 3 of each string stands in one place, as near as they allow.
+    const starts = ['e|-----12------3', 'B|----3---------3', 'G|--------------3', 'D|----7b9-----3', 'A|--------------3', 'E|----3---------3'];
+    const lines = starts.map((start, i) => start + ends[i]);
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));
+    expect(layoutIssues(result)).toEqual([expect.stringContaining('could not be lined up')]);
+  });
+
+  it.each([
+    ['frets of different widths', ['e|---0---12', 'B|---1-----', 'G|---0---10', 'D|---2---3', 'A|---3---5h7', 'E|--------']],
+    ['words', ['e|---0---| repeat 2-3 times', 'B|---1---|', 'G|---0---|', 'D|---2---|', 'A|---3---|', 'E|-------|']],
+  ])('accepts strings that were typed evenly and end in %s', async (_, lines) => {
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));
+    expect(result.alphaTex).toBe(typed(lines));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
   it.each(['PM-----|', '---- Chorus ----', '---- Chorus 2 ----'])('does not count "%s" above the strings as a string', async (heading) => {
     const result = await read(makePdf([{ content: linesAt(50, 700, [heading, ...first], { font: 'helvetica' }) }]));
     expect(result.alphaTex).toBe(typed(first));
@@ -246,7 +266,11 @@ describe('pages and blocks', () => {
 
 describe('files that cannot be read', () => {
   it('tells a PDF without text from one without a tab', async () => {
-    expect(await readPdf(makePdf([{ content: ['0 0 100 100 re f'] }]))).toEqual({ status: 'no-text', pageCount: 1 });
+    expect(await readPdf(makePdf([{ content: ['0 0 100 100 re f'] }]))).toEqual({
+      status: 'no-text',
+      pageCount: 1,
+      message: expect.stringMatching(/picture.*no text.*scanning app.*MusicXML/),
+    });
     expect(await readPdf(makePdf([{ content: [textAt(50, 700, 'Only words here')] }]))).toMatchObject({
       status: 'no-tab',
       text: 'Only words here',
