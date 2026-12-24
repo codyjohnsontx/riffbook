@@ -696,7 +696,7 @@ test('a bar chosen while playing starts at its first notes, and the player plays
   expect(screen.getByRole('region', { name: 'Notes' }).querySelector<HTMLElement>('.notes-now')!.style.gridColumnStart).toBe('2');
 });
 
-test('with auto-scroll off the sheet stays put while playing, and still follows a bar chosen while paused', async () => {
+test('with auto-scroll off the sheet moves only for a bar chosen by hand', async () => {
   await openPorchSteps();
   soundsReady();
   const view = screen.getByRole('region', { name: 'Sheet' });
@@ -718,9 +718,28 @@ test('with auto-scroll off the sheet stays put while playing, and still follows 
   act(() => player().onPosition(4, 0));
   expect(scrollTo).not.toHaveBeenCalled();
 
+  // Stopping is not choosing a bar, and neither is going back to the start when the tune ends.
   act(() => player().onPlaying(false));
-  fireEvent.click(key('Restart'));
+  expect(scrollTo).not.toHaveBeenCalled();
+  act(() => player().onPosition(0, 0));
+  expect(scrollTo).not.toHaveBeenCalled();
+
+  fireEvent.click(view.querySelector('.sheet-page')!, { clientX: 50, clientY: 100 });
+  expect(screen.getByText('Bar 5 of 8')).toBeDefined();
   expect(scrollTo).toHaveBeenCalledTimes(1);
+
+  // Chosen while playing, a bar is brought into view too.
+  playerPlays(0, 0);
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+  view.scrollTop = 200;
+  fireEvent.click(key('Restart'));
+  expect(scrollTo).toHaveBeenCalledTimes(2);
+
+  // Switched on again, the sheet goes to the bar the player is at.
+  fireEvent.click(key('Auto-scroll'));
+  expect(scrollTo).toHaveBeenCalledTimes(3);
+  fireEvent.click(key('Auto-scroll'));
+  expect(scrollTo).toHaveBeenCalledTimes(3);
 });
 
 test('Space plays and pauses', async () => {
@@ -737,6 +756,22 @@ test('Space plays and pauses', async () => {
   expect(sheet.pause).toHaveBeenCalledTimes(1);
 });
 
+test('Space held down plays or pauses once and does not scroll', async () => {
+  await openPorchSteps();
+  soundsReady();
+  const view = screen.getByRole('region', { name: 'Sheet' });
+
+  fireEvent.keyDown(view, { key: ' ' });
+  playerPlays();
+  expect(fireEvent.keyDown(view, { key: ' ', repeat: true })).toBe(false);
+  expect(fireEvent.keyDown(document.body, { key: ' ', repeat: true })).toBe(false);
+  expect(sheet.play).toHaveBeenCalledTimes(1);
+  expect(sheet.pause).not.toHaveBeenCalled();
+
+  // A key that has the focus keeps its own Space.
+  expect(fireEvent.keyDown(key('Next bar'), { key: ' ', repeat: true })).toBe(true);
+});
+
 test('Space is left alone while typing, on a key that has the focus, and with a modifier', async () => {
   answers['/api/tabs'] = json([porchTab]);
   await openPorchSteps();
@@ -749,7 +784,6 @@ test('Space is left alone while typing, on a key that has the focus, and with a 
   // Space presses the key that has the focus, as it does everywhere.
   fireEvent.keyDown(key('Next bar'), { key: ' ' });
   fireEvent.keyDown(document.body, { key: ' ', ctrlKey: true });
-  fireEvent.keyDown(document.body, { key: ' ', repeat: true });
   fireEvent.keyDown(document.body, { key: 'Enter' });
   expect(sheet.play).not.toHaveBeenCalled();
 

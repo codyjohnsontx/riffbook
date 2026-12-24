@@ -78,6 +78,8 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
   const [playing, setPlaying] = useState(false);
   const [held, setHeld] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  /** How many times a bar was chosen by hand. */
+  const [choices, setChoices] = useState(0);
   const transport = useRef<Transport>(null);
   /** Whether the player last said it was playing. Its reports can arrive faster than the screen is drawn. */
   const playingNow = useRef(false);
@@ -111,6 +113,7 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
   function goToBar(to: number) {
     const next = Math.min(barCount - 1, Math.max(0, to));
     setPlace({ bar: next, tick: 0 });
+    setChoices((was) => was + 1);
     transport.current?.seekBar(next);
   }
 
@@ -125,12 +128,14 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
-    if (event.key !== ' ' || modified || event.repeat || event.defaultPrevented || !ready || usesSpace(event.target)) {
+    if (event.key !== ' ' || modified || event.defaultPrevented || !ready || usesSpace(event.target)) {
       return;
     }
     // Otherwise Space also scrolls the page.
     event.preventDefault();
-    playOrPause();
+    if (!event.repeat) {
+      playOrPause();
+    }
   });
   useEffect(() => {
     const listener = (event: KeyboardEvent) => onKeyDown(event);
@@ -185,7 +190,8 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
           score={score}
           trackIndex={trackIndex}
           bar={bar}
-          follow={!playing || autoScroll}
+          autoScroll={autoScroll}
+          choices={choices}
           onPickBar={goToBar}
           events={{
             onSound: setSound,

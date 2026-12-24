@@ -32,10 +32,12 @@ export type PlayerEvents = Pick<SheetEvents, 'onSound' | 'onPlaying' | 'onPositi
 type SheetDisplayProps = {
   score: Score;
   trackIndex: number;
-  /** The chosen bar, counted from 0. It is marked, and brought into view when it changes. */
+  /** The chosen bar, counted from 0. It is marked. */
   bar: number;
-  /** Off, the sheet stays where it was scrolled to when the chosen bar changes. */
-  follow: boolean;
+  /** On, the marked bar is kept in view. Off, the sheet moves only for a bar chosen by hand. */
+  autoScroll: boolean;
+  /** How many times a bar was chosen by hand. Each time, the marked bar is brought into view. */
+  choices: number;
   onPickBar: (bar: number) => void;
   events: PlayerEvents;
   /** Gives the keys of the screen the player. Before the sheet is made, and after it is gone, they do nothing. */
@@ -45,10 +47,11 @@ type SheetDisplayProps = {
 };
 
 /** The sheet display: alphaTab's own notation and tab for the track, with the chosen bar marked. */
-export function SheetDisplay({ score, trackIndex, bar, follow, onPickBar, events, hidden, ref }: SheetDisplayProps) {
+export function SheetDisplay({ score, trackIndex, bar, autoScroll, choices, onPickBar, events, hidden, ref }: SheetDisplayProps) {
   const scroller = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const shownTrack = useRef(trackIndex);
+  const shownChoice = useRef(choices);
   const player = useRef<Sheet | null>(null);
   // The sheet outlives many renders, so it reports to whatever the screen passed last.
   const latest = useRef(events);
@@ -114,15 +117,19 @@ export function SheetDisplay({ score, trackIndex, bar, follow, onPickBar, events
 
   useEffect(() => {
     const view = scroller.current;
-    if (!view || markTop === undefined || markHeight === undefined || hidden || !follow) {
+    if (!view || markTop === undefined || markHeight === undefined || hidden) {
       return;
     }
+    if (!autoScroll && shownChoice.current === choices) {
+      return;
+    }
+    shownChoice.current = choices;
     const top = host.current!.offsetTop + markTop;
     if (top < view.scrollTop || top + markHeight > view.scrollTop + view.clientHeight) {
       const room = Math.max(0, (view.clientHeight - markHeight) / 4);
       view.scrollTo({ top: Math.max(0, top - room), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     }
-  }, [bar, markTop, markHeight, hidden, follow]);
+  }, [bar, markTop, markHeight, hidden, autoScroll, choices]);
 
   function pick(event: MouseEvent) {
     const box = host.current!.getBoundingClientRect();

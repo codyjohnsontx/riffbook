@@ -70,7 +70,7 @@ A file with more than one track gets a track selector. A track the file has no t
 - The round key plays and pauses. So does Space, unless the focus is in a field or on a key, where Space types or presses that key as usual.
 - Restart goes back to the first bar. Prev bar and Next bar step through the bars, and a click on a bar of the sheet goes to it. While playing, the tab plays on from the new bar.
 - The window's title line counts the bars ("Bar 3 of 16"). While playing, the notes display, the mark on the sheet and the counter follow the player. A lit line shows the beat: alphaTab's own cursor in the sheet, and a line before the notes of the moment in the notes display.
-- Auto-scroll keeps the bar being played in view in the sheet. Switched off, the sheet stays where it was scrolled to while playing.
+- Auto-scroll keeps the bar being played in view in the sheet. Switched off, the sheet stays where it was scrolled to until a bar is chosen by hand.
 - The sounds are fetched when the tab opens. Until they have arrived the play key is off and the title line says "Loading sounds". If they do not arrive it says so, with a key that fetches them again. The bars can be looked through either way.
 - A browser gives no sound until the page has been clicked or a key pressed. If Play is asked for and the sound does not start, the player is paused again and the title line says "The browser is holding the sound back. Press Play again."
 - The first time a tab is heard after it was opened, the app sends `POST /api/tabs/{id}/last-played`, and the tab's row in the library says "Played today". It is sent once for each time the tab is opened. If it fails, nothing is shown.
