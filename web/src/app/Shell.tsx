@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { Link, Outlet } from 'react-router';
+import { Faceplate } from '../look/Faceplate.tsx';
+import { GlassDisplay } from '../look/GlassDisplay.tsx';
+import { LitButton } from '../look/LitButton.tsx';
 import { ServerNotice } from './ServerNotice.tsx';
 import { useSession } from './session.tsx';
 
@@ -18,21 +21,19 @@ export function Shell() {
   }
 
   return (
-    <div className="frame">
+    <Faceplate className="frame">
       <ServerNotice />
       <div className="columns">
         <aside className="sidebar" aria-label="Library">
           <h1 className="brand">
             <Link to="/">Riffbook</Link>
           </h1>
-          <div className="sidebar-body">
-            <p className="placeholder">Your tabs will be listed here.</p>
-          </div>
+          <GlassDisplay className="sidebar-body">
+            <p className="quiet">Your tabs will be listed here.</p>
+          </GlassDisplay>
           <div className="account">
-            {state.status === 'signedIn' && <span className="account-email">{state.email}</span>}
-            <button type="button" onClick={handleSignOut}>
-              Sign out
-            </button>
+            {state.status === 'signedIn' && <span className="account-email as-typed">{state.email}</span>}
+            <LitButton onClick={handleSignOut}>Sign out</LitButton>
             {signOutFailed && <p role="alert">Could not sign out. Try again.</p>}
           </div>
         </aside>
@@ -40,7 +41,7 @@ export function Shell() {
           <Outlet />
         </div>
       </div>
-    </div>
+    </Faceplate>
   );
 }
 
@@ -48,7 +49,9 @@ export function Shell() {
 export function NoTabOpen() {
   return (
     <main className="tab-view">
-      <p className="placeholder">No tab open.</p>
+      <GlassDisplay>
+        <p className="quiet">No tab open.</p>
+      </GlassDisplay>
     </main>
   );
 }
@@ -58,13 +61,12 @@ export function TabScreen() {
   return (
     <>
       <main className="tab-view">
-        <header className="tab-head">
-          <p className="placeholder">The title and buttons will appear here.</p>
-        </header>
-        <p className="placeholder">The tab will be drawn here.</p>
+        <GlassDisplay status={<span className="quiet">The title and buttons will appear here.</span>}>
+          <p className="quiet">The tab will be drawn here.</p>
+        </GlassDisplay>
       </main>
       <footer className="transport" aria-label="Transport">
-        <p className="placeholder">Playback controls will appear here.</p>
+        <p>Playback controls will appear here.</p>
       </footer>
     </>
   );

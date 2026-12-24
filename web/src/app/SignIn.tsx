@@ -1,4 +1,7 @@
 import { useSearchParams } from 'react-router';
+import { Faceplate } from '../look/Faceplate.tsx';
+import { GlassDisplay } from '../look/GlassDisplay.tsx';
+import { LitButton } from '../look/LitButton.tsx';
 
 /**
  * The sign-in screen. Sign-in is a full page load of the API's Google
@@ -12,11 +15,15 @@ export function SignIn() {
 
   return (
     <main className="centered">
-      <h1 className="brand">Riffbook</h1>
-      {refused && <p role="alert">Riffbook is not open for sign-up yet.</p>}
-      <a className="button primary" href="/api/auth/login">
-        Sign in with Google
-      </a>
+      <Faceplate className="narrow">
+        <h1 className="brand">Riffbook</h1>
+        {refused && (
+          <GlassDisplay>
+            <p role="alert">Riffbook is not open for sign-up yet.</p>
+          </GlassDisplay>
+        )}
+        <LitButton href="/api/auth/login">Sign in with Google</LitButton>
+      </Faceplate>
     </main>
   );
 }

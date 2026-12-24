@@ -18,6 +18,8 @@ export default defineConfig({
         // there (such as the sign-in redirect) with the app page. It has no runtime
         // caching either, so API responses always come from the network.
         navigateFallbackDenylist: [/^\/api\//],
+        // The typefaces are part of the look, so the installed app keeps them offline.
+        globPatterns: ['**/*.{js,css,html,woff2}'],
       },
       manifest: {
         name: 'Riffbook',
@@ -26,8 +28,9 @@ export default defineConfig({
         start_url: '/',
         scope: '/',
         display: 'standalone',
-        theme_color: '#fbf8f1',
-        background_color: '#fbf8f1',
+        // The cabinet colour of the look, --tolex in src/look/tokens.css.
+        theme_color: '#111113',
+        background_color: '#111113',
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },

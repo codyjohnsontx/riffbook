@@ -1,77 +1,15 @@
-:root {
-  --ink: #1d1b16;
-  --paper: #fbf8f1;
-  --panel: #f1ecdf;
-  --surface: #ffffff;
-  --line: #c9c1ad;
-  --control: #857c64;
-  --accent: #b4441c;
-  --muted: #6b6452;
+/*
+ * Where things sit on each screen. The look itself (colours, lettering, the
+ * faceplate, glass and keys) is in ../look; nothing here sets a colour or a
+ * typeface.
+ */
 
-  color-scheme: light;
-  font: 1rem/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
-  background: var(--paper);
-  color: var(--ink);
-}
-
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-}
-
-p {
-  margin: 0;
-}
-
-:focus-visible {
-  outline: 3px solid var(--ink);
-  outline-offset: 2px;
-}
-
-button,
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.5rem;
-  padding: 0.375rem 0.875rem;
-  border: 1px solid var(--control);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-button:hover,
-.button:hover {
-  background: var(--panel);
-}
-
-.primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #ffffff;
-}
-
-.primary:hover {
-  border-color: var(--ink);
-  background: var(--ink);
-}
-
-[role='alert'] {
-  color: var(--accent);
-}
-
+/* The name of the app, engraved on the plate. */
 .brand {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: var(--type-brand);
+  font-weight: 400;
   line-height: 1.2;
-  color: var(--accent);
 }
 
 .brand a {
@@ -83,68 +21,69 @@ button:hover,
   text-decoration: underline;
 }
 
-.placeholder {
-  color: var(--muted);
-}
-
-.server-notice {
-  padding: 0.5rem 0.875rem;
-  background: var(--ink);
-  color: var(--paper);
-}
-
-/* Screens outside the frame: sign-in, waiting for the server, not found. */
+/* ---- One small plate in the middle: sign-in, loading, failed and not-found. */
 .centered {
+  display: grid;
+  place-items: center;
+  min-height: calc(100dvh - 2 * var(--cabinet-margin));
+}
+
+.narrow {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 1rem;
-  min-height: 100dvh;
-  padding: 1.5rem;
+  gap: var(--gap);
+  width: min(100%, var(--narrow-plate));
+  padding-block: var(--narrow-plate-pad);
   text-align: center;
 }
 
-.centered .brand {
-  font-size: 2.25rem;
+.narrow .brand {
+  font-size: var(--type-brand-large);
 }
 
-.centered .server-notice {
-  border-radius: 8px;
+.narrow .glass,
+.narrow .server-notice {
+  align-self: stretch;
 }
 
-/* Layout A: library sidebar on the left, the open tab on the right. */
+/* ---- The signed-in frame: library on the left, the tab on the right. */
 .frame {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  min-height: calc(100dvh - 2 * var(--cabinet-margin));
 }
 
+.frame > .server-notice > .glass {
+  margin-bottom: var(--gap);
+}
+
+/* Stacked by default, which is what a phone gets: library above the tab. */
 .columns {
   display: flex;
   flex: 1;
-  min-height: 0;
-}
-
-.sidebar {
-  display: flex;
-  flex: none;
   flex-direction: column;
-  width: 300px;
-  border-right: 1px solid var(--line);
-  background: var(--surface);
+  gap: var(--gap);
 }
 
-.sidebar .brand {
-  padding: 0.75rem 0.875rem;
-  border-bottom: 1px solid var(--line);
+.sidebar,
+.stage,
+.tab-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
 }
 
-.sidebar-body {
+.stage,
+.tab-view,
+.tab-view > .glass {
   flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 0.75rem 0.875rem;
+}
+
+.sidebar-body,
+.tab-view > .glass {
+  min-height: var(--window-min);
 }
 
 .account {
@@ -152,61 +91,64 @@ button:hover,
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.75rem 0.875rem;
-  border-top: 1px solid var(--line);
+  gap: var(--gap-small);
 }
 
 .account-email {
   min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.stage {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.tab-view {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 0.875rem;
-}
-
-.tab-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.875rem;
+.account [role='alert'] {
+  flex-basis: 100%;
 }
 
 .transport {
-  padding: 0.625rem 0.875rem;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
+  display: flex;
+  align-items: center;
+  min-height: var(--key-height);
 }
 
-/* Too narrow for two columns: stack them so nothing scrolls sideways. */
-@media (max-width: 640px) {
+/*
+ * Wider than a phone: the frame fills the screen and the two columns share
+ * three rows (name, window, controls), so the library window and the tab
+ * window end on the same line.
+ */
+@media (min-width: 641px) {
   .frame {
-    height: auto;
-    min-height: 100dvh;
+    height: calc(100dvh - 2 * var(--cabinet-margin));
   }
 
   .columns {
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: var(--sidebar) minmax(0, 1fr);
+    min-height: 0;
   }
 
-  .sidebar {
-    width: 100%;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
+  .sidebar,
+  .stage {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: 1 / -1;
+    min-height: 0;
+  }
+
+  .sidebar-body,
+  .tab-view > .glass {
+    min-height: 0;
+  }
+
+  .tab-view {
+    grid-row: 1 / span 2;
+    min-height: 0;
+  }
+
+  .tab-view:only-child {
+    grid-row: 1 / -1;
+  }
+
+  .transport {
+    grid-row: 3;
   }
 }

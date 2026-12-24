@@ -1,0 +1,185 @@
+/*
+ * The shared pieces of the look: the page ground, lettering, the faceplate,
+ * the glass display and the key. The knob is in knob.css. Everything here
+ * reads tokens.css.
+ */
+@font-face {
+  font-family: 'Michroma';
+  src: url('/fonts/Michroma-latin-400.woff2') format('woff2');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'DSEG7';
+  src: url('/fonts/DSEG7Classic-Bold.woff2') format('woff2');
+  font-display: swap;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Lettering is capitals, spaced, as on gear. The words stay in ordinary case in the markup. */
+body {
+  margin: 0;
+  padding: var(--cabinet-margin);
+  background: var(--tolex-surface);
+  color: var(--engrave);
+  font-family: var(--font-legend);
+  font-size: var(--type-legend);
+  line-height: var(--line-legend);
+  letter-spacing: var(--track-legend);
+  text-transform: uppercase;
+}
+
+p {
+  margin: 0;
+}
+
+button,
+input,
+output {
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--engrave);
+  outline-offset: var(--focus-gap);
+}
+
+.glass :focus-visible {
+  outline-color: var(--lamp);
+}
+
+/* Text as typed, for things like an email address that capitals would misstate. */
+.as-typed {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* ---- Faceplate: the metal panel everything sits on. */
+.faceplate {
+  position: relative;
+  padding: var(--plate-pad);
+  border-radius: var(--plate-radius);
+  background: var(--metal-surface);
+  box-shadow: var(--metal-edge);
+  color: var(--engrave);
+}
+
+.faceplate-screw {
+  position: absolute;
+  width: var(--screw);
+  height: var(--screw);
+  border-radius: 50%;
+  background: var(--screw-surface);
+  box-shadow: var(--screw-edge);
+}
+
+.faceplate-screw::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 1px);
+  right: 2px;
+  left: 2px;
+  height: 2px;
+  background: var(--screw-slot);
+  transform: rotate(var(--slot));
+}
+
+.faceplate-screw:nth-of-type(1) {
+  top: var(--screw-inset);
+  left: var(--screw-inset);
+  --slot: 30deg;
+}
+
+.faceplate-screw:nth-of-type(2) {
+  top: var(--screw-inset);
+  right: var(--screw-inset);
+  --slot: 110deg;
+}
+
+.faceplate-screw:nth-of-type(3) {
+  bottom: var(--screw-inset);
+  left: var(--screw-inset);
+  --slot: 75deg;
+}
+
+.faceplate-screw:nth-of-type(4) {
+  right: var(--screw-inset);
+  bottom: var(--screw-inset);
+  --slot: 150deg;
+}
+
+/* ---- Glass display: a dark window lit from inside. */
+.glass {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--glass-radius);
+  background: var(--glass);
+  box-shadow: var(--glass-edge);
+  color: var(--lamp);
+}
+
+.glass-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: var(--status-height);
+  padding: var(--status-pad) var(--glass-pad-side);
+  border-bottom: 1px solid var(--glass-rule);
+  text-shadow: var(--lamp-glow);
+}
+
+.glass-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--glass-pad);
+}
+
+/* The small words in a window, dimmer than what is lit. */
+.glass .quiet {
+  color: var(--glass-legend);
+  text-shadow: none;
+}
+
+/* ---- Key: a metal bezel round a dark cap. The cap lights while the key is on. */
+.key {
+  display: inline-block;
+  flex: none;
+  height: var(--key-height);
+  padding: var(--key-pad);
+  border: 0;
+  border-radius: var(--key-radius);
+  background: var(--bezel-surface);
+  box-shadow: var(--bezel-edge);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.key-cap {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 0 var(--key-cap-pad);
+  border-radius: calc(var(--key-radius) - 2px);
+  background: var(--cap);
+  box-shadow: var(--cap-edge);
+  color: var(--cap-legend);
+  white-space: nowrap;
+}
+
+.key:hover .key-cap {
+  color: var(--lit);
+}
+
+.key[aria-pressed='true'] .key-cap {
+  background: var(--lit);
+  box-shadow: var(--lit-edge);
+  color: var(--lit-legend);
+}

@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
 import { Navigate } from 'react-router';
+import { Faceplate } from '../look/Faceplate.tsx';
+import { GlassDisplay } from '../look/GlassDisplay.tsx';
+import { LitButton } from '../look/LitButton.tsx';
 import { ServerNotice } from './ServerNotice.tsx';
 import { useSession } from './session.tsx';
 
@@ -14,19 +17,23 @@ export function SessionGate({ needs, children }: { needs: 'signedIn' | 'signedOu
   if (state.status === 'loading') {
     return (
       <main className="centered" aria-busy="true">
-        <h1 className="brand">Riffbook</h1>
-        <ServerNotice />
+        <Faceplate className="narrow">
+          <h1 className="brand">Riffbook</h1>
+          <ServerNotice />
+        </Faceplate>
       </main>
     );
   }
   if (state.status === 'failed') {
     return (
       <main className="centered">
-        <h1 className="brand">Riffbook</h1>
-        <p role="alert">Riffbook could not load your account.</p>
-        <button type="button" className="primary" onClick={retry}>
-          Try again
-        </button>
+        <Faceplate className="narrow">
+          <h1 className="brand">Riffbook</h1>
+          <GlassDisplay>
+            <p role="alert">Riffbook could not load your account.</p>
+          </GlassDisplay>
+          <LitButton onClick={retry}>Try again</LitButton>
+        </Faceplate>
       </main>
     );
   }

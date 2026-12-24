@@ -1,4 +1,7 @@
-import { Link, Route, Routes } from 'react-router';
+import { Route, Routes } from 'react-router';
+import { Faceplate } from '../look/Faceplate.tsx';
+import { GlassDisplay } from '../look/GlassDisplay.tsx';
+import { LitButton } from '../look/LitButton.tsx';
 import { SessionGate } from './SessionGate.tsx';
 import { SessionProvider } from './session.tsx';
 import { NoTabOpen, Shell, TabScreen } from './Shell.tsx';
@@ -7,11 +10,13 @@ import { SignIn } from './SignIn.tsx';
 function NotFound() {
   return (
     <main className="centered">
-      <h1 className="brand">Riffbook</h1>
-      <p>This page does not exist.</p>
-      <Link className="button" to="/">
-        Go to the library
-      </Link>
+      <Faceplate className="narrow">
+        <h1 className="brand">Riffbook</h1>
+        <GlassDisplay>
+          <p>This page does not exist.</p>
+        </GlassDisplay>
+        <LitButton to="/">Go to the library</LitButton>
+      </Faceplate>
     </main>
   );
 }
