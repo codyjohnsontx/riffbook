@@ -20,4 +20,8 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="Fixtures/*.gp*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -1,6 +1,6 @@
 # Riffbook
 
-An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). The API has its database layer and sign-in, and the front end is an empty skeleton for now.
+An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). The API has its database layer, sign-in and the tab library, and the front end is an empty skeleton for now.
 
 ## Requirements
 
@@ -51,6 +51,49 @@ People sign in with Google. The API reads these environment variables; keep the 
 | `SignUpMode` | `AllowList` (default) admits only Google accounts whose verified email is in the `AllowedUser` table. `Open` admits anyone. |
 
 The callback path to register with Google is `/api/auth/signin-google`. State-changing requests must carry an `X-Riffbook` header.
+
+### Library
+
+Each person sees only their own tabs. Someone else's tab answers `404`, the same as one that does not exist.
+
+| Route | Request | Answer |
+|---|---|---|
+| `GET /api/tabs` | | `200` and an array of tabs, newest first |
+| `POST /api/tabs` | a file | `201` and a saved tab |
+| `GET /api/tabs/{id}` | | `200` and a tab |
+| `PATCH /api/tabs/{id}` | JSON `{"title": "...", "artist": "..."}`; leave a field out to keep it, send an empty artist to remove it | `200` and a tab |
+| `DELETE /api/tabs/{id}` | | `204` |
+| `GET /api/tabs/{id}/content?kind=current` | `kind` is `current` (default) or `original` | `200` and the file's bytes, with its format in the `X-Tab-Format` header |
+| `PUT /api/tabs/{id}/content` | a file | `200` and a saved tab. Replaces the current content; the original, the title and the artist stay |
+| `POST /api/tabs/{id}/last-played` | | `204` |
+
+A tab:
+
+```json
+{
+  "id": "019b4f0e-6c1a-7d52-9a3e-0f6f3f1c2b4d",
+  "title": "Two Bar Walk",
+  "artist": "Riffbook Tests",
+  "instruments": "Guitar, Bass",
+  "tunings": "Dropped D, Standard",
+  "sourceFormat": "gp5",
+  "isDraft": false,
+  "derivedFromTabId": null,
+  "createdAtUtc": "2026-12-24T10:00:00.123456Z",
+  "updatedAtUtc": "2026-12-24T10:00:00.123456Z",
+  "lastPlayedAtUtc": null
+}
+```
+
+`artist`, `derivedFromTabId` and `lastPlayedAtUtc` can be null. `instruments` lists any of Guitar, Bass, Ukulele, Banjo, Piano, Drums and Other. `tunings` is empty when the file names none. Formats are `gp3`, `gp4`, `gp5`, `gpx`, `gp`, `musicxml` and `alphatex`.
+
+A saved tab is `{"tab": <a tab>, "audioRemoved": false}`. Riffbook does not store audio: a Guitar Pro file with embedded audio is stored as a GP7 export of its score, and `audioRemoved` is then `true`. Any other file is stored exactly as sent.
+
+Send a file as `multipart/form-data` with a file name; the first file in the form is used. The name must end in `.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gp`, `.musicxml`, `.xml`, `.mxl`, `.alphatex`, `.atex` or `.tex` and match the content.
+
+A refused file or name answers with problem details, whose `detail` can be shown to the person: `400` for a form without a whole file or for a bad title or artist, `413` for a file over 10 MB (10,485,760 bytes), and `422` for a file that is damaged, misnamed, not a tab, or too demanding to read.
+
+The API reads each file with alphaTab in a separate process, one at a time, with a 256 MB heap and a time limit of 30 seconds. Set `TabReadTimeoutSeconds` to change the time limit.
 
 ## Web app
 

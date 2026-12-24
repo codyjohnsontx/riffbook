@@ -3,6 +3,13 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Riffbook.Api.Auth;
 using Riffbook.Api.Data;
+using Riffbook.Api.Library;
+
+// The API starts itself again with these arguments to read one uploaded file; see TabReader.
+if (args is [TabReader.Command, var fileName])
+{
+    return TabFile.ReadFromStandardInput(fileName);
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -24,6 +31,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 
 builder.AddSignIn();
+builder.Services.AddSingleton<TabReader>();
 
 var app = builder.Build();
 
@@ -34,7 +42,9 @@ app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapSignIn();
+app.MapLibrary();
 
 app.Run();
+return 0;
 
 public partial class Program;
