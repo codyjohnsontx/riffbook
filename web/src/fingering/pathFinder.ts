@@ -48,24 +48,20 @@ function fingerCost(positions: readonly Position[], lowestFret: number): number 
   if (fretted.length <= maxFingers) {
     return fretted.length * costs.finger;
   }
-  // A barring finger comes from the side of string 1. It would stop any open string it crosses, and
-  // no other finger can reach a lower fret underneath it. On the lowest fret it is the index finger,
-  // which has to take every note there.
-  let fewest = Infinity;
+  // Each fret can have a barre. The barring finger comes from the side of string 1. It would stop any
+  // open string it crosses, and no other finger can reach a lower fret underneath it. On the lowest
+  // fret it is the index finger, which has to take every note there.
+  let fingers = 0;
   for (const barreFret of new Set(fretted.map(({ fret }) => fret))) {
     const strings = fretted.filter(({ fret }) => fret === barreFret).map(({ string }) => string);
     const from = Math.min(...strings);
-    const ends = barreFret === lowestFret ? [Math.max(...strings)] : strings;
-    for (const to of ends) {
-      const blocked = positions.some(
-        ({ string, fret }) => fret < barreFret && string < to && (fret > 0 || string > from),
-      );
-      if (blocked) continue;
-      const barred = strings.filter((string) => string <= to).length;
-      fewest = Math.min(fewest, 1 + fretted.length - barred);
-    }
+    const ends = (barreFret === lowestFret ? [Math.max(...strings)] : strings).filter(
+      (to) => !positions.some(({ string, fret }) => fret < barreFret && string < to && (fret > 0 || string > from)),
+    );
+    const barred = ends.map((to) => strings.filter((string) => string <= to).length);
+    fingers += 1 + strings.length - Math.max(1, ...barred);
   }
-  return fewest > maxFingers ? undefined : fewest * costs.finger + costs.barre;
+  return fingers > maxFingers ? undefined : fingers * costs.finger + costs.barre;
 }
 
 /** The hand placements that can hold these positions. Empty when none can. */

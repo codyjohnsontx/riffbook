@@ -56,6 +56,9 @@ describe('chords', () => {
     ['G9 with a ring finger barre', [43, 48, 52, 58, 62, 67], '3 3 2 3 3 3'],
     ['C9 with a ring finger barre', [48, 52, 58, 62, 67], 'x 3 2 3 3 3'],
     ['ring finger barre above an index finger note', [40, 50, 57, 62, 66, 71], '0 5 7 7 7 7'],
+    ['G13 with an index and a little finger barre', [43, 50, 53, 59, 64, 69], '3 5 3 4 5 5'],
+    ['F13 with an index and a little finger barre', [41, 48, 51, 57, 62, 67], '1 3 1 2 3 3'],
+    ['C6/9 with an index and a ring finger barre', [48, 52, 57, 62, 67], 'x 3 2 2 3 3'],
   ])('guitar %s', (_, notes, expected) => {
     expect(shape(findFingering([notes], guitar)[0], guitar)).toBe(expected);
   });
