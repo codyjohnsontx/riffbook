@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Riffbook.Api.Data;
 using Riffbook.Api.Library;
@@ -144,8 +145,9 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
 
     [Theory]
     [InlineData("\\tuning A4 E4 C4 G4", 25, "Ukulele", "G C E A")]
-    [InlineData("\\tuning E4 B3 G3 D3 A2 E2", 0, "Guitar", "Standard")]
-    [InlineData("\\tuning G2 D2 A1 E1 B0", 0, "Bass", "Standard")]
+    [InlineData("\\tuning E4 B3 G3 D3 A2 E2", 25, "Guitar", "Standard")]
+    [InlineData("\\tuning G2 D2 A1 E1 B0", 33, "Bass", "Standard")]
+    [InlineData("\\tuning C3 G2 D2 A1 E1 B0", 33, "Bass", "Standard")]
     [InlineData("\\tuning D4 A3 G3 D3 A2 D2", 25, "Guitar", "DADGAD")]
     [InlineData("\\tuning E4 B3 G3 D3 A2 C#2", 25, "Guitar", "Db A D G B E")]
     public async Task Instruments_and_tunings_are_named(string tuning, int program, string instrument, string name)
@@ -157,6 +159,37 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
 
         var saved = await ReadAsync<SavedReply>(response);
         Assert.Equal((instrument, name), (saved.Tab.Instruments, saved.Tab.Tunings));
+    }
+
+    [Theory]
+    [InlineData(0, "Piano, Bass")]
+    [InlineData(40, "Other, Bass")]
+    public async Task Track_with_strings_but_another_sound_is_not_a_guitar(int program, string instruments)
+    {
+        using var client = await SignInAsync();
+        var bytes = TwoBarWalk.As("gp5");
+
+        // The channel table holds the program as four bytes, then the volume and the balance.
+        bytes[bytes.AsSpan().IndexOf(new byte[] { 27, 0, 0, 0, 13, 8 })] = (byte)program;
+
+        using var response = await UploadAsync(client, "walk.gp5", bytes);
+
+        var saved = await ReadAsync<SavedReply>(response);
+        Assert.Equal((instruments, "Standard"), (saved.Tab.Instruments, saved.Tab.Tunings));
+    }
+
+    [Fact]
+    public async Task MusicXML_without_a_sound_is_named_by_its_strings()
+    {
+        using var client = await SignInAsync();
+        var named = Encoding.UTF8.GetString(TwoBarWalk.As("musicxml"));
+        var silent = Regex.Replace(named, "<midi-program>.*?</midi-program>", "");
+        Assert.NotEqual(named, silent);
+
+        using var response = await UploadAsync(client, "walk.musicxml", Encoding.UTF8.GetBytes(silent));
+
+        var saved = await ReadAsync<SavedReply>(response);
+        Assert.Equal(("Guitar, Bass", "Dropped D, Standard"), (saved.Tab.Instruments, saved.Tab.Tunings));
     }
 
     public static TheoryData<string, string, byte[]> BadFiles()

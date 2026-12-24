@@ -104,8 +104,8 @@ public static class TabFile
             Format = format,
             Title = score.Title,
             Artist = score.Artist,
-            Instruments = Summary(score.Tracks.Select(TabSummary.Instrument)),
-            Tunings = Summary(score.Tracks.SelectMany(track => track.Staves).Select(TabSummary.Tuning)),
+            Instruments = Summary(score.Tracks.Select(track => TabSummary.Instrument(track, format))),
+            Tunings = Summary(score.Tracks.SelectMany(track => track.Staves).Select(staff => TabSummary.Tuning(staff, format))),
             WithoutAudio = withoutAudio,
         };
     }

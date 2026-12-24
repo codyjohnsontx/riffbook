@@ -85,7 +85,7 @@ A tab:
 }
 ```
 
-`artist`, `derivedFromTabId` and `lastPlayedAtUtc` can be null. `instruments` lists any of Guitar, Bass, Ukulele, Banjo, Piano, Drums and Other. `tunings` is empty when the file names none. Formats are `gp3`, `gp4`, `gp5`, `gpx`, `gp`, `musicxml` and `alphatex`.
+`artist`, `derivedFromTabId` and `lastPlayedAtUtc` can be null. `instruments` lists any of Guitar, Bass, Ukulele, Banjo, Piano, Drums and Other. `tunings` covers only the fretted instruments among them (not Piano, Drums or Other) and is empty when the file names none. Formats are `gp3`, `gp4`, `gp5`, `gpx`, `gp`, `musicxml` and `alphatex`.
 
 A saved tab is `{"tab": <a tab>, "audioRemoved": false}`. Riffbook does not store audio: a Guitar Pro file with embedded audio is stored as a GP7 export of its score, and `audioRemoved` is then `true`. Any other file is stored exactly as sent.
 
