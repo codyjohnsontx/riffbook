@@ -61,7 +61,10 @@ export type SheetLook = {
 /** A sheet alphaTab is drawing into an element. */
 export type Sheet = {
   showTrack(trackIndex: number): void;
-  /** Where a bar was drawn, measured from the top left of the element. Null until it has been drawn. */
+  /**
+   * Where a bar was drawn, measured from the top left of the element. Null until it has been drawn.
+   * Bars of rest that alphaTab draws as one all give the place of that one.
+   */
   barRect(barIndex: number): Rect | null;
   /** The bar drawn at a point of the element, if any. */
   barAt(x: number, y: number): number | null;
@@ -176,7 +179,7 @@ export function createSheet(
       api.renderTracks([score.tracks[index]]);
     },
     barRect(barIndex) {
-      const bounds = api.renderer.boundsLookup?.findMasterBarByIndex(barIndex)?.visualBounds;
+      const bounds = masterBars().findLast((bar) => bar.index <= barIndex)?.visualBounds;
       return bounds ? { x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h } : null;
     },
     barAt(x, y) {
