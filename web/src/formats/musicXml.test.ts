@@ -225,6 +225,53 @@ describe('notes and bars', () => {
     ]);
     expect(musicXml).toContain('<words>D.S. al Coda</words>');
   });
+
+  const { Direction } = model;
+  test.each([
+    [Direction.TargetSegnoSegno, 'A second segno', Direction.TargetSegno, 'the first segno'],
+    [Direction.TargetDoubleCoda, 'A second coda', Direction.TargetCoda, 'the first coda'],
+    [Direction.JumpDaCapoAlCoda, 'D.C. al Coda', Direction.JumpDaCapo, 'D.C.'],
+    [Direction.JumpDaCapoAlDoubleCoda, 'D.C. al Double Coda', Direction.JumpDaCapo, 'D.C. and a text'],
+    [Direction.JumpDaCapoAlFine, 'D.C. al Fine', Direction.JumpDaCapo, 'D.C.'],
+    [Direction.JumpDalSegnoAlCoda, 'D.S. al Coda', Direction.JumpDalSegno, 'D.S.'],
+    [Direction.JumpDalSegnoAlDoubleCoda, 'D.S. al Double Coda', Direction.JumpDalSegno, 'D.S. and a text'],
+    [Direction.JumpDalSegnoAlFine, 'D.S. al Fine', Direction.JumpDalSegno, 'D.S.'],
+    [Direction.JumpDalSegnoSegno, 'D.S.S.', Direction.JumpDalSegno, 'D.S. and a text'],
+    [Direction.JumpDalSegnoSegnoAlCoda, 'D.S.S. al Coda', Direction.JumpDalSegno, 'D.S. and a text'],
+    [Direction.JumpDalSegnoSegnoAlDoubleCoda, 'D.S.S. al Double Coda', Direction.JumpDalSegno, 'D.S. and a text'],
+    [Direction.JumpDalSegnoSegnoAlFine, 'D.S.S. al Fine', Direction.JumpDalSegno, 'D.S. and a text'],
+    [Direction.JumpDaDoubleCoda, 'To Double Coda', Direction.JumpDaCoda, 'To Coda and a text'],
+  ])('reports that jump %i, %s, is read back as a simpler one', async (direction, name, simpler, readAs) => {
+    const score = fromAlphaTex('1.1.1 | 2.1.1 | 3.1.1');
+    score.masterBars[1].addDirection(direction);
+    const { after, issues } = await roundTrip(score);
+    expect([...(after.masterBars[1].directions ?? [])]).toEqual([simpler]);
+    expect(beatsOf(after).some(({ text }) => text)).toBe(readAs.endsWith('and a text'));
+    expect(issues.filter(({ kind }) => kind === 'playback')).toEqual([
+      {
+        kind: 'playback',
+        message: `${name} is written, but Riffbook reads it back as ${readAs}.`,
+        track: null,
+        bar: 2,
+        count: 1,
+      },
+    ]);
+  });
+
+  test.each([
+    Direction.TargetFine,
+    Direction.TargetSegno,
+    Direction.TargetCoda,
+    Direction.JumpDaCapo,
+    Direction.JumpDalSegno,
+    Direction.JumpDaCoda,
+  ])('keeps jump %i without an issue', async (direction) => {
+    const score = fromAlphaTex('1.1.1 | 2.1.1 | 3.1.1');
+    score.masterBars[1].addDirection(direction);
+    const { after, issues } = await roundTrip(score);
+    expect([...(after.masterBars[1].directions ?? [])]).toEqual([direction]);
+    expect(besidesLayout(issues)).toEqual([]);
+  });
 });
 
 describe('tracks and staves', () => {
@@ -379,8 +426,75 @@ describe('techniques', () => {
     expect(count(musicXml, '<dynamics>')).toBe(3);
   });
 
+  const loudness = (score: model.Score) =>
+    score.tracks[0].staves.map((staff) =>
+      staff.bars.map((bar) => bar.voices.map(({ beats }) => beats.filter(({ isRest }) => !isRest).map((beat) => beat.dynamics))),
+    );
+  const { P, PP, MF, F, FF } = model.DynamicValue;
+
+  test.each([
+    [
+      'two voices of different loudness',
+      `\\voice 0.1.4 { dy mf } 1.1.4 { dy mf } 3.1.2 { dy mf } | 0.1.1 { dy mf }
+       \\voice 3.6.2 { dy pp } 2.6.4 { dy pp } 0.6.4 { dy pp } | 3.6.2 { dy pp } 0.6.2 { dy pp }`,
+      [[[[MF, MF, MF], [PP, PP, PP]], [[MF], [PP, PP]]]],
+    ],
+    [
+      'one voice that changes later',
+      `\\voice 0.1.1 { dy f } | 0.1.4 { dy f } 1.1.4 { dy p } 0.1.2 { dy p } | 0.1.1 { dy p }
+       \\voice 3.6.1 { dy f } | 3.6.2 { dy f } 0.6.2 { dy f } | 0.6.2 { dy f } 0.6.2 { dy f }`,
+      [[[[F], [F]], [[F, P, P], [F, F]], [[P], [F, F]]]],
+    ],
+    [
+      'two voices with tuplets that alphaTab cannot place exactly',
+      `\\voice ${'0.1.8 { tu 7 dy p } '.repeat(7)} | 0.1.2 { dy p } 0.1.2 { dy ff }
+       \\voice ${'3.6.8 { tu 7 dy ff } '.repeat(7)} | 3.6.4 { dy ff } 3.6.4 { dy ff } 3.6.2 { dy ff }`,
+      [[[Array(7).fill(P), Array(7).fill(FF)], [[P, FF], [FF, FF, FF]]]],
+    ],
+    [
+      'a piano whose hands differ',
+      `\\track "Piano" \\instrument 0
+       \\staff {score} \\tuning piano \\clef g2 c5.4 { dy f } d5.4 { dy f } e5.2 { dy f } | c5.1 { dy p }
+       \\staff {score} \\tuning piano \\clef f4 c3.2 { dy p } d3.2 { dy p } | c3.2 { dy p } d3.2 { dy p }`,
+      [[[[F, F, F]], [[P]]], [[[P, P]], [[P, P]]]],
+    ],
+  ])('keeps the loudness of %s', async (_name, alphaTex, expected) => {
+    const { before, after } = await expectSameMusic(alphaTex);
+    expect(loudness(before)).toEqual(expected);
+    expect(loudness(after)).toEqual(expected);
+  });
+
+  test('reports hidden dynamics once, unless they are what a reader assumes', async () => {
+    const score = fromAlphaTex('3.3.1 { dy f } | 3.3.2 { dy p } 3.3.2 { dy ff } | 3.3.1 { dy f }');
+    score.stylesheet.hideDynamics = true;
+    const { musicXml, issues } = await roundTrip(score);
+    expect(count(musicXml, '<dynamics>')).toBe(0);
+    expect(issues.filter(({ kind }) => kind === 'playback')).toEqual([
+      { kind: 'playback', message: 'Hidden dynamics are left out.', track: 0, bar: 2, count: 2 },
+    ]);
+
+    const loud = fromAlphaTex('3.3.1 { dy f }');
+    loud.stylesheet.hideDynamics = true;
+    expect(besidesLayout(writeMusicXml(loud).issues)).toEqual([]);
+  });
+
+  test.each([
+    ['goes on up', '4 8', [0, 4], true],
+    ['is released in part', '8 4', [4, 0], true],
+    ['is held', '4 4', [], true],
+    ['is released', '4 0', [4, 0], false],
+  ])('reports the lost height of a bend over a tie only if it is lost: %s', async (_name, points, readBack, isLost) => {
+    const [start] = points.split(' ');
+    const { before, after, issues } = await roundTrip(`7.3 { b (0 ${start}) }.2 -.3 { b (${points}) }.2`);
+    expect(notesOf(before)[1].isContinuedBend).toBe(true);
+    expect((notesOf(after)[1].bendPoints ?? []).map(({ value }) => value)).toEqual(readBack);
+    expect(issues.filter(({ message }) => message.startsWith('The height at which a bend'))).toMatchObject(
+      isLost ? [{ kind: 'technique', track: 0, bar: 1, count: 1 }] : [],
+    );
+  });
+
   test('keeps chord names, diagrams, text and lyrics', async () => {
-    const { after, musicXml } = await expectSameMusic(`
+    const { after, musicXml, issues } = await expectSameMusic(`
       \\chord ("F#m7" 2 2 2 2 4 2) { barre 2 }
       (2.1 2.2 2.3 2.4 4.5 2.6).2 { ch "F#m7" txt "softly" lyrics "one" } 3.3.4 { ch "C/G" } 3.3.4 { ch "N.C." }`);
     const [first, second, third] = beatsOf(after);
@@ -388,6 +502,15 @@ describe('techniques', () => {
     expect([first.text, first.lyrics]).toEqual(['softly', ['one']]);
     expect(musicXml).toContain('<bass>\n<bass-step>G</bass-step>\n</bass>');
     expect(second.chord?.name).toBe('C');
+    expect(issues.filter(({ kind }) => kind === 'text')).toEqual([
+      {
+        kind: 'text',
+        message: 'The bass note of chords is written, but Riffbook reads the chord back without it.',
+        track: 0,
+        bar: 1,
+        count: 1,
+      },
+    ]);
     expect(third.text).toBe('N.C.');
   });
 });

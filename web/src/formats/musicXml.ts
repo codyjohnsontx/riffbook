@@ -9,12 +9,14 @@
  * and every note on it has its string, its fret and its pitch. The pitch is written as the track shows it, for
  * guitars usually an octave higher than it sounds, and the part says how far to transpose it.
  *
- * Musical content that is not written, or only in part, is listed in `issues`. These things are never written
- * and never listed: colours, fonts, page and system layout other than line breaks, stem directions, which
- * bar numbers are shown, and the mute and solo buttons of a track.
+ * Musical content that is not written, or only in part, is listed in `issues`, and so is what is written but
+ * read back differently by Riffbook. These things are never written and never listed: colours, fonts, page and
+ * system layout other than line breaks, stem directions, which bar numbers are shown, and the mute and solo
+ * buttons of a track.
  *
  * Riffbook reads MusicXML with alphaTab. Where MusicXML has a place for something that alphaTab would read
- * back as something else, it is left out and listed instead, so that a file does not change by being reopened.
+ * back as something else, it is mostly left out. It is still written where other programs read it and alphaTab
+ * reads a simpler form of it, such as D.S. for D.S. al Coda or C for C/G.
  */
 import type { model } from '@coderline/alphatab';
 
@@ -167,6 +169,9 @@ const dynamics: Record<model.DynamicValue, string> = {
   25: 'sfzp',
 };
 
+/** What alphaTab assumes without a mark: f. */
+const defaultDynamics: model.DynamicValue = 5;
+
 const swings: Record<model.TripletFeel, [first: number, second: number, type: string] | null> = {
   0: null,
   1: [2, 1, '16th'],
@@ -183,35 +188,47 @@ interface Jump {
   sound: Attributes;
   /** Jumps are taken at the end of their bar, and the signs they lead to are at the start of theirs. */
   atEnd: boolean;
+  /** What is listed if alphaTab reads it back as another jump. */
+  issue?: string;
 }
 
-const dalSegno = (words: string, segno: string): Jump => ({
+const simplerJump = (name: string, readAs: string) => `${name} is written, but Riffbook reads it back as ${readAs}.`;
+/** alphaTab does not know these words as a jump, and also shows them as text. */
+const simplerJumpAndText = (name: string, readAs: string) => simplerJump(name, `${readAs} and a text`);
+
+const dalSegno = (words: string, segno: string, issue?: string): Jump => ({
   shown: { words },
   sound: { dalsegno: segno },
   atEnd: true,
+  issue,
 });
-const daCapo = (words: string): Jump => ({ shown: { words }, sound: { dacapo: 'yes' }, atEnd: true });
+const daCapo = (words: string, issue?: string): Jump => ({
+  shown: { words },
+  sound: { dacapo: 'yes' },
+  atEnd: true,
+  issue,
+});
 
 const jumps: Record<model.Direction, Jump> = {
   0: { shown: { words: 'Fine' }, sound: { fine: 'yes' }, atEnd: true },
   1: { shown: 'segno', sound: { segno: 'segno' }, atEnd: false },
-  2: { shown: 'segno', sound: { segno: 'segno2' }, atEnd: false },
+  2: { shown: 'segno', sound: { segno: 'segno2' }, atEnd: false, issue: simplerJump('A second segno', 'the first segno') },
   3: { shown: 'coda', sound: { coda: 'coda' }, atEnd: false },
-  4: { shown: 'coda', sound: { coda: 'coda2' }, atEnd: false },
+  4: { shown: 'coda', sound: { coda: 'coda2' }, atEnd: false, issue: simplerJump('A second coda', 'the first coda') },
   5: daCapo('D.C.'),
-  6: daCapo('D.C. al Coda'),
-  7: daCapo('D.C. al Double Coda'),
-  8: daCapo('D.C. al Fine'),
+  6: daCapo('D.C. al Coda', simplerJump('D.C. al Coda', 'D.C.')),
+  7: daCapo('D.C. al Double Coda', simplerJumpAndText('D.C. al Double Coda', 'D.C.')),
+  8: daCapo('D.C. al Fine', simplerJump('D.C. al Fine', 'D.C.')),
   9: dalSegno('D.S.', 'segno'),
-  10: dalSegno('D.S. al Coda', 'segno'),
-  11: dalSegno('D.S. al Double Coda', 'segno'),
-  12: dalSegno('D.S. al Fine', 'segno'),
-  13: dalSegno('D.S.S.', 'segno2'),
-  14: dalSegno('D.S.S. al Coda', 'segno2'),
-  15: dalSegno('D.S.S. al Double Coda', 'segno2'),
-  16: dalSegno('D.S.S. al Fine', 'segno2'),
+  10: dalSegno('D.S. al Coda', 'segno', simplerJump('D.S. al Coda', 'D.S.')),
+  11: dalSegno('D.S. al Double Coda', 'segno', simplerJumpAndText('D.S. al Double Coda', 'D.S.')),
+  12: dalSegno('D.S. al Fine', 'segno', simplerJump('D.S. al Fine', 'D.S.')),
+  13: dalSegno('D.S.S.', 'segno2', simplerJumpAndText('D.S.S.', 'D.S.')),
+  14: dalSegno('D.S.S. al Coda', 'segno2', simplerJumpAndText('D.S.S. al Coda', 'D.S.')),
+  15: dalSegno('D.S.S. al Double Coda', 'segno2', simplerJumpAndText('D.S.S. al Double Coda', 'D.S.')),
+  16: dalSegno('D.S.S. al Fine', 'segno2', simplerJumpAndText('D.S.S. al Fine', 'D.S.')),
   17: { shown: { words: 'To Coda' }, sound: { tocoda: 'coda' }, atEnd: true },
-  18: { shown: { words: 'To Double Coda' }, sound: { tocoda: 'coda2' }, atEnd: true },
+  18: { shown: { words: 'To Double Coda' }, sound: { tocoda: 'coda2' }, atEnd: true, issue: simplerJumpAndText('To Double Coda', 'To Coda') },
 };
 
 const fermatas: Record<model.FermataType, string> = { 0: 'angled', 1: 'normal', 2: 'square' };
@@ -572,7 +589,7 @@ class PartWriter {
   };
   /** Open wedges and octave shifts, by kind and voice. */
   private readonly spans = new Map<string, number>();
-  private readonly lastDynamics = new Map<number, model.DynamicValue>();
+  private readonly beatsWithDynamics = new Set<model.Beat>();
   /** MIDI numbers of the drums used. */
   private readonly drums = new Set<number>();
   private readonly divisions: number;
@@ -587,6 +604,7 @@ class PartWriter {
     this.collectNotes();
     this.collectLinks();
     this.divisions = this.findDivisions();
+    this.collectDynamics();
   }
 
   private report(kind: MusicXmlIssueKind, message: string, bar: number | null = null) {
@@ -688,6 +706,43 @@ class PartWriter {
 
   private toDivisions([numerator, denominator]: Fraction) {
     return Math.round((numerator / denominator) * this.divisions);
+  }
+
+  /**
+   * Finds the beats that need a dynamics mark. alphaTab applies a mark to all voices and staves of the part from
+   * its position on. Of marks at one position, the last one on the own staff counts, or else the last one of all.
+   */
+  private collectDynamics() {
+    const areTicksExact = (quarterTicks * 2 ** 14) % this.divisions === 0;
+    const inEffect = new Map<model.Staff, model.DynamicValue | null>();
+    for (const { index } of this.bars) {
+      const beatsAt = new Map<number, model.Beat[]>();
+      for (const staff of this.staves) {
+        for (const voice of staff.bars[index]?.voices ?? []) {
+          if (!isWritten(voice)) continue;
+          for (const { beat, start } of this.timedBeats(voice)) {
+            if (!beat.notes.some((note) => this.order.has(note))) continue;
+            beatsAt.set(start, [...(beatsAt.get(start) ?? []), beat]);
+          }
+        }
+      }
+      for (const [, beats] of [...beatsAt].sort(([a], [b]) => a - b)) {
+        if (this.track.score.stylesheet.hideDynamics) {
+          for (const beat of beats) {
+            if (beat.dynamics !== defaultDynamics) this.reportBeat('playback', 'Hidden dynamics are left out.', beat);
+          }
+          continue;
+        }
+        if (beats.every((beat) => inEffect.get(beat.voice.bar.staff) === beat.dynamics)) continue;
+        for (const beat of beats) this.beatsWithDynamics.add(beat);
+        const isOneValue = beats.every((beat) => beat.dynamics === beats[0].dynamics);
+        for (const staff of this.staves) {
+          const last = beats.findLast((beat) => beat.voice.bar.staff === staff) ?? beats[beats.length - 1];
+          // With inexact ticks, alphaTab may put marks at one position in another order.
+          inEffect.set(staff, isOneValue || areTicksExact ? last.dynamics : null);
+        }
+      }
+    }
   }
 
   // Part list
@@ -973,12 +1028,13 @@ class PartWriter {
     return [...(bar.directions ?? [])]
       .map((direction) => jumps[direction])
       .filter((jump) => jump.atEnd === atEnd)
-      .map(({ shown, sound }) =>
-        this.direction([typeof shown === 'string' ? element(shown) : element('words', {}, shown.words)], {
+      .map(({ shown, sound, issue }) => {
+        if (issue) this.reportIssue('playback', issue, null, bar.index);
+        return this.direction([typeof shown === 'string' ? element(shown) : element('words', {}, shown.words)], {
           placement: 'above',
           sound,
-        }),
-      );
+        });
+      });
   }
 
   private direction(
@@ -1052,19 +1108,28 @@ class PartWriter {
   /** Adds the beats of a voice and returns its length. */
   private voice(voice: model.Voice, number: number, parts: Content[]) {
     const staff = this.staffElement(voice.bar.staff);
-    // Lengths are rounded from the start of the bar, so that rounding errors do not add up.
-    let exact = 0;
     let position = 0;
-    for (const beat of voice.beats) {
-      const { length } = beatLength(beat);
-      exact += length[0] / length[1];
-      const end = Math.round(exact * this.divisions);
+    for (const { beat, start, end } of this.timedBeats(voice)) {
       parts.push(...this.beatDirections(beat, number, staff));
-      parts.push(...this.beat(beat, number, staff, end - position));
+      parts.push(...this.beat(beat, number, staff, end - start));
       parts.push(...this.spanEnds(beat, number, staff));
       position = end;
     }
     return position;
+  }
+
+  /** The beats of a voice with where they start and end in their bar, in divisions. */
+  private *timedBeats(voice: model.Voice) {
+    // Lengths are rounded from the start of the bar, so that rounding errors do not add up.
+    let exact = 0;
+    let start = 0;
+    for (const beat of voice.beats) {
+      const { length } = beatLength(beat);
+      exact += length[0] / length[1];
+      const end = Math.round(exact * this.divisions);
+      yield { beat, start, end };
+      start = end;
+    }
   }
 
   private beatDirections(beat: model.Beat, voice: number, staff: Content) {
@@ -1083,12 +1148,9 @@ class PartWriter {
       const attributes = { type: octaves > 0 ? 'down' : 'up', size: Math.abs(octaves) === 2 ? 15 : 8 };
       parts.push(this.startSpan('octave-shift', beat, voice, staff, attributes, octaves > 0 ? 'above' : 'below'));
     }
-    if (beat.notes.length > 0 && !this.track.score.stylesheet.hideDynamics) {
-      if (this.lastDynamics.get(voice) !== beat.dynamics) {
-        const mark = element('dynamics', {}, element(dynamics[beat.dynamics]));
-        parts.push(this.direction([mark], { placement: 'below', voice, staff }));
-      }
-      this.lastDynamics.set(voice, beat.dynamics);
+    if (this.beatsWithDynamics.has(beat)) {
+      const mark = element('dynamics', {}, element(dynamics[beat.dynamics]));
+      parts.push(this.direction([mark], { placement: 'below', voice, staff }));
     }
     if (beat.text?.trim()) {
       parts.push(this.direction([element('words', {}, beat.text)], { placement: 'above', voice, staff }));
@@ -1168,6 +1230,9 @@ class PartWriter {
     }
     const alter = alterOf(sign);
     const bassAlter = alterOf(bassSign);
+    if (bassStep !== undefined) {
+      this.reportBeat('text', 'The bass note of chords is written, but Riffbook reads the chord back without it.', beat);
+    }
     return element(
       'harmony',
       { 'print-frame': frame !== null && 'yes' },
@@ -1463,6 +1528,14 @@ class PartWriter {
     const count = steps.length + (isPreBend ? 1 : 0);
     if (count > 0 && !this.isEvenBend(points, count, isPreBend)) {
       this.reportBeat('playback', 'The exact timing of bends is left out.', note.beat);
+    }
+    const readStart = isPreBend ? start : Math.max(0, -(steps[0] ?? 0));
+    if (start !== readStart) {
+      this.reportBeat(
+        'technique',
+        'The height at which a bend goes on over a tie is left out. Riffbook reads it back as starting at another height.',
+        note.beat,
+      );
     }
     // Values are quarter tones. MusicXML wants negative numbers for pre-bends and releases.
     const bend = (value: number, type?: string) =>
