@@ -24,6 +24,7 @@ public static class TabFile
     {
         // Only the result may reach standard output.
         AlphaTab.Logger.LogLevel = AlphaTab.LogLevel.None;
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var input = new MemoryStream();
         using (var stdin = Console.OpenStandardInput())
         {
@@ -61,7 +62,7 @@ public static class TabFile
         {
             return new()
             {
-                Error = "Riffbook reads .gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl, .alphatex, .atex and .tex files.",
+                Error = "Riffbook reads .gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl and .alphatex files.",
             };
         }
 
@@ -79,7 +80,7 @@ public static class TabFile
         var settings = new AlphaTab.Settings();
         settings.Importer.MaxDecodingBufferSize = MaxUnpackedBytes;
         var score = format == TabFormat.AlphaTex
-            ? ScoreLoader.LoadAlphaTex(new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes), settings)
+            ? ScoreLoader.LoadAlphaTex(AlphaTexText(bytes), settings)
             : ScoreLoader.LoadScoreFromBytes(new Uint8Array(bytes), settings);
         if (score.Tracks.Count == 0 || score.MasterBars.Count == 0)
         {
@@ -109,6 +110,12 @@ public static class TabFile
         };
     }
 
+    private static string AlphaTexText(byte[] bytes)
+    {
+        var text = new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes);
+        return text.StartsWith('\uFEFF') ? text[1..] : text;
+    }
+
     private static string Summary(IEnumerable<string?> parts) =>
         string.Join(", ", parts.Where(part => part is not null).Distinct().Take(8));
 
@@ -121,7 +128,7 @@ public static class TabFile
             ".gpx" => TabFormat.Gpx,
             ".gp" => TabFormat.Gp,
             ".musicxml" or ".xml" or ".mxl" => TabFormat.MusicXml,
-            ".alphatex" or ".atex" or ".tex" => TabFormat.AlphaTex,
+            ".alphatex" => TabFormat.AlphaTex,
             _ => null,
         };
 

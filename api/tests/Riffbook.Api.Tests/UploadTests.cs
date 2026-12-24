@@ -58,6 +58,35 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
     }
 
     [Fact]
+    public async Task Accented_title_in_a_GP5_file_is_read_as_windows_1252()
+    {
+        using var client = await SignInAsync();
+        var bytes = TwoBarWalk.As("gp5");
+        bytes[bytes.AsSpan().IndexOf("Two Bar Walk"u8) + "Two B".Length] = 0xE4;
+
+        using var response = await UploadAsync(client, "walk.gp5", bytes);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var saved = await ReadAsync<SavedReply>(response);
+        Assert.Equal("Two B\u00E4r Walk", saved.Tab.Title);
+        await AssertContentAsync(client, saved.Tab.Id, "", "gp5", bytes);
+    }
+
+    [Fact]
+    public async Task AlphaTex_with_a_byte_order_mark_is_read_and_kept_as_it_is()
+    {
+        using var client = await SignInAsync();
+        byte[] bytes = [0xEF, 0xBB, 0xBF, .. TwoBarWalk.As("alphatex")];
+
+        using var response = await UploadAsync(client, "walk.alphatex", bytes);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var saved = await ReadAsync<SavedReply>(response);
+        Assert.Equal("Two Bar Walk", saved.Tab.Title);
+        await AssertContentAsync(client, saved.Tab.Id, "", "alphatex", bytes);
+    }
+
+    [Fact]
     public async Task Embedded_audio_is_not_stored_and_the_reply_says_so()
     {
         using var client = await SignInAsync();
@@ -144,6 +173,7 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
             { "random text", "walk.alphatex", random },
             { "not alphaTex", "walk.alphatex", Text("Dear diary, today I played guitar.") },
             { "unknown ending", "walk.pdf", TwoBarWalk.As("gp5") },
+            { "LaTeX ending", "walk.tex", TwoBarWalk.As("alphatex") },
             { "no ending", "walk", TwoBarWalk.As("gp5") },
             { "GP5 named GPX", "walk.gpx", TwoBarWalk.As("gp5") },
             { "GP5 named GP4", "walk.gp4", TwoBarWalk.As("gp5") },

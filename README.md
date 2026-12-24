@@ -89,7 +89,7 @@ A tab:
 
 A saved tab is `{"tab": <a tab>, "audioRemoved": false}`. Riffbook does not store audio: a Guitar Pro file with embedded audio is stored as a GP7 export of its score, and `audioRemoved` is then `true`. Any other file is stored exactly as sent.
 
-Send a file as `multipart/form-data` with a file name; the first file in the form is used. The name must end in `.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gp`, `.musicxml`, `.xml`, `.mxl`, `.alphatex`, `.atex` or `.tex` and match the content.
+Send a file as `multipart/form-data` with a file name; the first file in the form is used. The name must end in `.gp3`, `.gp4`, `.gp5`, `.gpx`, `.gp`, `.musicxml`, `.xml`, `.mxl` or `.alphatex` and match the content.
 
 A refused file or name answers with problem details, whose `detail` can be shown to the person: `400` for a form without a whole file or for a bad title or artist, `413` for a file over 10 MB (10,485,760 bytes), and `422` for a file that is damaged, misnamed, not a tab, or too demanding to read.
 
