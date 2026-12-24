@@ -60,7 +60,8 @@ function PlayerPage() {
 
   return (
     <Faceplate className="frame">
-      <div className="columns">
+      {/* At phone width the app shows the open tab alone, and so does this page. Pick a file there with #0 to #4. */}
+      <div className="columns tab-open">
         <aside className="sidebar" aria-label="Test files">
           <h1 className="brand">Playing screen</h1>
           <GlassDisplay className="sidebar-body">

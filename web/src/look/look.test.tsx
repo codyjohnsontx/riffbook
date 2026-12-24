@@ -7,6 +7,7 @@ import { Field } from './Field.tsx';
 import { GlassDisplay } from './GlassDisplay.tsx';
 import { Knob } from './Knob.tsx';
 import { LitButton } from './LitButton.tsx';
+import { PlayKey } from './PlayKey.tsx';
 import { Selector } from './Selector.tsx';
 import { SoftKey } from './SoftKey.tsx';
 
@@ -201,4 +202,33 @@ test('a search field is a search box', () => {
   const field = screen.getByRole('searchbox', { name: 'Search tabs' }) as HTMLInputElement;
   expect(field.type).toBe('search');
   expect(field.placeholder).toBe('Search');
+});
+
+test('the play key is named for what a press will do, and runs its action', () => {
+  const onClick = vi.fn();
+  const { rerender } = render(<PlayKey playing={false} onClick={onClick} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+  expect(onClick).toHaveBeenCalledTimes(1);
+
+  rerender(<PlayKey playing onClick={onClick} />);
+  expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  expect(onClick).toHaveBeenCalledTimes(2);
+});
+
+test('the sign drawn on the play key adds nothing for a screen reader', () => {
+  render(<PlayKey playing={false} onClick={() => {}} />);
+
+  expect(screen.getByRole('button', { name: 'Play' }).querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+});
+
+test('a disabled play key cannot be pressed', () => {
+  const onClick = vi.fn();
+  render(<PlayKey playing={false} disabled onClick={onClick} />);
+
+  const key = screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement;
+  expect(key.disabled).toBe(true);
+  fireEvent.click(key);
+  expect(onClick).not.toHaveBeenCalled();
 });

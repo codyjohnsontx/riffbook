@@ -31,6 +31,8 @@ export type NoteMark = {
 
 /** Everything that starts at one moment of a bar. `notes` is empty for a rest. */
 export type Moment = {
+  /** When it starts, in alphaTab's ticks from the start of the bar. Below 0 for a grace note before the first beat. */
+  start: number;
   /** How long until the next moment, in alphaTab's ticks. Sets how wide the moment is drawn. */
   length: number;
   notes: NoteMark[];
@@ -103,9 +105,18 @@ export function barMoments(score: Score, trackIndex: number, barIndex: number): 
   const starts = [...byStart.keys()].sort((a, b) => a - b);
   const end = Math.max(masterBar.calculateDuration(), (starts.at(-1) ?? 0) + 1);
   return starts.map((start, i) => ({
+    start,
     length: (starts[i + 1] ?? end) - start,
     notes: byStart.get(start)!.sort((a, b) => a.string - b.string),
   }));
+}
+
+/**
+ * Which moment is sounding `tick` ticks into the bar: the last one that has
+ * started. Before the first one starts it is the first, and -1 in a bar with none.
+ */
+export function momentAt(moments: Moment[], tick: number) {
+  return Math.max(moments.length > 0 ? 0 : -1, moments.findLastIndex((moment) => moment.start <= tick));
 }
 
 /** One moment in words, for a screen reader: "string 6 fret 0, string 5 fret 2". */

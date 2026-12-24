@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import type { MouseEvent } from 'react';
-import { createSheet } from './engine.ts';
-import type { Sheet, SheetLook } from './engine.ts';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import type { MouseEvent, Ref } from 'react';
+import { createSheet, prefersReducedMotion } from './engine.ts';
+import type { Sheet, SheetEvents, SheetLook } from './engine.ts';
 import type { Score } from './notes.ts';
 
 const STRING_COLOURS = 8;
@@ -23,25 +23,49 @@ function readLook(element: HTMLElement): SheetLook {
   };
 }
 
-function prefersReducedMotion() {
-  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
+/** The player that comes with the sheet, as the screen's keys use it. */
+export type Transport = Pick<Sheet, 'play' | 'pause' | 'seekBar' | 'loadSound'>;
+
+/** What the player reports while the sheet is on the screen. */
+export type PlayerEvents = Pick<SheetEvents, 'onSound' | 'onPlaying' | 'onPosition' | 'onHeld'>;
 
 type SheetDisplayProps = {
   score: Score;
   trackIndex: number;
   /** The chosen bar, counted from 0. It is marked, and brought into view when it changes. */
   bar: number;
+  /** Off, the sheet stays where it was scrolled to when the chosen bar changes. */
+  follow: boolean;
   onPickBar: (bar: number) => void;
+  events: PlayerEvents;
+  /** Gives the keys of the screen the player. Before the sheet is made, and after it is gone, they do nothing. */
+  ref?: Ref<Transport>;
   /** Kept drawn but out of sight, so switching it back on is instant. */
   hidden: boolean;
 };
 
 /** The sheet display: alphaTab's own notation and tab for the track, with the chosen bar marked. */
-export function SheetDisplay({ score, trackIndex, bar, onPickBar, hidden }: SheetDisplayProps) {
+export function SheetDisplay({ score, trackIndex, bar, follow, onPickBar, events, hidden, ref }: SheetDisplayProps) {
   const scroller = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const shownTrack = useRef(trackIndex);
+  const player = useRef<Sheet | null>(null);
+  // The sheet outlives many renders, so it reports to whatever the screen passed last.
+  const latest = useRef(events);
+  useLayoutEffect(() => {
+    latest.current = events;
+  });
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      play: () => player.current?.play(),
+      pause: () => player.current?.pause(),
+      seekBar: (barIndex) => player.current?.seekBar(barIndex),
+      loadSound: () => player.current?.loadSound(),
+    }),
+    [],
+  );
   // Replaced each time a drawing finishes or fails, so the mark is placed again.
   const [drawing, setDrawing] = useState<{ sheet: Sheet } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -49,25 +73,28 @@ export function SheetDisplay({ score, trackIndex, bar, onPickBar, hidden }: Shee
   useEffect(() => {
     const element = host.current!;
     const made: { sheet?: Sheet } = {};
-    made.sheet = createSheet(
-      element,
-      score,
-      shownTrack.current,
-      readLook(element),
-      () => {
+    // A sheet that has been put away may still have reports on their way; they are dropped.
+    made.sheet = createSheet(element, score, shownTrack.current, readLook(element), {
+      onDrawn() {
         if (made.sheet) {
           setDrawing({ sheet: made.sheet });
           setFailed(false);
         }
       },
-      () => {
+      onError() {
         if (made.sheet) {
           setDrawing({ sheet: made.sheet });
         }
         setFailed(true);
       },
-    );
+      onSound: (sound) => made.sheet && latest.current.onSound(sound),
+      onPlaying: (playing) => made.sheet && latest.current.onPlaying(playing),
+      onPosition: (at, tick) => made.sheet && latest.current.onPosition(at, tick),
+      onHeld: () => made.sheet && latest.current.onHeld(),
+    });
+    player.current = made.sheet;
     return () => {
+      player.current = null;
       made.sheet?.destroy();
       made.sheet = undefined;
     };
@@ -87,7 +114,7 @@ export function SheetDisplay({ score, trackIndex, bar, onPickBar, hidden }: Shee
 
   useEffect(() => {
     const view = scroller.current;
-    if (!view || markTop === undefined || markHeight === undefined || hidden) {
+    if (!view || markTop === undefined || markHeight === undefined || hidden || !follow) {
       return;
     }
     const top = host.current!.offsetTop + markTop;
@@ -95,7 +122,7 @@ export function SheetDisplay({ score, trackIndex, bar, onPickBar, hidden }: Shee
       const room = Math.max(0, (view.clientHeight - markHeight) / 4);
       view.scrollTo({ top: Math.max(0, top - room), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     }
-  }, [bar, markTop, markHeight, hidden]);
+  }, [bar, markTop, markHeight, hidden, follow]);
 
   function pick(event: MouseEvent) {
     const box = host.current!.getBoundingClientRect();

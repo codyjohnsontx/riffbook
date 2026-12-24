@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } fr
 import appStyles from '../app/App.css?raw';
 import { App } from '../app/App.tsx';
 import libraryStyles from '../library/library.css?raw';
-import type { Sheet } from './engine.ts';
+import type { Sheet, SheetEvents } from './engine.ts';
 import { longStudy } from './fixtures/long-study.ts';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
 import playerStyles from './player.css?raw';
@@ -24,6 +24,10 @@ const sheet = {
     height: 80,
   })),
   barAt: vi.fn<Sheet['barAt']>((x, y) => Math.floor(y / 80) * 4 + Math.floor(x / 100)),
+  play: vi.fn<Sheet['play']>(),
+  pause: vi.fn<Sheet['pause']>(),
+  seekBar: vi.fn<Sheet['seekBar']>(),
+  loadSound: vi.fn<Sheet['loadSound']>(),
   destroy: vi.fn<Sheet['destroy']>(),
 };
 const createSheet = vi.hoisted(() => vi.fn());
@@ -85,6 +89,25 @@ function notesRead() {
 
 const key = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
 
+/** What the screen gave the sheet to report to: the player's side of alphaTab's events. */
+const player = () => createSheet.mock.calls.at(-1)![4] as SheetEvents;
+
+/** The sounds arrive, as they do a moment after a tab opens. */
+function soundsReady() {
+  act(() => player().onSound({ status: 'ready' }));
+}
+
+/** The player reports that it started, or where it has got to. */
+function playerPlays(bar = 0, tick = 0) {
+  act(() => {
+    player().onPlaying(true);
+    player().onPosition(bar, tick);
+  });
+}
+
+const LAST_PLAYED = `${TAB}/last-played`;
+const posts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([input]) => String(input));
+
 // The app fetches the playing screen, and alphaTab with it, when a tab opens.
 // Fetching it once up front keeps that slow first load out of the timed waits.
 beforeAll(async () => {
@@ -97,7 +120,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   // The stand-in reports its first drawing a moment after it is made, as alphaTab does.
   createSheet.mockImplementation((...args: unknown[]) => {
-    queueMicrotask(args[4] as () => void);
+    queueMicrotask((args[4] as SheetEvents).onDrawn);
     return sheet;
   });
   Element.prototype.scrollTo = vi.fn();
@@ -136,15 +159,25 @@ test('opening a tab loads it from the API and shows its name, its first bar and 
   expect(trackIndex).toBe(0);
 });
 
-test('nothing that plays or does nothing is shown', async () => {
+test('the keys under the window are the transport, auto-scroll and the two displays, and nothing else', async () => {
   await openPorchSteps();
 
   const tabScreen = within(screen.getByRole('main'));
-  expect(tabScreen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+  const names = (keys: HTMLElement[]) => keys.map((button) => button.getAttribute('aria-label') ?? button.textContent);
+  expect(names(tabScreen.getAllByRole('button'))).toEqual([
+    'Play',
+    'Restart',
     'Prev bar',
     'Next bar',
+    'Auto-scroll',
     'Notes',
     'Sheet',
+  ]);
+  expect(names(within(tabScreen.getByRole('group', { name: 'Transport' })).getAllByRole('button'))).toEqual([
+    'Play',
+    'Restart',
+    'Prev bar',
+    'Next bar',
   ]);
   expect(tabScreen.queryByRole('slider')).toBeNull();
 });
@@ -392,7 +425,7 @@ test('a damaged file shows a message in place of the displays', async () => {
 
 test('a failure while drawing the sheet is said in the sheet display', async () => {
   createSheet.mockImplementation((...args: unknown[]) => {
-    queueMicrotask(args[5] as () => void);
+    queueMicrotask((args[4] as SheetEvents).onError);
     return sheet;
   });
   await openPorchSteps();
@@ -404,7 +437,7 @@ test('a failure while drawing the sheet is said in the sheet display', async () 
 
 test('the message about a failed drawing goes once a later one succeeds', async () => {
   await openPorchSteps();
-  const [, , , , onDrawn, onError] = createSheet.mock.calls[0];
+  const { onDrawn, onError } = player();
 
   act(() => onError());
   expect(screen.getByRole('alert').textContent).toBe('The sheet could not be drawn.');
@@ -414,7 +447,7 @@ test('the message about a failed drawing goes once a later one succeeds', async 
 
 test('another track can be drawn after the first drawing failed', async () => {
   createSheet.mockImplementation((...args: unknown[]) => {
-    queueMicrotask(args[5] as () => void);
+    queueMicrotask((args[4] as SheetEvents).onError);
     return sheet;
   });
   await openPorchSteps();
@@ -424,8 +457,7 @@ test('another track can be drawn after the first drawing failed', async () => {
   fireEvent.change(screen.getByRole('combobox', { name: 'Track' }), { target: { value: '1' } });
   expect(sheet.showTrack).toHaveBeenCalledExactlyOnceWith(1);
 
-  const onDrawn = createSheet.mock.calls[0][4];
-  act(() => onDrawn());
+  act(() => player().onDrawn());
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -529,4 +561,301 @@ test('leaving the tab stops alphaTab', async () => {
   fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
   expect(screen.getByRole('main').textContent).toBe('No tab open.');
   expect(sheet.destroy).toHaveBeenCalledTimes(1);
+});
+
+test('Play waits for the sounds, and the window says how far they have come', async () => {
+  await openPorchSteps();
+
+  const tabScreen = within(screen.getByRole('main'));
+  expect(key('Play').disabled).toBe(true);
+  expect(tabScreen.getByRole('status').textContent).toBe('Loading sounds');
+  act(() => player().onSound({ status: 'loading', percent: 40 }));
+  expect(tabScreen.getByRole('status').textContent).toBe('Loading sounds 40%');
+
+  soundsReady();
+  expect(tabScreen.queryByRole('status')).toBeNull();
+  expect(key('Play').disabled).toBe(false);
+  // The bars can be looked through without the sounds.
+  expect(key('Next bar').disabled).toBe(false);
+});
+
+test('sounds that do not load are said, and can be loaded again', async () => {
+  await openPorchSteps();
+  act(() => player().onSound({ status: 'failed' }));
+
+  expect(screen.getByRole('alert').textContent).toBe('The sounds did not load.');
+  expect(key('Play').disabled).toBe(true);
+
+  fireEvent.click(key('Load the sounds again'));
+  expect(sheet.loadSound).toHaveBeenCalledTimes(1);
+  act(() => player().onSound({ status: 'loading', percent: null }));
+  expect(screen.queryByRole('alert')).toBeNull();
+  soundsReady();
+  expect(key('Play').disabled).toBe(false);
+});
+
+test('the play key starts the player, and becomes Pause once the player says it is playing', async () => {
+  await openPorchSteps();
+  soundsReady();
+
+  fireEvent.click(key('Play'));
+  expect(sheet.play).toHaveBeenCalledTimes(1);
+  // The key follows the player, not the press.
+  expect(key('Play')).toBeDefined();
+
+  playerPlays();
+  fireEvent.click(key('Pause'));
+  expect(sheet.pause).toHaveBeenCalledTimes(1);
+  act(() => player().onPlaying(false));
+  expect(key('Play')).toBeDefined();
+});
+
+test('while playing, the bar counter, the notes and the mark on the sheet follow the player', async () => {
+  await openPorchSteps();
+  soundsReady();
+  const mark = () => screen.getByRole('region', { name: 'Sheet' }).querySelector<HTMLElement>('.sheet-mark')!;
+  await waitFor(() => expect(mark().dataset.bar).toBe('1'));
+
+  playerPlays(0, 0);
+  act(() => player().onPosition(2, 0));
+  expect(screen.getByText('Bar 3 of 8')).toBeDefined();
+  expect(notesRead()[2]).toBe('string 5 muted');
+  expect(mark().dataset.bar).toBe('3');
+
+  // When the tune ends alphaTab stops and goes back to the start.
+  act(() => {
+    player().onPlaying(false);
+    player().onPosition(0, 0);
+  });
+  expect(screen.getByText('Bar 1 of 8')).toBeDefined();
+  expect(key('Play')).toBeDefined();
+});
+
+test('a line in the notes display marks the moment being played', async () => {
+  await openPorchSteps();
+  soundsReady();
+  const column = () => screen.getByRole('region', { name: 'Notes' }).querySelector<HTMLElement>('.notes-now')!.style.gridColumnStart;
+  // The first column holds the names of the strings.
+  expect(column()).toBe('2');
+
+  // Bar 1 of the guitar is eight eighth notes, 480 ticks each.
+  playerPlays(0, 100);
+  expect(column()).toBe('2');
+  act(() => player().onPosition(0, 480));
+  expect(column()).toBe('3');
+  act(() => player().onPosition(0, 3700));
+  expect(column()).toBe('9');
+
+  act(() => player().onPosition(1, 0));
+  expect(column()).toBe('2');
+});
+
+test('the bar counter is read out when a bar is chosen by hand, not on every bar while playing', async () => {
+  await openPorchSteps();
+  soundsReady();
+  const counter = screen.getByText('Bar 1 of 8');
+
+  expect(counter.getAttribute('aria-live')).toBe('polite');
+  playerPlays();
+  expect(counter.getAttribute('aria-live')).toBe('off');
+  act(() => player().onPlaying(false));
+  expect(counter.getAttribute('aria-live')).toBe('polite');
+});
+
+test('the bar keys, Restart and a click on the sheet move the player as well as the displays', async () => {
+  await openPorchSteps();
+  soundsReady();
+  const page = screen.getByRole('region', { name: 'Sheet' }).querySelector('.sheet-page')!;
+  await waitFor(() => expect(page.querySelector('.sheet-mark')).not.toBeNull());
+
+  fireEvent.click(key('Next bar'));
+  fireEvent.click(key('Next bar'));
+  expect(sheet.seekBar).toHaveBeenLastCalledWith(2);
+  fireEvent.click(key('Prev bar'));
+  expect(sheet.seekBar).toHaveBeenLastCalledWith(1);
+
+  fireEvent.click(page, { clientX: 150, clientY: 100 });
+  expect(sheet.seekBar).toHaveBeenLastCalledWith(5);
+  expect(screen.getByText('Bar 6 of 8')).toBeDefined();
+
+  fireEvent.click(key('Restart'));
+  expect(sheet.seekBar).toHaveBeenLastCalledWith(0);
+  expect(screen.getByText('Bar 1 of 8')).toBeDefined();
+  expect(sheet.seekBar).toHaveBeenCalledTimes(5);
+});
+
+test('a bar chosen while playing starts at its first notes, and the player plays on from there', async () => {
+  await openPorchSteps();
+  soundsReady();
+  playerPlays(0, 1500);
+
+  fireEvent.click(key('Next bar'));
+  expect(sheet.seekBar).toHaveBeenLastCalledWith(1);
+  expect(sheet.pause).not.toHaveBeenCalled();
+  expect(key('Pause')).toBeDefined();
+  expect(screen.getByRole('region', { name: 'Notes' }).querySelector<HTMLElement>('.notes-now')!.style.gridColumnStart).toBe('2');
+});
+
+test('with auto-scroll off the sheet stays put while playing, and still follows a bar chosen while paused', async () => {
+  await openPorchSteps();
+  soundsReady();
+  const view = screen.getByRole('region', { name: 'Sheet' });
+  await waitFor(() => expect(view.querySelector('.sheet-mark')).not.toBeNull());
+  Object.defineProperty(view, 'clientHeight', { value: 100 });
+  const scrollTo = vi.mocked(Element.prototype.scrollTo);
+  expect(key('Auto-scroll').getAttribute('aria-pressed')).toBe('true');
+
+  // The stand-in sheet has four bars to a line, so bar 5 is on the second line, out of view.
+  playerPlays(0, 0);
+  scrollTo.mockClear();
+  act(() => player().onPosition(4, 0));
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(key('Auto-scroll'));
+  expect(key('Auto-scroll').getAttribute('aria-pressed')).toBe('false');
+  scrollTo.mockClear();
+  act(() => player().onPosition(0, 0));
+  act(() => player().onPosition(4, 0));
+  expect(scrollTo).not.toHaveBeenCalled();
+
+  act(() => player().onPlaying(false));
+  fireEvent.click(key('Restart'));
+  expect(scrollTo).toHaveBeenCalledTimes(1);
+});
+
+test('Space plays and pauses', async () => {
+  await openPorchSteps();
+  soundsReady();
+
+  const press = fireEvent.keyDown(document.body, { key: ' ' });
+  expect(sheet.play).toHaveBeenCalledTimes(1);
+  // Not left to the browser, which would scroll the page.
+  expect(press).toBe(false);
+
+  playerPlays();
+  fireEvent.keyDown(screen.getByRole('region', { name: 'Sheet' }), { key: ' ' });
+  expect(sheet.pause).toHaveBeenCalledTimes(1);
+});
+
+test('Space is left alone while typing, on a key that has the focus, and with a modifier', async () => {
+  answers['/api/tabs'] = json([porchTab]);
+  await openPorchSteps();
+  soundsReady();
+  await screen.findByRole('link', { name: 'Porch Steps' });
+
+  const typing = fireEvent.keyDown(screen.getByRole('searchbox'), { key: ' ' });
+  expect(typing).toBe(true);
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Track' }), { key: ' ' });
+  // Space presses the key that has the focus, as it does everywhere.
+  fireEvent.keyDown(key('Next bar'), { key: ' ' });
+  fireEvent.keyDown(document.body, { key: ' ', ctrlKey: true });
+  fireEvent.keyDown(document.body, { key: ' ', repeat: true });
+  fireEvent.keyDown(document.body, { key: 'Enter' });
+  expect(sheet.play).not.toHaveBeenCalled();
+
+  // A row of the library is a link, which Space does not press.
+  fireEvent.keyDown(screen.getByRole('link', { name: 'Porch Steps' }), { key: ' ' });
+  expect(sheet.play).toHaveBeenCalledTimes(1);
+});
+
+test('Space does nothing until the sounds are ready, and nothing once the tab is closed', async () => {
+  await openPorchSteps();
+
+  expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(true);
+  expect(sheet.play).not.toHaveBeenCalled();
+
+  soundsReady();
+  fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+  expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(true);
+  expect(sheet.play).not.toHaveBeenCalled();
+});
+
+test('a browser that holds the sound back is said, until Play is pressed again', async () => {
+  await openPorchSteps();
+  soundsReady();
+
+  fireEvent.click(key('Play'));
+  act(() => {
+    player().onPlaying(true);
+    player().onHeld();
+    player().onPlaying(false);
+  });
+  expect(screen.getByRole('alert').textContent).toBe('The browser is holding the sound back. Press Play again.');
+  // Nothing was heard, so nothing is saved as played.
+  expect(posts()).toEqual([]);
+
+  fireEvent.click(key('Play'));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(sheet.play).toHaveBeenCalledTimes(2);
+});
+
+test('last played is saved once for each time the tab is opened, when it is first heard', async () => {
+  answers['/api/tabs'] = json([porchTab]);
+  answers[LAST_PLAYED] = status(204);
+  await openPorchSteps();
+  soundsReady();
+  const row = () => screen.getByRole('link', { name: 'Porch Steps' }).closest('li')!;
+  await waitFor(() => expect(row().textContent).toContain('Not played yet'));
+
+  // Looking through the bars is not playing.
+  fireEvent.click(key('Next bar'));
+  act(() => player().onPosition(1, 0));
+  fireEvent.click(key('Play'));
+  act(() => player().onPlaying(true));
+  expect(posts()).toEqual([]);
+
+  act(() => player().onPosition(1, 30));
+  expect(posts()).toEqual([LAST_PLAYED]);
+  const [, sent] = fetchMock.mock.calls.find(([input]) => String(input) === LAST_PLAYED)!;
+  expect(new Headers(sent!.headers).get('X-Riffbook')).toBe('1');
+  // The row says so without the library being loaded again.
+  await waitFor(() => expect(row().textContent).toContain('Played today'));
+  expect(fetchMock.mock.calls.filter(([input]) => String(input) === '/api/tabs')).toHaveLength(1);
+
+  act(() => player().onPlaying(false));
+  playerPlays(2, 0);
+  act(() => player().onPosition(3, 0));
+  expect(posts()).toEqual([LAST_PLAYED]);
+
+  // Closed and opened again, it is saved again.
+  fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Porch Steps' }));
+  await screen.findByRole('heading', { name: 'Porch Steps' });
+  soundsReady();
+  playerPlays(0, 0);
+  expect(posts()).toEqual([LAST_PLAYED, LAST_PLAYED]);
+});
+
+test('a failure to save last played shows nothing and does not stop the playing', async () => {
+  answers['/api/tabs'] = json([porchTab]);
+  answers[LAST_PLAYED] = status(500);
+  await openPorchSteps();
+  soundsReady();
+  const row = () => screen.getByRole('link', { name: 'Porch Steps' }).closest('li')!;
+  await waitFor(() => expect(row().textContent).toContain('Not played yet'));
+
+  playerPlays(0, 0);
+  await waitFor(() => expect(posts()).toEqual([LAST_PLAYED]));
+  act(() => player().onPosition(1, 0));
+  expect(screen.getByText('Bar 2 of 8')).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(key('Pause')).toBeDefined();
+  expect(row().textContent).toContain('Not played yet');
+});
+
+test('reports from a sheet that has been put away are dropped', async () => {
+  await openPorchSteps();
+  soundsReady();
+  const old = player();
+
+  fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
+  expect(sheet.destroy).toHaveBeenCalledTimes(1);
+  act(() => {
+    old.onPlaying(true);
+    old.onPosition(3, 0);
+    old.onHeld();
+  });
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+  expect(posts()).toEqual([]);
 });

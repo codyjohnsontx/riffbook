@@ -32,8 +32,17 @@
 
 /* ---- The window: a title line, then the notes display above the sheet display. */
 .player-window > .glass-status {
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: var(--gap);
+  gap: 0 var(--gap);
+}
+
+/* What the window says about the sounds, with the key that loads them again. */
+.sound-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--status-pad) var(--gap-small);
 }
 
 .player-window .bar-count {
@@ -103,6 +112,18 @@
 .notes-line {
   grid-column: 2 / -1;
   border-top: 1px dotted var(--string);
+}
+
+/* Where the player is in the bar: a lit line just before the notes of the moment. */
+.notes-now {
+  z-index: 2;
+  justify-self: start;
+  align-self: stretch;
+  width: var(--now-line);
+  margin-left: calc(-2 * var(--now-line));
+  background: var(--lamp);
+  box-shadow: var(--now-glow);
+  pointer-events: none;
 }
 
 .notes-fret {
@@ -190,10 +211,20 @@
   text-transform: none;
 }
 
+/*
+ * alphaTab's own cursor, which it sizes by stretching a small box: the beat
+ * being played is a lit line. The bar being played is marked by the screen
+ * (.sheet-mark), so alphaTab's bar cursor is left without a colour.
+ */
+.sheet-surface .at-cursor-beat {
+  background: var(--lamp);
+}
+
 /* ---- The keys under the window, in groups. */
 .key-group {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--gap-small);
 }
 
@@ -205,5 +236,19 @@
 @media (max-width: 640px) {
   .tab-view > .glass.player-window {
     flex: 1 1 var(--window-tall);
+  }
+
+  /* The keys take the width of the screen, in rows that each fill it. */
+  .tab-view > .player-keys {
+    align-self: stretch;
+  }
+
+  .player-keys > .key-group {
+    flex: 1 1 100%;
+  }
+
+  .player-keys > .key,
+  .player-keys > .key-group > .key {
+    flex: 1 1 auto;
   }
 }

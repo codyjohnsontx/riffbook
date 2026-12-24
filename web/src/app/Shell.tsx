@@ -4,6 +4,7 @@ import { Faceplate } from '../look/Faceplate.tsx';
 import { Library } from '../library/Library.tsx';
 import type { Tab } from '../library/tabs.ts';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
+import type { TabScreenContext } from '../player/TabScreen.tsx';
 import { LitButton } from '../look/LitButton.tsx';
 import { ServerNotice } from './ServerNotice.tsx';
 import { useSession } from './session.tsx';
@@ -17,6 +18,8 @@ export function Shell() {
   const { state, signOut } = useSession();
   const openTabId = useMatch('/tabs/:tabId')?.params.tabId;
   const [renamed, setRenamed] = useState<Tab | null>(null);
+  /** When each tab played in this visit was played, by its id. */
+  const [played, setPlayed] = useState<Record<string, string>>({});
   const [signOutFailed, setSignOutFailed] = useState(false);
 
   async function handleSignOut() {
@@ -36,7 +39,7 @@ export function Shell() {
           <h1 className="brand">
             <Link to="/">Riffbook</Link>
           </h1>
-          <Library openTabId={openTabId} onOpenTabRenamed={setRenamed} />
+          <Library openTabId={openTabId} onOpenTabRenamed={setRenamed} played={played} />
           <div className="account">
             {state.status === 'signedIn' && <span className="account-email as-typed">{state.email}</span>}
             <LitButton onClick={handleSignOut}>Sign out</LitButton>
@@ -47,7 +50,14 @@ export function Shell() {
           <nav className="to-library" aria-label="Back">
             <LitButton to="/">Library</LitButton>
           </nav>
-          <Outlet context={renamed} />
+          <Outlet
+            context={
+              {
+                renamed,
+                onPlayed: (tabId) => setPlayed((before) => ({ ...before, [tabId]: new Date().toISOString() })),
+              } satisfies TabScreenContext
+            }
+          />
         </div>
       </div>
     </Faceplate>

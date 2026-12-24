@@ -46,6 +46,32 @@ export function readScore(bytes: Uint8Array, format: string | null): Score {
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
+/** What the sounds are doing: still on their way, ready to play, or failed to load. */
+export type Sound =
+  | { status: 'loading'; /** How much has arrived, 0 to 100, once the browser knows. */ percent: number | null }
+  | { status: 'ready' }
+  | { status: 'failed' };
+
+/** What a sheet tells the screen. Each runs any number of times. */
+export type SheetEvents = {
+  /** A drawing is finished: the first one, and again after a resize or a change of track. */
+  onDrawn: () => void;
+  /** alphaTab could not draw the sheet. */
+  onError: () => void;
+  onSound: (sound: Sound) => void;
+  onPlaying: (playing: boolean) => void;
+  /** Where the player is: the bar, counted from 0, and how many of alphaTab's ticks into it. */
+  onPosition: (bar: number, tick: number) => void;
+  /** Play was pressed, but the browser gives no sound until the page has been clicked or a key pressed. */
+  onHeld: () => void;
+};
+
+/** How long the browser gets to start the sound after Play before the screen says it is held back. */
+export const HELD_AFTER_MS = 600;
+
+/** How long positions from before a jump are dropped while the player has not reported the jump. */
+export const JUMP_WAIT_MS = 1000;
+
 /** The colours and letter sizes of the sheet, read from the look by whoever draws it. */
 export type SheetLook = {
   font: string;
@@ -58,9 +84,16 @@ export type SheetLook = {
   strings: string[];
 };
 
-/** A sheet alphaTab is drawing into an element. */
+/** A sheet alphaTab is drawing into an element, and the player that goes with it. */
 export type Sheet = {
   showTrack(trackIndex: number): void;
+  /** Starts playing from where the player is. Does nothing until the sounds are ready. */
+  play(): void;
+  pause(): void;
+  /** Moves the player to the start of a bar. If it is playing, it plays on from there. */
+  seekBar(barIndex: number): void;
+  /** Fetches the sounds again after they failed to load. */
+  loadSound(): void;
   /**
    * Where a bar was drawn, measured from the top left of the element. Null until it has been drawn.
    * Bars of rest that alphaTab draws as one all give the place of that one.
@@ -109,18 +142,20 @@ function contains(bounds: { x: number; y: number; w: number; h: number }, x: num
   return x >= bounds.x && x <= bounds.x + bounds.w && y >= bounds.y && y <= bounds.y + bounds.h;
 }
 
+export function prefersReducedMotion() {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 /**
- * Starts alphaTab drawing one track of a score into `host`. `onDrawn` runs
- * each time a drawing is finished (the first one, and again after a resize or
- * a change of track); `onError` if alphaTab cannot draw it.
+ * Starts alphaTab drawing one track of a score into `host`, and gets its
+ * player ready to play the whole score. The sounds are fetched straight away.
  */
 export function createSheet(
   host: HTMLElement,
   score: Score,
   trackIndex: number,
   look: SheetLook,
-  onDrawn: () => void,
-  onError: () => void,
+  events: SheetEvents,
 ): Sheet {
   colourFretNumbers(score, look.strings);
 
@@ -157,19 +192,95 @@ export function createSheet(
   resources.graceFont = new alphaTab.model.Font(look.font, look.textSize);
   resources.numberedNotationFont = new alphaTab.model.Font(look.font, look.textSize);
 
-  // The synthesizer and its SoundFont are loaded with the tab, ready for the
-  // transport. Nothing here plays, so alphaTab's own cursor, its click-to-seek
-  // and its scrolling of the page to the playing position stay off; the
-  // screen marks the chosen bar and scrolls to it itself.
+  // alphaTab's own cursor shows the beat being played (styled in player.css).
+  // Its click-to-seek and its scrolling stay off: the screen chooses a bar on a
+  // click and keeps the chosen bar in view itself, playing or not.
   settings.player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
   settings.player.soundFont = soundFontUrl;
-  settings.player.enableCursor = false;
+  settings.player.enableCursor = true;
+  settings.player.enableAnimatedBeatCursor = !prefersReducedMotion();
+  settings.player.enableElementHighlighting = false;
   settings.player.enableUserInteraction = false;
   settings.player.scrollMode = alphaTab.ScrollMode.Off;
 
   const api = new alphaTab.AlphaTabApi(host, settings);
-  api.postRenderFinished.on(onDrawn);
-  api.renderer.error.on(onError);
+  api.postRenderFinished.on(events.onDrawn);
+  api.renderer.error.on(events.onError);
+
+  /** A bar chosen before the player was ready, to go to once it is. */
+  let waitingBar: number | null = null;
+  /**
+   * The bar the player was last sent to, until it reports being there, and
+   * when to stop waiting for that. Older positions still on their way are dropped.
+   */
+  let sought: { bar: number; until: number } | null = null;
+  let heldTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // With repeats a bar is played more than once, so the bar is looked up by the tick being played.
+  function barAtTick(tick: number) {
+    return api.tickCache?.masterBars.findLast((bar) => bar.start <= tick) ?? null;
+  }
+
+  function seekBar(barIndex: number) {
+    const masterBar = score.masterBars[barIndex];
+    const cache = api.tickCache;
+    if (!masterBar) {
+      return;
+    }
+    if (!cache || !api.isReadyForPlayback) {
+      waitingBar = barIndex;
+      return;
+    }
+    waitingBar = null;
+    sought = { bar: barIndex, until: Date.now() + JUMP_WAIT_MS };
+    api.tickPosition = cache.getMasterBarStart(masterBar);
+  }
+
+  // The context alphaTab plays through. It is not part of alphaTab's public types, so it may be missing.
+  function audioContext() {
+    try {
+      const output = api.player?.output as { context?: AudioContext | null } | undefined;
+      return output?.context ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  api.soundFontLoad.on((progress) => {
+    events.onSound({
+      status: 'loading',
+      percent: progress.total > 0 ? Math.min(100, Math.floor((progress.loaded / progress.total) * 100)) : null,
+    });
+  });
+  api.player?.soundFontLoadFailed.on(() => events.onSound({ status: 'failed' }));
+  api.player?.midiLoadFailed.on(() => events.onSound({ status: 'failed' }));
+  api.playerReady.on(() => {
+    events.onSound({ status: 'ready' });
+    if (waitingBar !== null) {
+      seekBar(waitingBar);
+    }
+  });
+  api.playerStateChanged.on((change) => {
+    if (change.state !== alphaTab.synth.PlayerState.Playing) {
+      clearTimeout(heldTimer);
+    }
+    events.onPlaying(change.state === alphaTab.synth.PlayerState.Playing);
+  });
+  api.playerPositionChanged.on((position) => {
+    const bar = barAtTick(position.currentTick);
+    if (!bar) {
+      return;
+    }
+    if (sought !== null) {
+      const arrived = position.isSeek && bar.masterBar.index === sought.bar;
+      if (!arrived && Date.now() < sought.until) {
+        return;
+      }
+      sought = null;
+    }
+    events.onPosition(bar.masterBar.index, position.currentTick - bar.start);
+  });
+
   api.renderScore(score, [trackIndex]);
 
   const masterBars = () => api.renderer.boundsLookup?.staffSystems.flatMap((system) => system.bars) ?? [];
@@ -177,6 +288,32 @@ export function createSheet(
   return {
     showTrack(index) {
       api.renderTracks([score.tracks[index]]);
+    },
+    play() {
+      if (!api.isReadyForPlayback) {
+        return;
+      }
+      api.play();
+      // alphaTab counts itself as playing at once. A browser that has not been clicked yet keeps the
+      // sound back all the same, and then nothing moves. It gets a moment, then the screen is told.
+      const context = audioContext();
+      clearTimeout(heldTimer);
+      if (context && context.state !== 'running') {
+        heldTimer = setTimeout(() => {
+          if (context.state !== 'running') {
+            api.pause();
+            events.onHeld();
+          }
+        }, HELD_AFTER_MS);
+      }
+    },
+    pause() {
+      api.pause();
+    },
+    seekBar,
+    loadSound() {
+      events.onSound({ status: 'loading', percent: null });
+      api.loadSoundFontFromUrl(soundFontUrl, false);
     },
     barRect(barIndex) {
       const bounds = masterBars().findLast((bar) => bar.index <= barIndex)?.visualBounds;
@@ -186,6 +323,7 @@ export function createSheet(
       return masterBars().find((bar) => contains(bar.realBounds, x, y))?.index ?? null;
     },
     destroy() {
+      clearTimeout(heldTimer);
       api.destroy();
     },
   };

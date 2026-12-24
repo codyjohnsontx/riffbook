@@ -46,6 +46,8 @@
   --staff: #6b727c;
   --bar-mark: rgba(255, 233, 184, 0.13);
   --bar-mark-edge: inset 0 0 0 1px rgba(255, 233, 184, 0.5);
+  /* The line that marks where the player is in the notes display. */
+  --now-glow: 0 0 8px var(--lamp);
 
   /*
    * One colour for each string, counted from the highest. Fret numbers take the
@@ -70,6 +72,14 @@
   --lit: #fff4d6;
   --lit-legend: #15171a;
   --lit-edge: inset 0 0 0 1px #000, 0 0 14px rgba(255, 233, 184, 0.9);
+
+  /* The round play key: a turned metal ring round a dark cap whose sign is lit while playing. */
+  --play-ring: conic-gradient(from 20deg, #fbfbfb, #86898d, #ecedee, #74777b, #f0f1f1, #8b8e92, #fbfbfb);
+  --play-ring-edge: 0 4px 6px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(0, 0, 0, 0.3);
+  --play-cap: radial-gradient(circle at 50% 25%, #2d2f33, #111214 70%);
+  --play-cap-edge: inset 0 -3px 6px #000, inset 0 0 0 1px #000;
+  --play-cap-lit: inset 0 -3px 6px #000, inset 0 0 0 1px #000, inset 0 0 16px rgba(255, 233, 184, 0.35);
+  --play-sign-glow: drop-shadow(0 0 5px var(--lamp));
 
   /* Knobs. */
   --knob-grip: repeating-conic-gradient(#0e0f11 0 6deg, #34363b 6deg 12deg);
@@ -122,6 +132,9 @@
   --field-height: calc(var(--key-height) - 2 * var(--field-rim));
   --row-pad: 12px;
   --row-gap: 4px;
+  --play-key: 70px;
+  --play-key-pad: 7px;
+  --play-sign: 22px;
   --knob: 60px;
   --knob-scale: 10px;
   --readout-height: 34px;
@@ -132,6 +145,7 @@
   --note-row: 34px;
   --note-pad: 10px;
   --note-gap: 0.3em;
+  --now-line: 2px;
   /* The least height of the playing window on a phone. */
   --window-tall: 460px;
   --focus-width: 3px;

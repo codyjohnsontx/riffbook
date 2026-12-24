@@ -4,7 +4,7 @@ import { readScore, TabFileError } from './engine.ts';
 import fourToEight from './fixtures/four-to-eight.alphatex?raw';
 import { longStudy } from './fixtures/long-study.ts';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
-import { barMoments, momentInWords, trackInfos } from './notes.ts';
+import { barMoments, momentAt, momentInWords, trackInfos } from './notes.ts';
 
 // alphaTab reports a file it cannot read on the console; the tests that feed it one expect that.
 alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
@@ -142,6 +142,7 @@ test('a damaged file is refused with one kind of error', () => {
 test('a moment is put into words for a screen reader', () => {
   expect(
     momentInWords({
+      start: 0,
       length: 480,
       notes: [
         { string: 4, fret: 2, dead: false, tied: false },
@@ -150,4 +151,31 @@ test('a moment is put into words for a screen reader', () => {
       ],
     }),
   ).toBe('string 4 fret 2, string 5 muted, string 6 fret 3 held');
+});
+
+test('each moment says when it starts, counted from the start of its bar', () => {
+  // Bass, bar 3: a half note, a quarter rest, a quarter note. alphaTab counts 960 ticks to a quarter note.
+  expect(barMoments(porch(), 1, 2).map((moment) => moment.start)).toEqual([0, 1920, 2880]);
+});
+
+test('the moment being played is the last one that has started', () => {
+  const moments = barMoments(porch(), 1, 2);
+
+  expect(momentAt(moments, 0)).toBe(0);
+  expect(momentAt(moments, 1919)).toBe(0);
+  expect(momentAt(moments, 1920)).toBe(1);
+  expect(momentAt(moments, 3839)).toBe(2);
+});
+
+test('before a grace note that leads into a bar, the moment being played is that grace note', () => {
+  const score = readScore(text('3.3{gr} 5.3.4 7.3 8.3 10.3 |'), 'alphatex');
+  const moments = barMoments(score, 0, 0);
+
+  expect(moments[0].start).toBeLessThan(0);
+  expect(momentAt(moments, moments[0].start - 10)).toBe(0);
+  expect(momentAt(moments, 0)).toBe(1);
+});
+
+test('a bar the file does not have has no moment being played', () => {
+  expect(momentAt([], 0)).toBe(-1);
 });

@@ -7,6 +7,7 @@ import { Field } from './Field.tsx';
 import { GlassDisplay } from './GlassDisplay.tsx';
 import { Knob } from './Knob.tsx';
 import { LitButton } from './LitButton.tsx';
+import { PlayKey } from './PlayKey.tsx';
 import { Selector } from './Selector.tsx';
 import { SoftKey } from './SoftKey.tsx';
 import './tokens.css';
@@ -16,6 +17,7 @@ import './pieces-page.css';
 
 function Pieces() {
   const [notes, setNotes] = useState(true);
+  const [playing, setPlaying] = useState(false);
   const [presses, setPresses] = useState(0);
   const [speed, setSpeed] = useState(80);
   const [track, setTrack] = useState('guitar');
@@ -48,6 +50,10 @@ function Pieces() {
           <LitButton disabled onClick={() => {}}>
             Off
           </LitButton>
+        </div>
+        <div className="pieces-row">
+          <PlayKey playing={playing} onClick={() => setPlaying(!playing)} />
+          <PlayKey playing={false} disabled onClick={() => {}} />
         </div>
         <div className="pieces-row">
           <Selector
