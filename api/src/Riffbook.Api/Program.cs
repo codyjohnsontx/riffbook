@@ -1,8 +1,12 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Riffbook.Api.Auth;
 using Riffbook.Api.Data;
 using Riffbook.Api.Library;
+
+// Any fixed number works, as long as every copy uses the same one.
+const long MigrationLock = 7_110_001;
 
 // The API starts itself again with these arguments to read one uploaded file; see TabReader.
 if (args is [TabReader.Command, var fileName])
@@ -34,12 +38,21 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapSignIn();
 app.MapLibrary();
 
-// Off by default, so the app can start without a database. EF Core holds a lock in Postgres
-// while it migrates, so of two copies starting at once the second waits for the first.
+// Off by default, so the app can start without a database.
 if (app.Configuration.GetValue<bool>("MigrateOnStart"))
 {
     await using var scope = app.Services.CreateAsyncScope();
-    await scope.ServiceProvider.GetRequiredService<RiffbookDbContext>().Database.MigrateAsync();
+    var database = scope.ServiceProvider.GetRequiredService<RiffbookDbContext>().Database;
+
+    // Of two copies starting at once, the second waits here until the first has applied every migration.
+    // EF Core's own lock ends with each migration, so it does not keep them apart. Without pooling, the end
+    // of the scope closes the connection, and Postgres then drops the lock even if a migration failed.
+    database.SetConnectionString(new NpgsqlConnectionStringBuilder(database.GetConnectionString()) { Pooling = false }.ConnectionString);
+    await database.OpenConnectionAsync();
+    database.SetCommandTimeout(0); // The wait lasts as long as the other copy's update.
+    await database.ExecuteSqlAsync($"SELECT pg_advisory_lock({MigrationLock})");
+    database.SetCommandTimeout(null);
+    await database.MigrateAsync();
 }
 
 await app.RunAsync();

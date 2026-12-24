@@ -29,7 +29,7 @@ dotnet tool restore
 dotnet ef database update --project api/src/Riffbook.Api
 ```
 
-Or set `MigrateOnStart` to `true`, and the API creates or updates the tables itself before it answers requests. Copies that start at the same time wait for each other.
+Or set `MigrateOnStart` to `true`, and the API creates or updates the tables itself before it answers requests. If several copies start at the same time, one applies every pending migration while the others wait.
 
 After changing the model, add a migration with `dotnet ef migrations add <Name> --project api/src/Riffbook.Api --output-dir Data/Migrations`.
 
