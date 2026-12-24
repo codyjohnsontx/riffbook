@@ -1157,6 +1157,27 @@ describe('text and issues', () => {
     expect(issues.filter(({ message }) => message.startsWith('Some drum notes'))).toHaveLength(line === readBack ? 0 : 1);
   });
 
+  test.each([
+    ['leaves out and reports a tie between different drums', '("Kick (hit)" "Crash high (hit)").2 ("Crash high (hit)" {t}).2', 0, false],
+    ['keeps a tie between the same drums', '("Kick (hit)" "Crash high (hit)").2 ("Kick (hit)" {t} "Crash high (hit)" {t}).2', 2, true],
+  ])('%s', async (_name, beats, ties, isKept) => {
+    const { before, after, musicXml, issues } = await roundTrip(
+      `\\track "D" \\instrument percussion \\articulation defaults ${beats}`,
+    );
+    const tiedSounds = (score: model.Score) =>
+      notesOf(score).flatMap((note) => (note.isTieDestination ? [[note.tieOrigin?.realValue, note.realValue]] : []));
+    expect(tiedSounds(before).every(([from, to]) => from === to)).toBe(isKept);
+    expect(tiedSounds(after)).toEqual(isKept ? tiedSounds(before) : []);
+    expect(notesOf(after).map(({ realValue }) => realValue)).toEqual(notesOf(before).map(({ realValue }) => realValue));
+    expect(count(musicXml, '<tie type="start"/>')).toBe(ties);
+    expect(count(musicXml, '<tie type="stop"/>')).toBe(ties);
+    expect(issues.filter(({ kind }) => kind === 'note')).toEqual(
+      isKept
+        ? []
+        : [{ kind: 'note', message: 'A tie between two different drums is left out.', track: 0, bar: 1, count: 1 }],
+    );
+  });
+
   test('does not write a score without tracks', () => {
     expect(() => writeMusicXml(new model.Score())).toThrow('without tracks');
   });

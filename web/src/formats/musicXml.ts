@@ -813,6 +813,10 @@ class PartWriter {
         this.reportBeat('note', 'A tie to a note that does not come right after the first one is left out.', to.beat);
         continue;
       }
+      if (isDrum(to) && from.realValue !== to.realValue) {
+        this.reportBeat('note', 'A tie between two different drums is left out.', to.beat);
+        continue;
+      }
       const { voice } = to.beat;
       const [, step, octave] = drumPlace(to);
       const pitch = isDrum(to) ? `${step}${octave}` : plainPitch(to);
