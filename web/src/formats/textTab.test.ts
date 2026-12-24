@@ -1,0 +1,494 @@
+// @vitest-environment node
+import { importer, model } from '@coderline/alphatab';
+import { describe, expect, test } from 'vitest';
+import { maxTextTabLength, readTextTab, type TextTabResult } from './textTab.ts';
+
+// Every tab in this file was written for these tests.
+
+type ReadTab = Extract<TextTabResult, { status: 'ok' }>;
+
+function read(text: string): ReadTab {
+  const result = readTextTab(text);
+  if (result.status !== 'ok') throw new Error(`Expected a tab, got ${JSON.stringify(result)}`);
+  return result;
+}
+
+/** Joins the lines of one or more systems. */
+const tab = (...lines: string[]) => lines.join('\n');
+
+/** Loads alphaTex with alphaTab itself. Strings are numbered from the top line. */
+function load({ alphaTex }: ReadTab) {
+  const score = importer.ScoreLoader.loadAlphaTex(alphaTex);
+  const staff = score.tracks[0].staves[0];
+  const strings = staff.tuning.length;
+  const beats = staff.bars.map((bar) => bar.voices[0].beats);
+  return {
+    score,
+    tuning: staff.tuning,
+    notes: beats.flat().flatMap((beat) => beat.notes),
+    /** One text per bar: beats split by spaces, notes in a chord by +, written string:fret. */
+    bars: beats.map((bar) =>
+      bar
+        .map((beat) =>
+          beat.isRest
+            ? 'r'
+            : beat.notes
+                .map((note) => `${strings - note.string + 1}:${note.isDead ? 'x' : note.fret}`)
+                .sort()
+                .join('+'),
+        )
+        .join(' '),
+    ),
+    durations: beats.map((bar) => bar.map((beat) => `${beat.duration}${'.'.repeat(beat.dots)}`).join(' ')),
+    timeSignatures: score.masterBars.map((bar) => `${bar.timeSignatureNumerator}/${bar.timeSignatureDenominator}`),
+  };
+}
+
+const plain = tab(
+  'e|---------------|-0-------------|',
+  'B|-------------1-|---3-----------|',
+  'G|---------0-2---|-----2---------|',
+  'D|-----0-2-------|-------0-------|',
+  'A|-0-3-----------|---------------|',
+  'E|---------------|---------------|',
+);
+
+describe('strings, frets and bars', () => {
+  test('reads labelled strings', () => {
+    const result = read(plain);
+    const loaded = load(result);
+
+    expect(loaded.bars).toEqual(['5:0 5:3 4:0 4:2 3:0 3:2 2:1', '1:0 2:3 3:2 4:0']);
+    expect(loaded.tuning).toEqual([64, 59, 55, 50, 45, 40]);
+    expect(result).toMatchObject({ barCount: 2, noteCount: 11, issues: [] });
+  });
+
+  test('reads the same notes without labels', () => {
+    const unlabelled = plain.replace(/^./gm, '');
+    expect(load(read(unlabelled)).bars).toEqual(load(read(plain)).bars);
+    expect(load(read(unlabelled.replaceAll('|', '-'))).bars).toHaveLength(1);
+  });
+
+  test('reads two-digit frets and chords, also when a 9 sits under the 0 of a 10', () => {
+    const result = read(
+      tab(
+        'e|-10-12-0-|-10--|',
+        'B|-10----1-|--9--|',
+        'G|-11----0-|--9--|',
+        'D|-------2-|-----|',
+        'A|-------3-|-----|',
+        'E|---------|-12--|',
+      ),
+    );
+    expect(load(result).bars).toEqual(['1:10+2:10+3:11 1:12 1:0+2:1+3:0+4:2+5:3', '1:10+2:9+3:9+6:12']);
+    expect(result.issues).toEqual([]);
+  });
+
+  test('reads several systems with text between them', () => {
+    const result = read(tab('My tune', '', plain, '', '  Second part', plain, 'the end'));
+
+    expect(load(result).bars).toHaveLength(4);
+    expect(result.noteCount).toBe(22);
+    expect(result.issues.map(({ kind, line, column, text }) => ({ kind, line, column, text }))).toEqual([
+      { kind: 'text', line: 1, column: 1, text: 'My tune' },
+      { kind: 'text', line: 10, column: 3, text: 'Second part' },
+      { kind: 'text', line: 17, column: 1, text: 'the end' },
+    ]);
+  });
+
+  test('keeps empty bars and does not add bars for double bar lines', () => {
+    const line = (top: string) => tab(top, ...Array<string>(5).fill('|----||----|----||'));
+    expect(load(read(line('|-3--||----|-5--||'))).bars).toEqual(['1:3', 'r', '1:5']);
+  });
+
+  test('reads lines of different lengths', () => {
+    const result = read(
+      tab(
+        'e|-0---|-1---|-3---|',
+        'B|-----|',
+        'G|-----|-0---|',
+        'D|-----|-----|-----',
+        'A|-----|-----|-----|',
+        'E|-3---|-----|-----|',
+      ),
+    );
+    expect(load(result).bars).toEqual(['1:0+6:3', '1:1+3:0', '1:3']);
+    expect(result.issues).toEqual([]);
+  });
+
+  test('matches bars in order when one string is a character longer', () => {
+    const rest = ['|-----|-----|', '|-----|-----|', '|-----|-----|'];
+    expect(load(read(tab('|-10----|-5---|', '|-7---|-6---|', '|-----|-----|', ...rest))).bars).toEqual([
+      '1:10+2:7',
+      '1:5+2:6',
+    ]);
+  });
+
+  test('keeps a two-digit fret whole when it crosses the bar line of the other strings', () => {
+    const result = read(
+      tab('|----|----|', '|----|----|', '|----|----|', '|----|----|', '|----|----|', '|---12---5'),
+    );
+    expect(load(result).bars.join(' ')).toContain('6:12');
+    expect(result.noteCount).toBe(2);
+  });
+
+  test('reads a string line without a single dash', () => {
+    const empty = '|------|';
+    expect(load(read(tab('|5h7p5|', empty, empty, empty))).bars).toEqual(['1:5 1:7 1:5']);
+  });
+
+  test('reports a bar line that only one string has', () => {
+    const empty = '|---------|';
+    const result = read(tab('|-1--|-2--|', empty, empty, empty, empty, empty));
+    expect(load(result).bars).toEqual(['1:1 1:2']);
+    expect(result.issues).toMatchObject([{ kind: 'bar', line: 1, column: 6 }]);
+  });
+
+  test('reads tab characters and every kind of line ending', () => {
+    for (const ending of ['\r\n', '\r', '\n']) {
+      expect(load(read(plain.replaceAll('\n', ending))).bars).toEqual(load(read(plain)).bars);
+    }
+    const tabbed = read(tab('e\t|-3-?-|', 'B\t|--\t-|', 'G\t|-----|', 'D\t|-----|', 'A\t|-----|', 'E\t|-3---|'));
+    expect(load(tabbed).bars[0]).toMatch(/^1:3\+6:3/);
+    // The column is the one in the text as it was given.
+    expect(tabbed.issues).toMatchObject([{ kind: 'symbol', line: 1, column: 7, text: '?' }]);
+  });
+
+  test('leaves a divider and a chord row above a system out of the strings', () => {
+    for (const row of ['-------------------', 'D------A-----------']) {
+      const result = read(tab(row, plain));
+      expect(load(result).bars).toEqual(load(read(plain)).bars);
+      expect(result.issues).toMatchObject([{ kind: 'block', line: 1 }]);
+    }
+  });
+
+  test('splits systems that touch', () => {
+    expect(load(read(tab(plain, plain))).bars).toHaveLength(4);
+    expect(load(read(tab(plain, plain).replace(/^./gm, ''))).bars).toHaveLength(4);
+    const bass = tab('G|-2-|', 'D|---|', 'A|---|', 'E|---|');
+    expect(load(read(tab(bass, bass))).bars).toEqual(['1:2', '1:2']);
+  });
+
+  test('reports a block with another string count', () => {
+    const result = read(tab(plain, '', plain, '', 'G|-7-|', 'D|---|', 'A|---|', 'E|---|'));
+    expect(result.noteCount).toBe(22);
+    expect(result.issues.map(({ kind, line }) => [kind, line])).toEqual([15, 16, 17, 18].map((line) => ['block', line]));
+  });
+});
+
+describe('tunings', () => {
+  const system = (labels: string) =>
+    tab(...labels.split(' ').map((label, i) => `${label.padEnd(3)}|-${i}-|`));
+
+  test.each([
+    ['G D A E', 'G2 D2 A1 E1'],
+    ['A E C G', 'A4 E4 C4 G4'],
+    ['E B G D', 'E4 B3 G3 D3'],
+    ['G D A E B', 'G2 D2 A1 E1 B0'],
+    ['e B G D A D', 'E4 B3 G3 D3 A2 D2'],
+    ['d A F# D A D', 'D4 A3 F#3 D3 A2 D2'],
+    ['Eb Bb Gb Db Ab Eb', 'Eb4 Bb3 Gb3 Db3 Ab2 Eb2'],
+    ['E4 B3 G3 D3 A2 C2', 'E4 B3 G3 D3 A2 C2'],
+    ['Cb Cb G D A B#', 'Cb4 Cb4 G3 D3 A2 B#1'],
+    ['e B G D A E B', 'E4 B3 G3 D3 A2 E2 B1'],
+    ['e B G D A E B F#', 'E4 B3 G3 D3 A2 E2 B1 F#1'],
+  ])('%s', (labels, tuning) => {
+    const result = read(system(labels));
+    const loaded = load(result);
+    expect(result.tuning.join(' ')).toBe(tuning);
+    expect(loaded.tuning).toEqual(tuning.split(' ').map((name) => openString(name)));
+    expect(loaded.bars).toEqual([result.tuning.map((_, i) => `${i + 1}:${i}`).join('+')]);
+  });
+
+  test.each([4, 5, 6, 7, 8])('%i strings without labels', (strings) => {
+    const result = read(tab(...Array<string>(strings).fill('|-2-|')));
+    expect(load(result).tuning).toHaveLength(strings);
+    expect(result.noteCount).toBe(strings);
+  });
+
+  test('turns a tab with the lowest string on top the right way up', () => {
+    const result = read(system('E A D G B e'));
+    expect(result.tuning).toEqual(['E4', 'B3', 'G3', 'D3', 'A2', 'E2']);
+    expect(load(result).bars).toEqual(['1:5+2:4+3:3+4:2+5:1+6:0']);
+  });
+
+  test('reports labels that change later in the tab', () => {
+    const result = read(tab(system('e B G D A E'), '', system('e B G D A D')));
+    expect(result.issues).toMatchObject([{ kind: 'tuning', line: 13, column: 1, text: 'D' }]);
+  });
+});
+
+describe('lengths', () => {
+  const line = (top: string) => tab(top, ...Array<string>(5).fill(`|${'-'.repeat(top.length - 2)}|`));
+
+  test.each([
+    ['|-0-1-2-3-4-5-6-7-|', '8 8 8 8 8 8 8 8', '4/4'],
+    ['|--0--1--2--3--|', '4 4 4 4', '4/4'],
+    ['|-0-1-2-|', '4 4 4', '3/4'],
+    ['|-5-------|', '1', '4/4'],
+    ['|-9-10-12-9-|', '4 4 4 4', '4/4'],
+    ['|-9---10--12--9---|', '4 4 4 4', '4/4'],
+    ['|-0---1-2-3---4-5-|', '4 8 8 4 8 8', '4/4'],
+    ['|-0-----1-2---3---|', '4. 8 4 4', '4/4'],
+    ['|---------0-1-2-3-|', '2 8 8 8 8', '4/4'],
+    ['|-0-1-2-3-4-|', '4 4 4 4 4', '5/4'],
+  ])('%s', (top, durations, timeSignature) => {
+    const loaded = load(read(line(top)));
+    expect(loaded.durations).toEqual([durations]);
+    expect(loaded.timeSignatures).toEqual([timeSignature]);
+  });
+
+  test('fills every bar exactly', () => {
+    const random = seededRandom(7);
+    for (let n = 0; n < 200; n++) {
+      const cells = Array.from({ length: 40 }, () => (random() < 0.3 ? String(Math.floor(random() * 10)) : '-'));
+      const { score } = load(read(line(`|-1${cells.join('')}|`)));
+      for (const bar of score.tracks[0].staves[0].bars) {
+        expect(bar.calculateDuration()).toBe(bar.masterBar.calculateDuration(false));
+      }
+    }
+  });
+
+  test('splits a very long bar and says so', () => {
+    const result = read(line(`|${'-1-2-3-4'.repeat(10)}-|`));
+    expect(load(result).bars.map((bar) => bar.split(' ').length)).toEqual([16, 16, 8]);
+    expect(result.issues).toMatchObject([{ kind: 'bar', line: 1 }]);
+  });
+});
+
+describe('technique marks', () => {
+  const read1 = (top: string) => {
+    const result = read(tab(`e|${top}|`, ...['B', 'G', 'D', 'A', 'E'].map((label) => `${label}|${top.replace(/[^|]/g, '-')}|`)));
+    return { ...result, ...load(result) };
+  };
+  const marks = (issues: ReadTab['issues']) => issues.map(({ kind, column, text }) => [kind, column, text]);
+
+  test('hammer-ons and pull-offs', () => {
+    const { bars, notes, issues } = read1('-5h7p5---5-|-h-7--');
+    expect(bars).toEqual(['1:5 1:7 1:5 1:5', '1:7']);
+    expect(notes.map((note) => note.isHammerPullOrigin)).toEqual([true, true, false, true, false]);
+    expect(notes[0].hammerPullDestination).toBe(notes[1]);
+    expect(issues).toEqual([]);
+  });
+
+  test('slides between notes, into a note and out of a note', () => {
+    const { SlideInType, SlideOutType } = model;
+    const { notes, issues } = read1('-5/7\\5--/9--\\4---|-3/--|-3\\--|');
+    expect(notes.map(({ fret, slideInType, slideOutType }) => [fret, slideInType, slideOutType])).toEqual([
+      [5, SlideInType.None, SlideOutType.Legato],
+      [7, SlideInType.None, SlideOutType.Legato],
+      [5, SlideInType.None, SlideOutType.None],
+      [9, SlideInType.IntoFromBelow, SlideOutType.None],
+      [4, SlideInType.IntoFromAbove, SlideOutType.None],
+      [3, SlideInType.None, SlideOutType.OutUp],
+      [3, SlideInType.None, SlideOutType.OutDown],
+    ]);
+    expect(issues).toEqual([]);
+  });
+
+  test('bends and releases', () => {
+    const { bars, notes, issues } = read1('-7b9--7b--7b(8)--7b9r7--7br--7b9--r7--');
+    expect(bars).toEqual(['1:7 1:7 1:7 1:7 1:7 1:7']);
+    // Quarter tones: a whole step is 4. alphaTab adds a hold point to a bend with a release.
+    expect(notes.map((note) => note.bendPoints?.map(({ value }) => value))).toEqual([
+      [0, 4],
+      [0, 4],
+      [0, 2],
+      [0, 4, 4, 0],
+      [0, 4, 4, 0],
+      [0, 4, 4, 0],
+    ]);
+    expect(issues).toEqual([]);
+  });
+
+  test('keeps the number after a bend that cannot be right', () => {
+    const { bars, issues } = read1('-7b5---');
+    expect(bars).toEqual(['1:7 1:5']);
+    expect(marks(issues)).toEqual([['mark', 5, 'b5']]);
+  });
+
+  test('vibrato and dead notes', () => {
+    const { bars, notes, issues } = read1('-7~~~--x-X-5--~~-');
+    expect(bars).toEqual(['1:7 1:x 1:x 1:5']);
+    expect(notes.map((note) => note.vibrato !== model.VibratoType.None)).toEqual([true, false, false, true]);
+    expect(issues).toEqual([]);
+  });
+
+  test('reports every mark that has nothing to belong to', () => {
+    const { bars, issues } = read1('-h-r-b-~-/-5h-');
+    expect(bars).toEqual(['r r 1:5']);
+    expect(marks(issues)).toEqual([
+      ['mark', 4, 'h'],
+      ['mark', 6, 'r'],
+      ['mark', 8, 'b'],
+      ['mark', 10, '~'],
+      ['mark', 12, '/'],
+      ['mark', 15, 'h'],
+    ]);
+  });
+
+  test('reports a hammer-on whose target is too many bars away', () => {
+    const { notes, issues } = read1('-5h-|----|----|----|-7--');
+    expect(notes[0].isHammerPullOrigin).toBe(false);
+    expect(marks(issues)).toEqual([['mark', 5, 'h']]);
+  });
+
+  test('reports unclear frets and unknown signs without losing the notes beside them', () => {
+    const { bars, issues } = read1('-(5)--<12>--57--123--05--t7*-');
+    expect(bars).toEqual(['1:5 1:12 1:7']);
+    expect(marks(issues)).toEqual([
+      ['symbol', 4, '('],
+      ['symbol', 6, ')'],
+      ['symbol', 9, '<'],
+      ['symbol', 12, '>'],
+      ['fret', 15, '57'],
+      ['fret', 19, '123'],
+      ['fret', 24, '05'],
+      ['symbol', 28, 't'],
+      ['symbol', 30, '*'],
+    ]);
+  });
+
+  test('reports text after a string line', () => {
+    const result = read(plain.replace('|\nB', '|  x2 let ring\nB'));
+    expect(result.noteCount).toBe(11);
+    expect(result.issues).toMatchObject([{ kind: 'text', line: 1, column: 37, text: 'x2 let ring' }]);
+  });
+});
+
+describe('input without a readable tab', () => {
+  test.each(['', '\n\n', 'Hello there\nthis is a song', 'Am  F  C  G', '- one\n- two\n- three\n- four'])(
+    'gives a result for %j',
+    (text) => {
+      expect(readTextTab(text).status).toBe('no-tab');
+    },
+  );
+
+  test('says where the string lines are that do not make a tab', () => {
+    const result = readTextTab(tab('e|-0-|', 'B|-1-|', 'G|-0-|'));
+    expect(result).toMatchObject({ status: 'no-tab', issues: [{ line: 1 }, { line: 2 }, { line: 3 }] });
+  });
+
+  test('treats strings without a single note as no tab', () => {
+    expect(readTextTab(tab(...Array<string>(6).fill('|-----|'))).status).toBe('no-tab');
+  });
+
+  test('refuses text over the size limit', () => {
+    expect(readTextTab('-'.repeat(maxTextTabLength + 1))).toEqual({ status: 'too-long', maxLength: maxTextTabLength });
+  });
+});
+
+describe('hostile input', () => {
+  const fill = (piece: string) => piece.repeat(Math.ceil(maxTextTabLength / piece.length)).slice(0, maxTextTabLength);
+  const sixLines = (piece: string) => {
+    const width = Math.floor(maxTextTabLength / 6) - 2;
+    return Array<string>(6).fill(`|${piece.repeat(Math.ceil(width / piece.length)).slice(0, width)}`).join('\n');
+  };
+
+  // A quadratic pass over this much text takes minutes, so the limit can be generous.
+  test.each([
+    ['one long line of dashes', fill('-')],
+    ['spaces', fill(' ')],
+    ['spaces inside a string', `|-${fill(' ').slice(3)}x`],
+    ['tab characters', fill('\t')],
+    ['line breaks', fill('\r\n')],
+    ['digits', `|-${sixLines('9').replaceAll('\n|', '\n|-').slice(1, -20)}`],
+    ['bar lines', sixLines('-|')],
+    ['digits crossed by bar lines', tab(...Array<string>(4).fill(fill('-|').slice(0, 40_000)), `|-${'1'.repeat(39_000)}`)],
+    ['bends', sixLines('-5b')],
+    ['open marks', sixLines('-h/\\~r(')],
+    ['notes with tab characters', sixLines('-5\t')],
+    ['short string lines', fill('|-1\n')],
+    ['labels', fill('E')],
+    ['a whole song', fill(`${plain}\n\n`)],
+  ])('reads the largest input in linear time: %s', (_, text) => {
+    const start = performance.now();
+    const result = readTextTab(text);
+    expect(result.status).not.toBe('too-long');
+    expect(performance.now() - start).toBeLessThan(3000);
+  }, 60_000);
+
+  test('never puts input text in the alphaTex', () => {
+    const empty = '|----------------------|';
+    const result = read(tab('\\title "x"', '|-3--{v}--\\track "x"----|', empty, empty, empty, empty, empty));
+    expect(result.alphaTex).not.toMatch(/track|title|"|\{v/);
+    expect(load(result).score.title).toBe('');
+    expect(load(result).notes).toHaveLength(result.noteCount);
+  });
+
+  test('writes alphaTex that alphaTab loads, with every note, for random string lines', () => {
+    const random = seededRandom(17);
+    const signs = '-----||0123456789hpbr/\\~xX()<>:*? \t';
+    for (let n = 0; n < 400; n++) {
+      const lines = Array.from({ length: 4 + (n % 5) }, () => {
+        const width = 5 + Math.floor(random() * 60);
+        return `|---${Array.from({ length: width }, () => signs[Math.floor(random() * signs.length)]).join('')}-1-|`;
+      });
+      const result = readTextTab(tab(...lines));
+      if (result.status !== 'ok') continue;
+      const loaded = load(result);
+      expect(loaded.notes).toHaveLength(result.noteCount);
+      expect(loaded.bars).toHaveLength(result.barCount);
+    }
+  });
+
+  test('writes or reports every digit and dead note in random string lines', () => {
+    const random = seededRandom(31);
+    // Without bends, whose target number is part of the bend.
+    const signs = '-----||0123456789hp/\\~xX()<>:*? \t';
+    let checked = 0;
+    for (let n = 0; n < 400; n++) {
+      const lines = Array.from({ length: 6 }, () => {
+        const width = 5 + Math.floor(random() * 60);
+        return `|---${Array.from({ length: width }, () => signs[Math.floor(random() * signs.length)]).join('')}-1-|`;
+      });
+      const result = readTextTab(tab(...lines));
+      if (result.status !== 'ok') continue;
+      checked++;
+      const written = load(result).notes.map((note) => (note.isDead ? 'x' : note.fret));
+      const reported = result.issues.map(({ text }) => text);
+      const count = (text: string) => text.replace(/[^\dx]/gi, '').length;
+      expect(count(written.join() + reported.join())).toBe(count(lines.join()));
+    }
+    expect(checked).toBeGreaterThan(300);
+  });
+
+  test('accounts for every number in plain random tabs', () => {
+    const random = seededRandom(23);
+    for (let n = 0; n < 200; n++) {
+      // Grid cells of three characters, a bar line every eight cells.
+      const strings = Array.from({ length: 6 }, () =>
+        Array.from({ length: 32 }, () => (random() < 0.25 ? Math.floor(random() * 25) : null)),
+      );
+      strings[0][0] = 7;
+      const text = strings.map(
+        (cells) => `|${cells.map((fret, i) => `${String(fret ?? '').padEnd(3, '-')}${i % 8 === 7 ? '|' : ''}`).join('')}`,
+      );
+      const expected = [0, 8, 16, 24].map((start) =>
+        Array.from({ length: 8 }, (_, i) =>
+          strings.flatMap((cells, s) => (cells[start + i] === null ? [] : [`${s + 1}:${cells[start + i]}`])).join('+'),
+        )
+          .filter(Boolean)
+          .join(' '),
+      );
+      const result = read(tab(...text));
+      expect(load(result).bars.map((bar) => bar.replace(/^(r ?)+/, ''))).toEqual(expected);
+      expect(result.issues).toEqual([]);
+    }
+  });
+});
+
+/** MIDI pitch of a name such as F#1, worked out apart from the reader. */
+function openString(name: string): number {
+  const natural = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[name[0]] ?? NaN;
+  const accidental = name.includes('#') ? 1 : name.includes('b') ? -1 : 0;
+  return 12 * (Number(name.at(-1)) + 1) + natural + accidental;
+}
+
+function seededRandom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 48271) % 2147483647;
+    return state / 2147483647;
+  };
+}
