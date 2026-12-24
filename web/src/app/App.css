@@ -1,62 +1,154 @@
-:root {
-  color-scheme: dark;
-  font-family: system-ui, sans-serif;
-  background: #1b1f24;
-  color: #e6edf3;
-}
+/*
+ * Where things sit on each screen. The look itself (colours, lettering, the
+ * faceplate, glass and keys) is in ../look; nothing here sets a colour or a
+ * typeface.
+ */
 
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-}
-
-.layout {
-  display: grid;
-  grid-template-columns: 300px 1fr;
-  grid-template-rows: 1fr auto;
-  min-height: 100dvh;
-}
-
-.sidebar {
-  grid-row: 1 / 3;
-  padding: 16px;
-  border-right: 1px solid #30363d;
-  background: #161a1f;
-}
-
+/* The name of the app, engraved on the plate. */
 .brand {
-  margin: 0 0 16px;
-  font-size: 1.5rem;
-  color: #e0a526;
+  margin: 0;
+  font-size: var(--type-brand);
+  font-weight: 400;
+  line-height: 1.2;
 }
 
+.brand a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.brand a:hover {
+  text-decoration: underline;
+}
+
+/* ---- One small plate in the middle: sign-in, loading, failed and not-found. */
+.centered {
+  display: grid;
+  place-items: center;
+  min-height: calc(100dvh - 2 * var(--cabinet-margin));
+}
+
+.narrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap);
+  width: min(100%, var(--narrow-plate));
+  padding-block: var(--narrow-plate-pad);
+  text-align: center;
+}
+
+.narrow .brand {
+  font-size: var(--type-brand-large);
+}
+
+.narrow .glass,
+.narrow .server-notice {
+  align-self: stretch;
+}
+
+/* ---- The signed-in frame: library on the left, the tab on the right. */
+.frame {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 2 * var(--cabinet-margin));
+}
+
+.frame > .server-notice > .glass {
+  margin-bottom: var(--gap);
+}
+
+/* Stacked by default, which is what a phone gets: library above the tab. */
+.columns {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.sidebar,
+.stage,
 .tab-view {
-  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-width: 0;
+}
+
+.stage,
+.tab-view,
+.tab-view > .glass {
+  flex: 1;
+}
+
+.sidebar-body,
+.tab-view > .glass {
+  min-height: var(--window-min);
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-small);
+}
+
+.account-email {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.account [role='alert'] {
+  flex-basis: 100%;
 }
 
 .transport {
-  padding: 12px 24px;
-  border-top: 1px solid #30363d;
-  background: #161a1f;
+  display: flex;
+  align-items: center;
+  min-height: var(--key-height);
 }
 
-.placeholder {
-  margin: 0;
-  color: #8b949e;
-}
-
-@media (max-width: 640px) {
-  .layout {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr auto;
+/*
+ * Wider than a phone: the frame fills the screen and the two columns share
+ * three rows (name, window, controls), so the library window and the tab
+ * window end on the same line.
+ */
+@media (min-width: 641px) {
+  .frame {
+    height: calc(100dvh - 2 * var(--cabinet-margin));
   }
 
-  .sidebar {
-    grid-row: auto;
-    border-right: 0;
-    border-bottom: 1px solid #30363d;
+  .columns {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: var(--sidebar) minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .sidebar,
+  .stage {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: 1 / -1;
+    min-height: 0;
+  }
+
+  .sidebar-body,
+  .tab-view > .glass {
+    min-height: 0;
+  }
+
+  .tab-view {
+    grid-row: 1 / span 2;
+    min-height: 0;
+  }
+
+  .tab-view:only-child {
+    grid-row: 1 / -1;
+  }
+
+  .transport {
+    grid-row: 3;
   }
 }

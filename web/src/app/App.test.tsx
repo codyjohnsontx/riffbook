@@ -1,11 +1,168 @@
-import { render, screen } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { GIVE_UP_AFTER_MS, RETRY_EVERY_MS, SLOW_AFTER_MS } from './api.ts';
 import { App } from './App.tsx';
 
-test('renders the Riffbook frame', () => {
-  render(<App />);
+// The API is mocked at fetch. Each test says how it answers, by path.
+type Answer = () => Response | Promise<Response>;
+let answers: Record<string, Answer>;
+const fetchMock = vi.fn<typeof fetch>(async (input) => answers[String(input)]());
 
+const signedIn: Answer = () =>
+  new Response(JSON.stringify({ email: 'player@example.com' }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+const status = (code: number): Answer => () => new Response(null, { status: code });
+
+function renderAt(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  answers = {};
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  fetchMock.mockClear();
+});
+
+test('a signed-out visitor is sent to the sign-in screen', async () => {
+  answers['/api/me'] = status(401);
+  renderAt('/');
+
+  const link = await screen.findByRole('link', { name: 'Sign in with Google' });
+  expect(link.getAttribute('href')).toBe('/api/auth/login');
+  expect(screen.queryByRole('complementary', { name: 'Library' })).toBeNull();
+  expect(screen.queryByText('Riffbook is not open for sign-up yet.')).toBeNull();
+});
+
+test('the sign-in screen tells a refused account that sign-up is closed', async () => {
+  answers['/api/me'] = status(401);
+  renderAt('/sign-in?error=not-allowed');
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Riffbook is not open for sign-up yet.');
+  expect(screen.getByRole('link', { name: 'Sign in with Google' })).toBeDefined();
+});
+
+test('a signed-in user gets the layout frame with no tab open', async () => {
+  answers['/api/me'] = signedIn;
+  renderAt('/');
+
+  expect(await screen.findByRole('complementary', { name: 'Library' })).toBeDefined();
   expect(screen.getByRole('heading', { name: 'Riffbook' })).toBeDefined();
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+  expect(screen.getByText('player@example.com')).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Sign out' })).toBeDefined();
+  expect(screen.queryByLabelText('Transport')).toBeNull();
+});
+
+test('the tab route shows the tab screen, and the Riffbook link closes the tab', async () => {
+  answers['/api/me'] = signedIn;
+  renderAt('/tabs/5f0c');
+
+  expect(await screen.findByLabelText('Transport')).toBeDefined();
   expect(screen.getByRole('complementary', { name: 'Library' })).toBeDefined();
-  expect(screen.getByRole('main')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+});
+
+test('a signed-in user who opens the sign-in screen is sent to the library', async () => {
+  answers['/api/me'] = signedIn;
+  renderAt('/sign-in');
+
+  expect(await screen.findByRole('complementary', { name: 'Library' })).toBeDefined();
+  expect(screen.queryByRole('link', { name: 'Sign in with Google' })).toBeNull();
+});
+
+test('an unknown address shows the not-found screen', async () => {
+  answers['/api/me'] = signedIn;
+  renderAt('/nowhere');
+
+  expect(await screen.findByText('This page does not exist.')).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Go to the library' }).getAttribute('href')).toBe('/');
+});
+
+test('a slow answer shows "Waking the server" until the session arrives', async () => {
+  vi.useFakeTimers();
+  let answer!: (response: Response) => void;
+  answers['/api/me'] = () => new Promise((resolve) => (answer = resolve));
+  renderAt('/');
+
+  await act(() => vi.advanceTimersByTimeAsync(SLOW_AFTER_MS - 1));
+  expect(screen.getByRole('status').textContent).toBe('');
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByRole('status').textContent).toBe('Waking the server. This can take about a minute.');
+
+  await act(async () => answer(await signedIn()));
+  expect(screen.getByRole('complementary', { name: 'Library' })).toBeDefined();
+  expect(screen.getByRole('status').textContent).toBe('');
+});
+
+test('the session is asked for again while the server is not ready', async () => {
+  vi.useFakeTimers();
+  answers['/api/me'] = status(503);
+  renderAt('/');
+
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByRole('status').textContent).toMatch(/^Waking the server/);
+
+  answers['/api/me'] = signedIn;
+  await act(() => vi.advanceTimersByTimeAsync(RETRY_EVERY_MS));
+  expect(screen.getByRole('complementary', { name: 'Library' })).toBeDefined();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('a server that never wakes leaves a Try again button that reloads the session', async () => {
+  vi.useFakeTimers();
+  answers['/api/me'] = status(503);
+  renderAt('/');
+
+  await act(() => vi.advanceTimersByTimeAsync(GIVE_UP_AFTER_MS));
+  expect(screen.getByRole('alert').textContent).toBe('Riffbook could not load your account.');
+
+  answers['/api/me'] = signedIn;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByRole('complementary', { name: 'Library' })).toBeDefined();
+});
+
+test('an answer that is not a user counts as a failed load, not a session', async () => {
+  answers['/api/me'] = () => new Response('<!doctype html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+  renderAt('/');
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Riffbook could not load your account.');
+});
+
+test('Sign out posts to the API with the CSRF header and returns to the sign-in screen', async () => {
+  answers['/api/me'] = signedIn;
+  answers['/api/auth/logout'] = status(204);
+  renderAt('/');
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+  expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeDefined();
+  const [, init] = fetchMock.mock.calls.find(([input]) => input === '/api/auth/logout')!;
+  expect(init?.method).toBe('POST');
+  expect(new Headers(init?.headers).get('X-Riffbook')).toBe('1');
+});
+
+test('a failed sign-out keeps the session and says so', async () => {
+  answers['/api/me'] = signedIn;
+  answers['/api/auth/logout'] = () => Promise.reject(new TypeError('Failed to fetch'));
+  renderAt('/');
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+
+  expect((await screen.findByRole('alert')).textContent).toBe('Could not sign out. Try again.');
+  expect(screen.getByText('player@example.com')).toBeDefined();
 });

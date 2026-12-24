@@ -1,0 +1,8 @@
+/* Layout for the pieces page only (pieces.html, not part of the build). */
+.pieces-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--gap);
+}
