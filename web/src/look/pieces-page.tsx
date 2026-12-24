@@ -3,10 +3,12 @@
 import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Faceplate } from './Faceplate.tsx';
+import { Field } from './Field.tsx';
 import { GlassDisplay } from './GlassDisplay.tsx';
 import { Knob } from './Knob.tsx';
 import { LitButton } from './LitButton.tsx';
 import { Selector } from './Selector.tsx';
+import { SoftKey } from './SoftKey.tsx';
 import './tokens.css';
 import './look.css';
 import '../app/App.css';
@@ -17,6 +19,7 @@ function Pieces() {
   const [presses, setPresses] = useState(0);
   const [speed, setSpeed] = useState(80);
   const [track, setTrack] = useState('guitar');
+  const [typed, setTyped] = useState('');
 
   return (
     <main className="centered">
@@ -25,7 +28,17 @@ function Pieces() {
         <GlassDisplay status="Glass display">
           <p>Notes are {notes ? 'on' : 'off'}.</p>
           <p className="quiet">The plain key was pressed {presses} times.</p>
+          <div className="pieces-row">
+            <SoftKey onClick={() => setPresses(presses + 1)}>Soft key</SoftKey>
+            <SoftKey label="More" onClick={() => setPresses(presses + 1)}>
+              <span className="more-dots" aria-hidden="true" />
+            </SoftKey>
+            <SoftKey disabled onClick={() => {}}>
+              Off
+            </SoftKey>
+          </div>
         </GlassDisplay>
+        <Field label="Field" placeholder="Field" value={typed} onChange={setTyped} />
         <div className="pieces-row">
           <LitButton pressed={notes} onClick={() => setNotes(!notes)}>
             Notes
@@ -33,7 +46,7 @@ function Pieces() {
           <LitButton onClick={() => setPresses(presses + 1)}>Plain key</LitButton>
           <LitButton href="/pieces.html">Link key</LitButton>
           <LitButton disabled onClick={() => {}}>
-            Off key
+            Off
           </LitButton>
         </div>
         <div className="pieces-row">

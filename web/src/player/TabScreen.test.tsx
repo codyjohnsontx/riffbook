@@ -43,6 +43,7 @@ const file = (bytes: Uint8Array<ArrayBuffer>, format: string): Answer => () =>
   new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'X-Tab-Format': format } });
 const text = (alphaTex: string) => new TextEncoder().encode(alphaTex);
 
+// A tab with every field of the API's reply, as both the library list and GET /api/tabs/{id} send it.
 const porchTab = {
   id: '0198c1f2-7a10-7c3e-9d55-2f6f8f1f2a01',
   title: 'Porch Steps',
@@ -50,6 +51,11 @@ const porchTab = {
   instruments: 'Guitar, Bass, Piano',
   tunings: 'Standard',
   sourceFormat: 'alphatex',
+  isDraft: false,
+  derivedFromTabId: null,
+  createdAtUtc: '2026-12-01T10:00:00.123456Z',
+  updatedAtUtc: '2026-12-01T10:00:00.123456Z',
+  lastPlayedAtUtc: null,
 };
 
 function openTab() {
@@ -83,7 +89,8 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(() => {
-  answers = { '/api/me': json({ email: 'player@example.com' }) };
+  // The frame also loads the library, which is empty unless a test fills it.
+  answers = { '/api/me': json({ email: 'player@example.com' }), '/api/tabs': json([]) };
   vi.stubGlobal('fetch', fetchMock);
   // The stand-in reports its first drawing a moment after it is made, as alphaTab does.
   createSheet.mockImplementation((...args: unknown[]) => {
@@ -101,7 +108,7 @@ afterEach(() => {
 test('opening a tab loads it from the API and shows its name, its first bar and both displays', async () => {
   await openPorchSteps();
 
-  expect(fetchMock.mock.calls.map(([input]) => input)).toEqual(['/api/me', TAB, CONTENT]);
+  expect(fetchMock.mock.calls.map(([input]) => String(input)).filter((path) => path.startsWith(TAB))).toEqual([TAB, CONTENT]);
   expect(screen.getByText('Riffbook fixtures')).toBeDefined();
   expect(screen.getByText('Guitar, Bass, Piano / Standard')).toBeDefined();
   expect(screen.getByText('Bar 1 of 8')).toBeDefined();
@@ -129,14 +136,39 @@ test('opening a tab loads it from the API and shows its name, its first bar and 
 test('nothing that plays or does nothing is shown', async () => {
   await openPorchSteps();
 
-  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
-    'Sign out',
+  const tabScreen = within(screen.getByRole('main'));
+  expect(tabScreen.getAllByRole('button').map((button) => button.textContent)).toEqual([
     'Prev bar',
     'Next bar',
     'Notes',
     'Sheet',
   ]);
-  expect(screen.queryByRole('slider')).toBeNull();
+  expect(tabScreen.queryByRole('slider')).toBeNull();
+});
+
+test('a row of the library opens its tab, and the Library key closes it again', async () => {
+  answers['/api/tabs'] = json([porchTab]);
+  answers[TAB] = json(porchTab);
+  answers[CONTENT] = file(text(porchSteps), 'alphatex');
+  render(
+    <MemoryRouter initialEntries={['/']}>
+      <App />
+    </MemoryRouter>,
+  );
+
+  const row = await screen.findByRole('link', { name: 'Porch Steps' });
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+  expect(createSheet).not.toHaveBeenCalled();
+
+  fireEvent.click(row);
+  expect(await screen.findByRole('heading', { name: 'Porch Steps' })).toBeDefined();
+  expect(screen.getByText('Bar 1 of 8')).toBeDefined();
+  expect(row.getAttribute('aria-current')).toBe('page');
+
+  // On a phone this key is the way back from the tab to the library.
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Back' })).getByRole('link', { name: 'Library' }));
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+  expect(screen.getByRole('link', { name: 'Porch Steps' }).getAttribute('aria-current')).toBeNull();
 });
 
 test('the bar keys step through the bars and stop at both ends', async () => {

@@ -244,3 +244,45 @@ test('a tab file is waited for while the server wakes', async () => {
   await expect(answer).resolves.toEqual({ bytes: new Uint8Array([9]), format: 'gp' });
   expect(fetchMock).toHaveBeenCalledTimes(2);
 });
+
+test('an error status carries the reason the API gave', async () => {
+  fetchMock.mockResolvedValue(
+    new Response(JSON.stringify({ status: 400, detail: 'The title cannot be empty.' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/problem+json' },
+    }),
+  );
+
+  const error = await api('/api/tabs/1', { method: 'PATCH', body: { title: ' ' } }).catch((e: unknown) => e);
+
+  expect((error as ApiError).status).toBe(400);
+  expect((error as ApiError).detail).toBe('The title cannot be empty.');
+});
+
+test('an error status without a reason has no detail', async () => {
+  fetchMock.mockResolvedValue(new Response('<html>', { status: 500, headers: { 'Content-Type': 'text/html' } }));
+
+  const error = await api('/api/tabs').catch((e: unknown) => e);
+
+  expect((error as ApiError).status).toBe(500);
+  expect((error as ApiError).detail).toBeUndefined();
+});
+
+test('a request with its own limit runs past the usual one, without marking the server as waking', async () => {
+  let signal!: AbortSignal;
+  fetchMock.mockImplementation(
+    (_input, init) =>
+      new Promise((_resolve, reject) => {
+        signal = init!.signal!;
+        signal.addEventListener('abort', () => reject(signal.reason));
+      }),
+  );
+
+  const outcome = api('/api/tabs', { method: 'POST', giveUpAfterMs: 300_000 }).catch((e: unknown) => e);
+  await vi.advanceTimersByTimeAsync(299_999);
+  expect(signal.aborted).toBe(false);
+  expect(isServerWaking()).toBe(false);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await outcome).toBeInstanceOf(ServerUnreachableError);
+});

@@ -1,0 +1,191 @@
+/*
+ * Where the library's parts sit: the controls on the faceplate and the list
+ * in its window. Colours and lettering come from ../look/tokens.css.
+ */
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 0;
+}
+
+/* Search and Import side by side, then the four instrument keys two by two. */
+.library-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--gap-small);
+  align-items: center;
+}
+
+.library-controls .field {
+  width: calc(100% - 2 * var(--field-rim));
+}
+
+.instrument-filter {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-column: 1 / -1;
+  gap: var(--gap-small);
+}
+
+.library-list {
+  flex: 1;
+  min-height: var(--window-min);
+}
+
+/* The rows run to the edges of the window, so the lit row is a full bar. */
+.library-list > .glass-body {
+  padding: 0;
+}
+
+.library-list > .glass-body > p,
+.library-note {
+  padding: var(--glass-pad);
+}
+
+.library-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap-small);
+}
+
+/* ---- The list. */
+.tab-list,
+.import-outcomes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tab-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--row-gap) var(--gap-small);
+  align-items: end;
+  padding: var(--row-pad) var(--glass-pad-side);
+  border-bottom: 1px solid var(--glass-rule);
+}
+
+/* The title, on up to two lines. The whole row opens the tab, not only the words. */
+.tab-link {
+  display: -webkit-box;
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: inherit;
+  text-decoration: none;
+  text-shadow: var(--lamp-glow);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.tab-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.tab-link:hover {
+  text-decoration: underline;
+}
+
+.tab-facts {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tab-facts > span {
+  display: block;
+}
+
+.glass .tab-draft {
+  color: var(--lamp);
+}
+
+/* Above the row-wide link, so it can be pressed. */
+.tab-row > .soft-key {
+  position: relative;
+}
+
+/* The open tab's row is lit like a key that is on. */
+.tab-row.is-open {
+  background: var(--lit);
+  color: var(--lit-legend);
+}
+
+.tab-row.is-open .tab-link {
+  text-shadow: none;
+}
+
+.tab-row.is-open .quiet,
+.tab-row.is-open .tab-draft,
+.tab-row.is-open .soft-key {
+  border-color: currentColor;
+  color: inherit;
+  text-shadow: none;
+}
+
+.tab-row.is-open :focus-visible {
+  outline-color: var(--lit-legend);
+}
+
+/* ---- A row being renamed, or asking before it deletes. */
+.tab-form {
+  display: flex;
+  flex-direction: column;
+  grid-column: 1 / -1;
+  gap: var(--gap-small);
+}
+
+.tab-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-small);
+}
+
+/* ---- What Import is doing, and how each file went. */
+.import-report {
+  flex: none;
+  max-height: 45%;
+}
+
+/* A long report scrolls above the Close key, which stays in view. */
+.import-report > .glass-body {
+  overflow: hidden;
+}
+
+.import-report > .glass-body,
+.import-outcomes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-small);
+}
+
+.import-progress {
+  overflow-wrap: anywhere;
+}
+
+.import-outcomes {
+  min-height: 0;
+  overflow: auto;
+}
+
+.import-report .soft-key {
+  align-self: flex-start;
+}
+
+.import-outcomes li {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+/* Wider than a phone: the list scrolls inside its window. */
+@media (min-width: 641px) {
+  .library-list {
+    min-height: 0;
+  }
+}

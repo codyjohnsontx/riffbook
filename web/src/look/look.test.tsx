@@ -3,10 +3,12 @@ import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { expect, test, vi } from 'vitest';
 import { Faceplate } from './Faceplate.tsx';
+import { Field } from './Field.tsx';
 import { GlassDisplay } from './GlassDisplay.tsx';
 import { Knob } from './Knob.tsx';
 import { LitButton } from './LitButton.tsx';
 import { Selector } from './Selector.tsx';
+import { SoftKey } from './SoftKey.tsx';
 
 function SpeedKnob({ start }: { start: number }) {
   const [speed, setSpeed] = useState(start);
@@ -85,20 +87,6 @@ test('a toggle key says whether it is on', () => {
   expect(screen.getByRole('button', { name: 'Notes', pressed: false })).toBeDefined();
 });
 
-test('a disabled key cannot be pressed', () => {
-  const onClick = vi.fn();
-  render(
-    <LitButton disabled onClick={onClick}>
-      Prev bar
-    </LitButton>,
-  );
-
-  const key = screen.getByRole('button', { name: 'Prev bar' }) as HTMLButtonElement;
-  expect(key.disabled).toBe(true);
-  fireEvent.click(key);
-  expect(onClick).not.toHaveBeenCalled();
-});
-
 test('a selector is a named list that shows its choice and reports a new one', () => {
   const onChange = vi.fn();
   const options = [
@@ -147,4 +135,70 @@ test('the screws of a faceplate add nothing for a screen reader', () => {
 
   const shown = [...container.querySelectorAll('*')].filter((el) => !el.closest('[aria-hidden="true"]'));
   expect(shown.map((el) => el.textContent)).toEqual(['Riffbook', 'Riffbook']);
+});
+
+test('a disabled key cannot be pressed', () => {
+  const onClick = vi.fn();
+  render(
+    <LitButton disabled onClick={onClick}>
+      Import
+    </LitButton>,
+  );
+
+  const key = screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement;
+  fireEvent.click(key);
+
+  expect(key.disabled).toBe(true);
+  expect(onClick).not.toHaveBeenCalled();
+});
+
+test('a soft key is a button, with a fuller name when given', () => {
+  const onClick = vi.fn();
+  render(
+    <SoftKey label="Rename or delete Two Bar Walk" onClick={onClick}>
+      More
+    </SoftKey>,
+  );
+
+  const key = screen.getByRole('button', { name: 'Rename or delete Two Bar Walk' }) as HTMLButtonElement;
+  fireEvent.click(key);
+
+  expect(key.type).toBe('button');
+  expect(onClick).toHaveBeenCalledTimes(1);
+});
+
+test('a soft key without onClick sends the form it is in', () => {
+  const onSubmit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
+  render(
+    <form onSubmit={onSubmit}>
+      <SoftKey>Save</SoftKey>
+      <SoftKey disabled>Saving</SoftKey>
+    </form>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+  expect((screen.getByRole('button', { name: 'Saving' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test('a field reports what is typed and shows it as typed', () => {
+  const onChange = vi.fn();
+  render(<Field label="Title" value="Two Bar Walk" maxLength={200} onChange={onChange} />);
+
+  const field = screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement;
+  fireEvent.change(field, { target: { value: 'Three Bar Walk' } });
+
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('Three Bar Walk');
+  expect(field.value).toBe('Two Bar Walk');
+  expect(field.maxLength).toBe(200);
+  expect(field.classList.contains('as-typed')).toBe(true);
+});
+
+test('a search field is a search box', () => {
+  render(<Field search label="Search tabs" placeholder="Search" value="" onChange={() => {}} />);
+
+  const field = screen.getByRole('searchbox', { name: 'Search tabs' }) as HTMLInputElement;
+  expect(field.type).toBe('search');
+  expect(field.placeholder).toBe('Search');
 });
