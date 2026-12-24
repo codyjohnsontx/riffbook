@@ -8,7 +8,7 @@
 export const maxTextTabLength = 200_000;
 
 export type TextTabIssueKind =
-  /** A line that is not part of a tab, such as a title, lyrics or chord names. */
+  /** Text that is not part of a tab, such as a title, lyrics or chord names, or that may not be. */
   | 'text'
   /** String lines that do not form a block that can be read, or whose columns do not line up. */
   | 'block'
@@ -418,11 +418,26 @@ function splitRepeats(group: StringLine[], issues: TextTabIssue[]): StringLine[]
       names.every((name, i) => name !== null && (i < size || name === names[i - size]));
     if (repeats) return chunk(group, size);
   }
-  if ((group.length === 8 || group.length === 12) && names.every((name) => name === null)) {
-    const guess = group.length === 8 ? 'one system of 8 strings' : 'two systems of 6 strings';
-    reportLines(group.slice(0, 1), issues, `These ${group.length} lines have no labels, so the split was guessed. They were read as ${guess}.`);
+  const size = group.length <= maxStrings ? group.length : 6;
+  if (group.length % size !== 0) return [group];
+
+  const otherSizes = [4, 5, 6, 7, 8].filter((other) => other !== size && group.length % other === 0);
+  if (otherSizes.length > 0 && !isOneSystem(group)) {
+    const count = group.length / size;
+    reportLines(
+      group.slice(0, 1),
+      issues,
+      `It is not clear where a system ends in these ${group.length} lines, so the split was guessed. They were read as ${count} ${count === 1 ? 'system' : 'systems'} of ${size} strings.`,
+    );
   }
-  return group.length > maxStrings && group.length % 6 === 0 ? chunk(group, 6) : [group];
+  return chunk(group, size);
+}
+
+/** Whether string numbers or the labels of a standard tuning show that these lines belong together. */
+function isOneSystem(group: StringLine[]): boolean {
+  const standard = knownTunings.find(({ length }) => length === group.length);
+  const labels = group.map(({ label }) => label);
+  return group.length <= maxStrings && (group.every(({ number }) => number !== null) || (!!standard && !!loweredShifts(labels, standard)));
 }
 
 /** One staff has one string count, so the most common one is read and other blocks are reported. */
@@ -575,6 +590,15 @@ function readSystem(uncut: System, writer: BarWriter, issues: TextTabIssue[]) {
   system.forEach((line, i) => readString(line, i + 1, bars, sharedBarLines, issues));
 
   for (const line of system) {
+    for (const { 0: text, index } of line.body.matchAll(/(?<![^|\s])(?:x\d+|\d+x)(?![^|\s])/gi)) {
+      issues.push({
+        kind: 'text',
+        line: line.line + 1,
+        column: line.columnOf(index) + 1,
+        text: shorten(text),
+        message: `"${shorten(text)}" was read as notes, but it may be a repeat mark.`,
+      });
+    }
     if (line.tailStart >= 0) {
       const text = line.source.slice(line.tailStart).trim();
       issues.push({
