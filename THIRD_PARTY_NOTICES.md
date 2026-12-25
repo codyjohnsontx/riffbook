@@ -36,4 +36,4 @@ The typefaces are served with the app. Their licence files are in `web/public/fo
 | DSEG7 Classic, bold | `web/public/fonts/DSEG7Classic-Bold.woff2` | Copyright (c) 2017, keshikan (http://www.keshikan.net), with Reserved Font Name "DSEG" | SIL Open Font License 1.1, `web/public/fonts/DSEG-OFL.txt` |
 | Bravura, taken unmodified from the alphaTab package | built from `@coderline/alphatab/font/Bravura.woff2` | Copyright © 2015, Steinberg Media Technologies GmbH (http://www.steinberg.net/), with Reserved Font Name "Bravura" | SIL Open Font License 1.1, `web/public/fonts/Bravura-OFL.txt` |
 
-Michroma is used for all lettering. DSEG7 is used for digits in the small value windows and for fret numbers in the notes display. Bravura is the music font alphaTab draws notation with.
+Michroma is used for all lettering. DSEG7 is used for digits in the small value windows, for fret numbers in the notes display and for the beat numbers of the count-in. Bravura is the music font alphaTab draws notation with.

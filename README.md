@@ -80,8 +80,8 @@ A file with more than one track gets a track selector. A track the file has no t
 
 - **Speed.** The knob goes from 25 to 150 percent in steps of 5. The -10% and +10% keys move it by ten, and 100% puts it back. The small window beside them shows the tempo that is heard, in beats a minute: the tab's own tempo where the player is, at the speed chosen, so it follows a change of tempo in the tab. The pitch is the same at every speed. A speed changed while playing leaves the player where it is.
 - **Loop.** Press Set loop, then click two bars of the sheet, in either order: those bars and the ones between are played over and over. A click with Shift held does the same from the chosen bar to the clicked one. Without a mouse, press Set loop, go to a bar with the bar keys and press "Use bar 3" in the window's title line, then do the same for the other end. While the ends are being chosen a loop that was already set lets go, so every bar can be reached; press Set loop again to give up and go back to it. The loop is drawn in the sheet and its bars are shown beside the keys. A new loop sends the player to its first bar, playing or not. Clear ends the loop, and the tab plays on past it.
-- A repeat inside a loop is played with its repeats. A loop that starts or ends part way into a repeat uses the time through that keeps to the loop's own bars, so it never plays a bar outside them.
-- **Metronome** clicks on every beat. **Count-in** clicks one bar before playing starts, each time Play is pressed, and shows the beat numbers in large digits over the tab. It does not count again each time a loop comes round. A bar, a speed or a loop chosen during the count is used once the count is over, and so is the metronome switched on or off.
+- A repeat inside a loop is played with its repeats. A loop that starts or ends part way into a repeat uses the time through that keeps to the loop's own bars. Only when the tab never plays those bars without leaving them (a loop from one ending of a repeat into another, say) are the bars played in between heard too.
+- **Metronome** clicks on every beat. **Count-in** clicks one bar before playing starts, each time Play is pressed, and part way into a bar also the beats of that bar up to there. It shows the beat numbers in large digits over the tab. It does not count again each time a loop comes round. A bar, a speed or a loop chosen during the count is used once the count is over, and so is the metronome switched on or off.
 - **Mute and Solo** for each track. While any track is soloed, only the soloed tracks are heard. A muted track is silent even when it is soloed. The metronome is heard either way. Tracks that the file puts on the same MIDI channel are muted and soloed together.
 - The speed, the loop, the metronome, the count-in, the mutes and the solos are kept for each tab on the device, in IndexedDB (the database `riffbook-practice`), and are there when the tab is opened again. They are not sent to the API. A kept setting that no longer fits the tab (a loop that reaches past the last bar, a mute of a track the tab no longer has) goes back to how a tab starts out, and the rest are used. Where the browser gives no storage, the tools still work and the settings last until the tab is closed. Deleting a tab does not yet remove what was kept for it.
 
@@ -91,7 +91,7 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 34 kB | 12 kB |
+| The playing screen (`TabView`), code and styles | 35 kB | 13 kB |
 | alphaTab | 1,250 kB | 307 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
