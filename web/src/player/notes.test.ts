@@ -4,7 +4,7 @@ import { readScore, TabFileError } from './engine.ts';
 import fourToEight from './fixtures/four-to-eight.alphatex?raw';
 import { longStudy } from './fixtures/long-study.ts';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
-import { barMoments, momentAt, momentInWords, trackInfos } from './notes.ts';
+import { barMoments, momentAt, momentInWords, notesUnderCursor, trackInfos } from './notes.ts';
 
 // alphaTab reports a file it cannot read on the console; the tests that feed it one expect that.
 alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
@@ -94,10 +94,61 @@ test('instruments with four to eight strings keep their own string count and tun
   expect(tracks.map((track) => track.strings.length)).toEqual([4, 5, 7, 8]);
   // A ukulele's fourth string is tuned above its third.
   expect(tracks[0].strings.map((string) => string.note)).toEqual(['A', 'E', 'C', 'G']);
-  expect(tracks[1].strings.at(-1)).toEqual({ number: 5, note: 'B' });
-  expect(tracks[3].strings.at(-1)).toEqual({ number: 8, note: 'F#' });
+  expect(tracks[1].strings.at(-1)).toEqual({ number: 5, note: 'B', midi: 23 });
+  expect(tracks[3].strings.at(-1)).toEqual({ number: 8, note: 'F#', midi: 30 });
   expect(frets(score, 3, 0)[0]).toBe('8:0');
   expect(frets(score, 3, 3)).toEqual(['1:0 2:0 3:0 4:0 5:1 6:2 7:2 8:0']);
+});
+
+test('a track gives the pitch of each open string, its capo and the highest fret it plays', () => {
+  const tracks = trackInfos(porch());
+
+  // E4 B3 G3 D3 A2 E2, and G2 D2 A1 E1.
+  expect(tracks[0].strings.map((string) => string.midi)).toEqual([64, 59, 55, 50, 45, 40]);
+  expect(tracks[1].strings.map((string) => string.midi)).toEqual([43, 38, 33, 28]);
+  expect(tracks.map((track) => track.highestFret)).toEqual([12, 4, 0]);
+  expect(tracks.map((track) => track.capo)).toEqual([0, 0, 0]);
+
+  const capoed = readScore(text('\\capo 2 3.3.4 5.3 7.3 8.3'), 'alphatex');
+  expect(trackInfos(capoed)[0]).toMatchObject({ capo: 2, highestFret: 8 });
+});
+
+/** The beat of a track's first voice at a place in a bar. */
+function beatAt(score: alphaTab.model.Score, track: number, bar: number, beat: number, voice = 0) {
+  return score.tracks[track].staves[0].bars[bar].voices[voice].beats[beat];
+}
+
+const places = (notes: ReturnType<typeof notesUnderCursor>) =>
+  notes.map((note) => `${note.string}:${note.dead ? 'x' : note.fret}${note.tied ? ' held' : ''}`);
+
+test('the notes under the cursor are those of its beat, from the highest string down', () => {
+  const score = porch();
+
+  expect(places(notesUnderCursor(beatAt(score, 0, 0, 0)))).toEqual(['6:0']);
+  expect(places(notesUnderCursor(beatAt(score, 0, 0, 6)))).toEqual(['4:4']);
+  // A chord, a muted note, and a note held over from the chord before it.
+  expect(places(notesUnderCursor(beatAt(score, 0, 2, 0)))).toEqual(['3:0', '4:2', '5:2', '6:0']);
+  expect(places(notesUnderCursor(beatAt(score, 0, 2, 2)))).toEqual(['5:x']);
+  expect(places(notesUnderCursor(beatAt(score, 0, 7, 1)))).toEqual(['6:0 held']);
+  // The bass has four strings, so its lowest is string 4.
+  expect(places(notesUnderCursor(beatAt(score, 1, 0, 4)))).toEqual(['4:3']);
+});
+
+test('a rest, and a track with no tab, have no notes under the cursor', () => {
+  const score = porch();
+
+  expect(notesUnderCursor(beatAt(score, 0, 3, 0))).toEqual([]);
+  expect(notesUnderCursor(beatAt(score, 1, 2, 1))).toEqual([]);
+  expect(notesUnderCursor(beatAt(score, 2, 0, 0))).toEqual([]);
+});
+
+test('a note of another voice that is still sounding is under the cursor too, as held', () => {
+  // A whole note on the lowest string under four quarter notes on the highest.
+  const score = readScore(text('\\voice :1 3.6 \\voice :4 0.1 2.1 3.1 5.1'), 'alphatex');
+
+  expect(places(notesUnderCursor(beatAt(score, 0, 0, 0, 1)))).toEqual(['1:0', '6:3']);
+  expect(places(notesUnderCursor(beatAt(score, 0, 0, 2, 1)))).toEqual(['1:3', '6:3 held']);
+  expect(places(notesUnderCursor(beatAt(score, 0, 0, 0, 0)))).toEqual(['1:0', '6:3']);
 });
 
 test('a long file keeps every bar, and a bar past the end has nothing', () => {

@@ -50,7 +50,15 @@ test('switching a track adds it or takes it out, and keeps the tracks in order',
 });
 
 test('settings that fit the tab are kept as they were', () => {
-  const kept = { speed: 75, loop: { from: 2, to: 5 }, metronome: true, countIn: true, muted: [1], soloed: [0, 2] };
+  const kept = {
+    speed: 75,
+    loop: { from: 2, to: 5 },
+    metronome: true,
+    countIn: true,
+    muted: [1],
+    soloed: [0, 2],
+    fretboard: true,
+  };
   expect(fitPractice(kept, 3, 8)).toEqual(kept);
 });
 
@@ -71,6 +79,14 @@ test('a mute or solo of a track the tab does not have is dropped, and the others
   const fitted = fitPractice({ ...DEFAULT_PRACTICE, muted: [0, 3], soloed: [2, 1, 1, -1, 'x'] }, 2, 8);
   expect(fitted.muted).toEqual([0]);
   expect(fitted.soloed).toEqual([1]);
+});
+
+test('settings kept before the fretboard display existed, or with something else in its place, leave it off', () => {
+  const { fretboard, ...older } = DEFAULT_PRACTICE;
+  expect(fretboard).toBe(false);
+  expect(fitPractice({ ...older, speed: 80 }, 1, 8)).toEqual({ ...DEFAULT_PRACTICE, speed: 80 });
+  expect(fitPractice({ ...DEFAULT_PRACTICE, fretboard: 'yes' }, 1, 8).fretboard).toBe(false);
+  expect(fitPractice({ ...DEFAULT_PRACTICE, fretboard: true }, 1, 8).fretboard).toBe(true);
 });
 
 test('a speed outside the range goes back to 100', () => {

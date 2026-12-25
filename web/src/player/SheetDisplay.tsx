@@ -28,7 +28,10 @@ function readLook(element: HTMLElement): SheetLook {
 export type Transport = Pick<Sheet, 'play' | 'pause' | 'seekBar' | 'restart' | 'loadSound'>;
 
 /** What the player reports while the sheet is on the screen. */
-export type PlayerEvents = Pick<SheetEvents, 'onSound' | 'onPlaying' | 'onPosition' | 'onTimes' | 'onHeld' | 'onTempo' | 'onCountIn'>;
+export type PlayerEvents = Pick<
+  SheetEvents,
+  'onSound' | 'onPlaying' | 'onPosition' | 'onTimes' | 'onHeld' | 'onTempo' | 'onCountIn' | 'onCursor'
+>;
 
 /** Where the bars of a loop were drawn: one place for each line of the sheet the loop is on. */
 function loopMarks(sheet: Sheet, loop: Loop) {
@@ -137,6 +140,7 @@ export function SheetDisplay({
       onHeld: () => made.sheet && latest.current.onHeld(),
       onTempo: (bpm) => made.sheet && latest.current.onTempo(bpm),
       onCountIn: (beat) => made.sheet && latest.current.onCountIn(beat),
+      onCursor: (notes) => made.sheet && latest.current.onCursor(notes),
     });
     player.current = made.sheet;
     return () => {

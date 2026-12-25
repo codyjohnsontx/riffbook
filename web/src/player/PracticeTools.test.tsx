@@ -495,7 +495,15 @@ test('a phone turned on its side shows the tools, and turned back puts them away
   expect(practiceKey()).not.toBeNull();
 });
 
-const changed: Practice = { speed: 70, loop: { from: 2, to: 4 }, metronome: true, countIn: true, muted: [1], soloed: [0] };
+const changed: Practice = {
+  speed: 70,
+  loop: { from: 2, to: 4 },
+  metronome: true,
+  countIn: true,
+  muted: [1],
+  soloed: [0],
+  fretboard: false,
+};
 
 /** Changes every setting by hand, to what `changed` says. */
 function changeEverything() {

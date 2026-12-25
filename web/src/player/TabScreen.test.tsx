@@ -163,7 +163,7 @@ test('opening a tab loads it from the API and shows its name, its first bar and 
   expect(trackIndex).toBe(0);
 });
 
-test('the keys under the window are the transport and the two displays, then the practice tools', async () => {
+test('the keys under the window are the transport and the three displays, then the practice tools', async () => {
   await openPorchSteps();
 
   const tabScreen = within(screen.getByRole('main'));
@@ -177,6 +177,12 @@ test('the keys under the window are the transport and the two displays, then the
     'Next bar',
     'Notes',
     'Sheet',
+    'Fretboard',
+  ]);
+  expect(names(within(tabScreen.getByRole('group', { name: 'Displays' })).getAllByRole('button'))).toEqual([
+    'Notes',
+    'Sheet',
+    'Fretboard',
   ]);
   expect(names(within(tabScreen.getByRole('group', { name: 'Transport' })).getAllByRole('button'))).toEqual([
     'Play',

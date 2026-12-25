@@ -16,6 +16,8 @@ export type StringInfo = {
   number: number;
   /** The open string's note name, such as "E" or "F#". */
   note: string;
+  /** The open string as a MIDI note number, where 60 is middle C. A capo is not counted in. */
+  midi: number;
 };
 
 export type TrackInfo = {
@@ -23,6 +25,10 @@ export type TrackInfo = {
   name: string;
   /** From the highest string to the lowest. Empty when the file has no tab for the track. */
   strings: StringInfo[];
+  /** The fret the capo is on, or 0 without one. The frets of the tab are counted from it. */
+  capo: number;
+  /** The highest fret the track plays, or 0 when it has no tab. */
+  highestFret: number;
 };
 
 export type NoteMark = {
@@ -57,16 +63,52 @@ function frettedStaff(track: model.Track) {
   return track.staves.find((staff) => !staff.isPercussion && staff.showTablature && staff.tuning.length > 0);
 }
 
+/** A note as the displays show it, or null for one that is on no string (a piano's, say). */
+function noteMark(note: model.Note, stringCount: number): NoteMark | null {
+  if (!(note.string >= 1 && note.string <= stringCount)) {
+    return null;
+  }
+  return {
+    // alphaTab counts strings from the lowest; players count from the highest.
+    string: stringCount - note.string + 1,
+    fret: note.fret,
+    dead: note.isDead,
+    tied: note.isTieDestination,
+  };
+}
+
+function highestFret(staff: model.Staff) {
+  let highest = 0;
+  for (const bar of staff.bars) {
+    for (const voice of bar.voices) {
+      for (const beat of voice.beats) {
+        for (const note of beat.notes) {
+          if (noteMark(note, staff.tuning.length)) {
+            highest = Math.max(highest, note.fret);
+          }
+        }
+      }
+    }
+  }
+  return highest;
+}
+
 export function trackInfos(score: Score): TrackInfo[] {
-  return score.tracks.map((track, index) => ({
-    index,
-    name: track.name.trim() || `Track ${index + 1}`,
-    // alphaTab lists a tuning from the highest string down, as MIDI note numbers.
-    strings: (frettedStaff(track)?.tuning ?? []).map((midi, i) => ({
-      number: i + 1,
-      note: NOTE_NAMES[((midi % 12) + 12) % 12],
-    })),
-  }));
+  return score.tracks.map((track, index) => {
+    const staff = frettedStaff(track);
+    return {
+      index,
+      name: track.name.trim() || `Track ${index + 1}`,
+      // alphaTab lists a tuning from the highest string down, as MIDI note numbers.
+      strings: (staff?.tuning ?? []).map((midi, i) => ({
+        number: i + 1,
+        note: NOTE_NAMES[((midi % 12) + 12) % 12],
+        midi,
+      })),
+      capo: staff?.capo ?? 0,
+      highestFret: staff ? highestFret(staff) : 0,
+    };
+  });
 }
 
 /**
@@ -100,16 +142,10 @@ export function barMoments(score: Score, trackIndex: number, barIndex: number, t
       playedAt.set(start, Math.min(played, playedAt.get(start) ?? played));
       for (const note of beat.notes) {
         // A note that is on no string has no place in the display.
-        if (!(note.string >= 1 && note.string <= stringCount)) {
-          continue;
+        const mark = noteMark(note, stringCount);
+        if (mark) {
+          notes.push(mark);
         }
-        notes.push({
-          // alphaTab counts strings from the lowest; players count from the highest.
-          string: stringCount - note.string + 1,
-          fret: note.fret,
-          dead: note.isDead,
-          tied: note.isTieDestination,
-        });
       }
     }
   }
@@ -130,6 +166,40 @@ export function barMoments(score: Score, trackIndex: number, barIndex: number, t
  */
 export function momentAt(moments: Moment[], tick: number) {
   return Math.max(moments.length > 0 ? 0 : -1, moments.findLastIndex((moment) => moment.played <= tick));
+}
+
+/**
+ * The notes of a track that sound while the player's cursor is on `beat`:
+ * the notes of that beat, and those of the bar's other voices that started
+ * earlier and are still held, marked as tied. From the highest string to the
+ * lowest, with one note for a string. Empty for a rest, and for a track that
+ * has no tab.
+ */
+export function notesUnderCursor(beat: model.Beat): NoteMark[] {
+  const staff = frettedStaff(beat.voice.bar.staff.track);
+  const bar = staff?.bars[beat.voice.bar.index];
+  if (!staff || !bar) {
+    return [];
+  }
+  const at = beat.playbackStart;
+  const byString = new Map<number, NoteMark>();
+  for (const voice of bar.voices) {
+    for (const each of voice.beats) {
+      const sounding = each === beat || (each.playbackStart <= at && at < each.playbackStart + each.playbackDuration);
+      if (!sounding || each.isEmpty) {
+        continue;
+      }
+      for (const note of each.notes) {
+        const mark = noteMark(note, staff.tuning.length);
+        // The cursor's own beat comes first where two voices are on one string.
+        if (mark && (each === beat || !byString.has(mark.string))) {
+          // A note that started before the cursor's beat is not struck now.
+          byString.set(mark.string, each.playbackStart < at ? { ...mark, tied: true } : mark);
+        }
+      }
+    }
+  }
+  return [...byString.values()].sort((a, b) => a.string - b.string);
 }
 
 /** One moment in words, for a screen reader: "string 6 fret 0, string 5 fret 2". */

@@ -39,7 +39,7 @@ The app calls the API on its own origin. `npm run dev` and `npm run preview` for
 - With the API running, `GET /api/me` answers 404 and the message shows at once.
 - Without it, the proxy answers 502, and the app shows "Waking the server" and retries for 90 seconds first.
 
-`npm test` covers the sign-in screen, the signed-in layout, the library, the shared pieces and the playing screen with its practice tools against a mocked API.
+`npm test` covers the sign-in screen, the signed-in layout, the library, the shared pieces and the playing screen with its practice tools and fretboard against a mocked API, and the scale and chord shapes against known answers.
 
 ### The library
 
@@ -58,12 +58,13 @@ The look is kept in `web/src/look/`. `tokens.css` is the one file that sets colo
 
 Opening `/tabs/{id}` shows one tab and plays it. The app asks the API for `GET /api/tabs/{id}` (the title, artist and the instrument and tuning summaries) and `GET /api/tabs/{id}/content` (the file, with its format in the `X-Tab-Format` header), and alphaTab 1.9.0 reads the file in the browser. The code is in `web/src/player/`. Like the library's, those routes are not in this branch's API yet, so here an opened tab ends on "This tab does not exist".
 
-The window has two displays, each switched by its own key. The last one lit stays lit.
+The window has three displays, each switched by its own key. The last one lit stays lit.
 
 - **Notes** shows the chosen bar of the chosen track as strings and frets, highest string at the top. Fret numbers take the colour of their string. A screen reader gets the same notes as a list.
 - **Sheet** is alphaTab's own drawing of the track: tab, with standard notation when the file has it. The chosen bar is marked. Click a bar to choose it.
+- **Fretboard** draws the neck of the chosen track and lights the notes under the sheet's cursor. It starts switched off. More about it is below.
 
-A file with more than one track gets a track selector. A track the file has no tab for (a piano part, say) still shows its sheet, and the notes display says there are no frets to show. A file that cannot be read shows a message in place of the displays. At phone width the window takes the height the screen has left between the tab's name and the keys.
+A file with more than one track gets a track selector. A track the file has no tab for (a piano part, say) still shows its sheet, and the notes and fretboard displays say there are no frets to show. A file that cannot be read shows a message in place of the displays. At phone width the window takes the height the screen has left between the tab's name and the keys.
 
 **The transport** is the row of keys under the window. alphaTab's synthesizer plays every track of the file with the Sonivox SoundFont.
 
@@ -83,7 +84,19 @@ A file with more than one track gets a track selector. A track the file has no t
 - A repeat inside a loop is played with its repeats. A loop that starts or ends part way into a repeat uses the time through that keeps to the loop's own bars. Only when the tab never plays those bars without leaving them (a loop from one ending of a repeat into another, say) are the bars played in between heard too.
 - **Metronome** clicks on every beat. **Count-in** clicks one bar before playing starts, each time Play is pressed, and part way into a bar also the beats of that bar up to there. It shows the beat numbers in large digits over the tab. It does not count again each time a loop comes round. A bar, a speed or a loop chosen during the count is used once the count is over, and so is the metronome switched on or off.
 - **Mute and Solo** for each track. While any track is soloed, only the soloed tracks are heard. A muted track is silent even when it is soloed. The metronome is heard either way. Tracks that the file puts on the same MIDI channel are muted and soloed together.
-- The speed, the loop, the metronome, the count-in, the mutes and the solos are kept for each tab on the device, in IndexedDB (the database `riffbook-practice`), and are there when the tab is opened again. They are not sent to the API. A kept setting that no longer fits the tab (a loop that reaches past the last bar, a mute of a track the tab no longer has) goes back to how a tab starts out, and the rest are used. Where the browser gives no storage, the tools still work and the settings last until the tab is closed. Deleting a tab does not yet remove what was kept for it.
+- The speed, the loop, the metronome, the count-in, the mutes and the solos, and whether the fretboard is shown, are kept for each tab on the device, in IndexedDB (the database `riffbook-practice`), and are there when the tab is opened again. They are not sent to the API. A kept setting that no longer fits the tab (a loop that reaches past the last bar, a mute of a track the tab no longer has) goes back to how a tab starts out, and the rest are used. Where the browser gives no storage, the tools still work and the settings last until the tab is closed. Deleting a tab does not yet remove what was kept for it.
+
+**The fretboard** has a row for each string of the chosen track, highest at the top, with the open strings and frets 1 to 12, or as far as the track or a drawn shape goes. The strings and their tuning come from the track, so a bass, a ukulele and a seven-string guitar each get their own neck. The code is in `web/src/player/Fretboard.tsx` and `fretboard.css`.
+
+- The notes under the cursor are lit in the colour of their string, with the note's name on them. A muted note is an X, and a note held over from the beat before is a ring. With a capo, frets are counted from the capo and the names are the notes that sound.
+- The notes are lit in the same call in which alphaTab places its cursor, not from React state. `engine.ts` gives alphaTab a cursor handler that passes each call on to alphaTab's own and then reports the notes of the beat (`notesUnderCursor` in `notes.ts`), and the display switches classes on places it has already drawn. With reduced motion the beat cursor does not glide, and it is moved in that same call.
+- A neck wider than the window scrolls sideways, and follows the lit notes.
+- **Shape** takes the name of a chord or a scale and draws it under the lit notes, with the root as a square. A root alone, or with `m`, `min`, `minor`, `maj` or `major`, is a chord: `C`, `Am`, `E minor`. Anything longer is a scale: `A minor pentatonic`, `C major scale`, `E blues at fret 12`. A scale with no fret is drawn from the open strings to fret 12, and with one it is the four frets from there. A name that cannot be read, or a shape that is not known, gets a message that says what is. The shape is not kept when the tab is closed.
+- Scales are major, natural minor, major pentatonic, minor pentatonic and blues, in any tuning. Chords are the eight open shapes C, D, Dm, E, Em, G, A and Am, for a six-string guitar in standard tuning without a capo.
+- Whether the fretboard is shown is kept for each tab with the practice settings.
+- A screen reader gets the notes under the cursor and the drawn shape in words. The words for the cursor are not announced as they change.
+
+The scale and chord code is in `web/src/theory/` (`pitch.ts`, `scales.ts`, `chords.ts`, `shapes.ts`). It uses neither React nor alphaTab: a tuning is a list of MIDI notes, highest string first.
 
 alphaTab draws a "alphaTab.net" credit above the first line of a score of more than ten bars. Its authors ask that it stays visible, so do not hide, cover or crop it (https://alphatab.net/docs/attribution).
 
@@ -91,7 +104,7 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 36 kB | 13 kB |
+| The playing screen (`TabView`), code and styles | 50 kB | 17 kB |
 | alphaTab | 1,250 kB | 307 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |

@@ -1,0 +1,296 @@
+/*
+ * The fretboard display: the neck of the shown track at the foot of the
+ * window, with the notes under the cursor lit on it. Colours, typefaces,
+ * letter sizes and measures all come from ../look/tokens.css.
+ */
+.fretboard {
+  position: relative;
+  flex: none;
+  min-height: 0;
+  border-top: 1px solid var(--glass-rule);
+  container-type: inline-size;
+}
+
+/* The neck, with the shape's field under it. In a wide window the field is beside the neck instead. */
+.fretboard-layout {
+  display: flex;
+  flex-direction: column;
+}
+
+.fretboard:first-child,
+.sheet[hidden]:first-child + .fretboard {
+  border-top: 0;
+}
+
+/*
+ * The fretboard keeps its height, so the other two displays share what it
+ * leaves: the notes display gives up height down to its smallest digits, and
+ * the sheet keeps a least height. In a window too short for all three, the
+ * window scrolls.
+ */
+.player-window > .glass-body:has(> .fretboard) {
+  overflow-y: auto;
+}
+
+.glass-body:has(> .fretboard) > .notes:has(+ .sheet:not([hidden])) {
+  flex: 0 1 auto;
+  min-height: calc(var(--strings, 2) * var(--type-fret-min) + 2 * var(--note-pad));
+}
+
+.glass-body:has(> .fretboard) > .sheet:not([hidden]) {
+  min-height: var(--sheet-least);
+}
+
+/* With the window to itself it sits in the middle of it. */
+.sheet[hidden]:first-child + .fretboard {
+  margin-block: auto;
+}
+
+.fretboard-words {
+  padding: var(--glass-pad);
+}
+
+/*
+ * ---- The neck: a row for each string and a column for each fret, the open
+ * strings first. Where the window is narrower than the frets need, it scrolls
+ * sideways and the names of the strings stay where they are.
+ */
+.fretboard-neck {
+  position: relative;
+  display: grid;
+  grid-template-rows: repeat(var(--strings), var(--fret-row)) auto;
+  grid-template-columns: max-content var(--fret-cell) repeat(var(--frets), minmax(var(--fret-cell), 1fr));
+  align-items: center;
+  padding: var(--note-pad) var(--glass-pad-side) var(--status-pad);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.fretboard-string {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  grid-column: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding-right: var(--gap-small);
+  background: var(--glass);
+  color: var(--string);
+  white-space: nowrap;
+}
+
+/* A string, from the nut to the last fret. */
+.fretboard-wire {
+  grid-column: 3 / -1;
+  border-top: 1px solid var(--string);
+  opacity: var(--dim);
+}
+
+.fretboard-nut {
+  grid-row: 1 / span var(--strings);
+  grid-column: 2;
+  align-self: stretch;
+  justify-self: end;
+  width: var(--fret-nut);
+  background: var(--glass-legend);
+}
+
+/* A fret wire at the far side of each fret, and the inlay dots between the strings. */
+.fretboard-fret {
+  grid-row: 1 / span var(--strings);
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-evenly;
+  border-right: 1px solid var(--staff);
+}
+
+.fretboard-inlay {
+  width: var(--fret-inlay);
+  height: var(--fret-inlay);
+  border-radius: 50%;
+  background: var(--glass-rule);
+}
+
+.fretboard-number {
+  grid-row: calc(var(--strings) + 1);
+  justify-self: center;
+  color: var(--glass-legend);
+}
+
+/* ---- A note of the chord or scale asked for by name: a ring with the note in it. The root is a filled square. */
+.fretboard-dot,
+.fretboard-lit {
+  z-index: 1;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: var(--fret-dot);
+  height: var(--fret-dot);
+  padding: 0 var(--fret-dot-pad);
+  border-radius: var(--fret-dot);
+  line-height: 1;
+}
+
+.fretboard-dot {
+  border: 1px solid var(--lamp);
+  background: var(--glass);
+  color: var(--lamp);
+}
+
+.fretboard-dot.root {
+  border-radius: var(--key-radius);
+  background: var(--lamp);
+  color: var(--lit-legend);
+}
+
+.fretboard-dot.muted {
+  border-color: transparent;
+  color: var(--glass-legend);
+}
+
+/*
+ * ---- A note under the cursor: lit in the colour of its string, over
+ * whatever else is at that place. It is out of sight until the player
+ * switches it on.
+ */
+.fretboard-lit {
+  z-index: 2;
+  visibility: hidden;
+  border: var(--fret-lit-rim) solid var(--string);
+  background: var(--string);
+  color: var(--lit-legend);
+  box-shadow: 0 0 var(--fret-glow) var(--string);
+}
+
+.fretboard-lit::before {
+  content: attr(data-name);
+}
+
+.fretboard-lit.on {
+  visibility: visible;
+  animation: fret-strike var(--fret-strike) ease-out;
+}
+
+/* The same strike under another name: a note struck twice running starts it again. */
+.fretboard-lit.on.again {
+  animation-name: fret-strike-again;
+}
+
+/* A muted note is an X, and a note held over from the one before is a ring that is not struck again. */
+.fretboard-lit.dead::before {
+  content: 'X';
+}
+
+.fretboard-lit.tied {
+  background: var(--glass);
+  color: var(--string);
+  animation: none;
+}
+
+@keyframes fret-strike {
+  from {
+    transform: scale(var(--fret-strike-size));
+  }
+}
+
+@keyframes fret-strike-again {
+  from {
+    transform: scale(var(--fret-strike-size));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fretboard-lit.on {
+    animation: none;
+  }
+}
+
+/* ---- Under the neck: the name of a shape to draw, and what was drawn or why it could not be. */
+.fretboard-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--status-pad) var(--gap);
+  padding: 0 var(--glass-pad-side) var(--note-pad);
+}
+
+.fretboard-shape {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--gap-small);
+  min-width: 0;
+}
+
+.fretboard-shape .field {
+  width: var(--selector-width);
+}
+
+.fretboard-said {
+  flex: 1 1 12em;
+  min-width: 0;
+  margin: 0;
+}
+
+/* A wide window: the field and its keys are a column beside the neck, which keeps the fretboard low. */
+@container (min-width: 880px) {
+  .fretboard-layout {
+    flex-direction: row;
+  }
+
+  /* Level with the middle of the column beside it, when that is the taller of the two. */
+  .fretboard-neck {
+    flex: 1 1 0;
+    align-self: center;
+    min-width: 0;
+  }
+
+  .fretboard-foot {
+    flex: none;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    justify-content: center;
+    width: var(--fretboard-side);
+    padding: var(--note-pad) var(--glass-pad-side) var(--note-pad) 0;
+  }
+
+  /* The field has a row with its name, and the two keys the row under it. */
+  .fretboard-shape {
+    flex-wrap: wrap;
+  }
+
+  .fretboard-shape .field {
+    flex: 1 1 60%;
+    width: auto;
+  }
+
+  .fretboard-said {
+    flex: none;
+  }
+}
+
+/* Phone width: the field has a row with its name, and the two keys share the row under it. */
+@media (max-width: 640px) {
+  .fretboard-shape {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
+  .fretboard-shape .field {
+    flex: 1 1 60%;
+    width: auto;
+  }
+
+  .fretboard-shape .soft-key {
+    flex: 1 1 0;
+  }
+
+  .fretboard-said {
+    flex-basis: 100%;
+  }
+}
