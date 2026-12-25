@@ -109,6 +109,44 @@ public class SignInTests(PostgresDatabase database) : IClassFixture<PostgresData
     }
 
     [Fact]
+    public async Task Owner_already_on_the_list_in_another_case_is_not_added_again()
+    {
+        await AllowAsync("Listed.Owner@Example.com");
+        google.Account = Account("listed-owner", "listed.owner@example.com");
+        await using var app = CreateApp(("OwnerEmail", "listed.owner@example.com"));
+        using var client = CreateClient(app);
+
+        using var callback = await FakeGoogle.SignInAsync(client);
+
+        AssertRedirect("/", callback);
+        await using var db = database.CreateContext();
+        var stored = await db.AllowedUsers.Where(a => a.Email.ToLower() == "listed.owner@example.com")
+            .Select(a => a.Email).ToListAsync(Cancel);
+        Assert.Equal(["Listed.Owner@Example.com"], stored);
+    }
+
+    [Theory]
+    [InlineData("SignUpMode", "Open")]
+    [InlineData("OwnerEmail", "terminal@example.com")]
+    public async Task Settings_in_the_terminal_do_not_reach_the_tests(string name, string value)
+    {
+        var before = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, value);
+        try
+        {
+            google.Account = Account("terminal", "terminal@example.com");
+            await using var app = CreateApp();
+            using var client = CreateClient(app);
+
+            await AssertRefusedAsync(client, "terminal");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, before);
+        }
+    }
+
+    [Fact]
     public async Task Signing_in_again_keeps_one_user_and_updates_the_email()
     {
         await using var app = CreateApp(("SignUpMode", "Open"));

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Riffbook.Api.Tests;
@@ -28,6 +29,12 @@ public sealed class FakeGoogle : HttpMessageHandler
             {
                 host.UseSetting(key, value);
             }
+
+            // UseSetting loses to environment variables, so a terminal set up to run the app would
+            // change these two. The Google settings stay above because the app reads them earlier.
+            host.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(
+                new[] { "SignUpMode", "OwnerEmail" }.Select(name => KeyValuePair.Create<string, string?>(
+                    name, settings.LastOrDefault(setting => setting.Key == name).Value ?? ""))));
 
             host.ConfigureTestServices(services => services.Configure<GoogleOptions>(
                 GoogleDefaults.AuthenticationScheme, options => options.BackchannelHttpHandler = this));

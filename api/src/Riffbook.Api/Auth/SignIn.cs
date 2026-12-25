@@ -149,8 +149,14 @@ public static class SignIn
         var ownerEmail = configuration["OwnerEmail"]?.Trim().ToLowerInvariant();
         if (!string.IsNullOrEmpty(ownerEmail))
         {
+            // Rows added by hand can be in any case, and a second row would outlive removing the first.
             await db.Database.ExecuteSqlAsync(
-                $"""INSERT INTO "AllowedUser" ("Email") VALUES ({ownerEmail}) ON CONFLICT DO NOTHING""", cancel);
+                $"""
+                INSERT INTO "AllowedUser" ("Email")
+                SELECT {ownerEmail}
+                WHERE NOT EXISTS (SELECT 1 FROM "AllowedUser" WHERE lower("Email") = {ownerEmail})
+                ON CONFLICT DO NOTHING
+                """, cancel);
         }
 
         var lowerEmail = email.ToLowerInvariant();
