@@ -51,6 +51,9 @@
    * One colour for each string, counted from the highest. Fret numbers take the
    * colour of their string in both displays. Seven and eight are for
    * extended-range instruments; an instrument with more starts again at one.
+   * Those two are paler and duller than the rest so that they stay apart from
+   * each other and from the other six with red-green or blue-yellow colour
+   * blindness too.
    */
   --string-1: #f4f1ea;
   --string-2: #f2643c;
@@ -58,8 +61,8 @@
   --string-4: #f3e04a;
   --string-5: #d9549f;
   --string-6: #7d8cf8;
-  --string-7: #5fd39b;
-  --string-8: #c9a06a;
+  --string-7: #a2cc99;
+  --string-8: #997c73;
 
   /* Keys: a metal bezel round a dark cap that lights when the key is on. */
   --bezel-surface: linear-gradient(180deg, #f2f3f3, #8a8d91);
