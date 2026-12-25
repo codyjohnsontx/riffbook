@@ -48,7 +48,7 @@ Once signed in, the sidebar lists the person's tabs from `GET /api/tabs`: the ti
 - Search looks in the title and the artist. The instrument keys narrow the list to Guitar, Bass or Ukulele. Both work on the list already loaded, without another request.
 - Import sends the chosen files to `POST /api/tabs` one at a time and names the file being imported. A file the API refuses is listed with the API's own reason. A file over 10 MB is refused before it is sent.
 - The three-dot key on a row renames the tab (`PATCH /api/tabs/{id}`) or deletes it (`DELETE /api/tabs/{id}`). Delete asks first.
-- At phone width the library and the open tab are separate screens, and the tab screen has a Library key that goes back.
+- At phone width, and on a screen less than 500 px high such as a phone held sideways, the library and the open tab are separate screens, and the tab screen has a Library key that goes back.
 
 ### The look
 
