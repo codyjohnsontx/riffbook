@@ -4,8 +4,7 @@ import { createSheet, prefersReducedMotion } from './engine.ts';
 import type { Rect, Sheet, SheetEvents, SheetLook } from './engine.ts';
 import type { Score } from './notes.ts';
 import type { Loop, Practice } from './practice.ts';
-
-const STRING_COLOURS = 8;
+import { STRING_COLOURS } from './strings.ts';
 
 // The sheet is drawn by alphaTab, which takes colours and sizes as values, so
 // they are read from the look's tokens where the sheet sits.

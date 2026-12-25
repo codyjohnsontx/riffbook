@@ -33,8 +33,6 @@ export type ScaleResult =
       ok: true;
       /** The name as Riffbook writes it: "A minor pentatonic". */
       title: string;
-      root: string;
-      kind: string;
       /** The lowest and highest fret the notes were looked for at. */
       fromFret: number;
       toFret: number;
@@ -80,6 +78,5 @@ export function scaleShape(tuning: Tuning, root: string, kind: string, position:
       }
     }
   }
-  const rootName = pitchClassName(rootClass, flats);
-  return { ok: true, title: `${rootName} ${key}`, root: rootName, kind: key, fromFret, toFret, flats, notes };
+  return { ok: true, title: `${pitchClassName(rootClass, flats)} ${key}`, fromFret, toFret, flats, notes };
 }

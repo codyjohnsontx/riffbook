@@ -8,10 +8,8 @@ import { pitchClassName } from '../theory/pitch.ts';
 import { namedShape, shapeInWords } from '../theory/shapes.ts';
 import type { CursorNotes } from './cursorNotes.ts';
 import type { NoteMark, TrackInfo } from './notes.ts';
+import { stringColour } from './strings.ts';
 import './fretboard.css';
-
-/** How many string colours the look has. A string past the last one starts again at the first. */
-const STRING_COLOURS = 8;
 
 /** The neck is drawn at least this far up, so it reads as a neck even for a tab that stays near the nut. */
 const LEAST_FRETS = 12;
@@ -19,10 +17,6 @@ const LEAST_FRETS = 12;
 /** The frets with one inlay dot, and those with two. */
 const INLAYS = new Set([3, 5, 7, 9, 15, 17, 19, 21]);
 const DOUBLE_INLAYS = new Set([12, 24]);
-
-function stringColour(number: number) {
-  return { '--string': `var(--string-${((number - 1) % STRING_COLOURS) + 1})` } as CSSProperties;
-}
 
 /** The notes under the cursor in words: "string 6 open E, string 5 fret 2 B". */
 export function cursorInWords(notes: NoteMark[], tuning: number[], flats: boolean) {

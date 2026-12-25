@@ -34,6 +34,9 @@
 
 .glass-body:has(> .fretboard) > .notes:has(+ .sheet:not([hidden])) {
   flex: 0 1 auto;
+}
+
+.glass-body:has(> .fretboard) > .notes {
   min-height: calc(var(--strings, 2) * var(--type-fret-min) + 2 * var(--note-pad));
 }
 
