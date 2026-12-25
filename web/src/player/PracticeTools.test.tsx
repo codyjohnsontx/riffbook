@@ -67,8 +67,6 @@ beforeEach(() => {
   Element.prototype.scrollTo = vi.fn();
   // The test environment has no IndexedDB of its own. Each test gets an empty one.
   vi.stubGlobal('indexedDB', new IDBFactory());
-  // A screen with room for the tools, so they start out shown.
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('min-width'), media: query }));
 });
 
 afterEach(() => {
@@ -206,6 +204,52 @@ test('the ends of a loop can be chosen with the bar keys, without a click on the
 
   expect(loop()).toBe('Loop: bars 2 to 4');
   expect(asked().loop).toEqual({ from: 1, to: 3 });
+});
+
+test('with a loop set, the bar keys reach every bar while the ends of a new one are chosen', async () => {
+  await openTab();
+  fireEvent.click(key('Set loop'));
+  clickBar(3);
+  clickBar(4);
+  expect(key('Prev bar').disabled).toBe(true);
+
+  // From here on only keys are pressed.
+  fireEvent.click(key('Set loop'));
+  // The player is let out of the old loop too, or it would not go to a bar outside it.
+  expect(asked().loop).toBeNull();
+  fireEvent.click(key('Prev bar'));
+  fireEvent.click(key('Prev bar'));
+  expect(barCount()).toBe('Bar 1 of 8');
+  expect(sheet.seekBar).toHaveBeenLastCalledWith(0);
+  expect(key('Prev bar').disabled).toBe(true);
+  for (let presses = 0; presses < 5; presses += 1) {
+    fireEvent.click(key('Next bar'));
+  }
+  fireEvent.click(key('Use bar 6'));
+  fireEvent.click(key('Next bar'));
+  fireEvent.click(key('Next bar'));
+  expect(key('Next bar').disabled).toBe(true);
+  fireEvent.click(key('Use bar 8'));
+
+  expect(loop()).toBe('Loop: bars 6 to 8');
+  expect(asked().loop).toEqual({ from: 5, to: 7 });
+  expect(barCount()).toBe('Bar 6 of 8');
+});
+
+test('giving up a new loop goes back to the first bar of the one there was', async () => {
+  await openTab();
+  fireEvent.click(key('Set loop'));
+  clickBar(2);
+  clickBar(3);
+
+  fireEvent.click(key('Set loop'));
+  for (let presses = 0; presses < 4; presses += 1) {
+    fireEvent.click(key('Next bar'));
+  }
+  expect(barCount()).toBe('Bar 6 of 8');
+  fireEvent.click(key('Set loop'));
+  expect(asked().loop).toEqual({ from: 1, to: 2 });
+  expect(barCount()).toBe('Bar 2 of 8');
 });
 
 test('Set loop pressed again, or Clear, gives up choosing and keeps the loop there was', async () => {
@@ -372,41 +416,67 @@ test('each track has its own Mute and Solo, and a track can be both', async () =
   expect(asked()).toEqual({ ...DEFAULT_PRACTICE, muted: [2], soloed: [2] });
 });
 
-test('Auto-scroll is switched among the tools and is the same when they are put away and brought back', async () => {
+/** A screen of a given width in pixels. It answers max-width questions, and says when it is turned to another width. */
+function screenOfWidth(width: number) {
+  const listeners = new Set<() => void>();
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    get matches() {
+      const most = /max-width: (\d+)px/.exec(query);
+      return most !== null && width <= Number(most[1]);
+    },
+    addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+  }));
+  return (next: number) =>
+    act(() => {
+      width = next;
+      listeners.forEach((each) => each());
+    });
+}
+const tools = () => screen.queryByRole('group', { name: 'Practice tools' });
+const practiceKey = () => screen.queryByRole('button', { name: 'Practice' });
+
+test.each([641, 768, 1024, 1920])('on a screen %i pixels wide the tools are shown, with no Practice key', async (width) => {
+  screenOfWidth(width);
   await openTab();
 
-  fireEvent.click(key('Auto-scroll'));
-  expect(lit('Auto-scroll')).toBe(false);
-  fireEvent.click(key('Practice'));
-  expect(screen.queryByRole('group', { name: 'Practice tools' })).toBeNull();
-  fireEvent.click(key('Practice'));
-  expect(lit('Auto-scroll')).toBe(false);
+  expect(tools()).not.toBeNull();
+  expect(practiceKey()).toBeNull();
 });
 
-test('on a screen without room for them the tools start out put away, and the Practice key brings them out', async () => {
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query }));
+test('at phone width the Practice key shows and hides the tools, which play the tab the same way', async () => {
+  screenOfWidth(640);
   await openTab();
-
   expect(lit('Practice')).toBe(false);
-  expect(screen.queryByRole('group', { name: 'Practice tools' })).toBeNull();
-  expect(screen.queryByRole('slider')).toBeNull();
+  expect(tools()).toBeNull();
 
   fireEvent.click(key('Practice'));
   expect(lit('Practice')).toBe(true);
-  expect(speed()).toBe('100');
-  expect(key('Set loop')).toBeDefined();
-});
-
-test('settings put away with the tools still play the tab the same way', async () => {
-  await openTab();
   fireEvent.click(key('-10%'));
   fireEvent.click(key('Mute Bass'));
+  fireEvent.click(key('Auto-scroll'));
 
   fireEvent.click(key('Practice'));
+  expect(tools()).toBeNull();
   expect(asked()).toEqual({ ...DEFAULT_PRACTICE, speed: 90, muted: [1] });
+
   fireEvent.click(key('Practice'));
   expect(speed()).toBe('90');
   expect(lit('Mute Bass')).toBe(true);
+  expect(lit('Auto-scroll')).toBe(false);
+});
+
+test('a phone turned on its side shows the tools, and turned back puts them away', async () => {
+  const turnTo = screenOfWidth(390);
+  await openTab();
+  expect(tools()).toBeNull();
+
+  turnTo(844);
+  expect(tools()).not.toBeNull();
+  expect(practiceKey()).toBeNull();
+  turnTo(390);
+  expect(tools()).toBeNull();
+  expect(practiceKey()).not.toBeNull();
 });
 
 const changed: Practice = { speed: 70, loop: { from: 2, to: 4 }, metronome: true, countIn: true, muted: [1], soloed: [0] };

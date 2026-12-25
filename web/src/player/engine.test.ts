@@ -50,7 +50,22 @@ const alphaTabApi = vi.hoisted(() => {
     private playerMode: alphaTab.PlayerMode;
     /** Every tick the player was sent to, in order. */
     sought: number[] = [];
-    play = vi.fn();
+    /**
+     * From Play until its count is over alphaTab is in its count-in, and a pause does not end that. Being
+     * sent anywhere then, by a tick, a speed or a range, makes it lose its place. Loading the notes ends it,
+     * and leaves the player at the start with no range.
+     */
+    countingIn = false;
+    sentWhileCountingIn: string[] = [];
+    range: { startTick: number; endTick: number } | null = null;
+    play = vi.fn(() => {
+      this.countingIn = this.countInVolume > 0;
+    });
+    loadMidiForScore = vi.fn(() => {
+      this.countingIn = false;
+      this.range = null;
+      this.sought.push(0);
+    });
     pause = vi.fn();
     destroy = vi.fn();
     constructor(_host: unknown, private settings: alphaTab.Settings) {
@@ -63,21 +78,33 @@ const alphaTabApi = vi.hoisted(() => {
       this.playerStateChanged.on(({ state, stopped }) => {
         const beat = this.tickCache?.findBeat(new Set([0]), reached)?.beat;
         if (state === 0 && !stopped && beat) {
-          this.tickPosition = this.tickCache!.getBeatStart(beat);
+          this.sought.push(this.tickCache!.getBeatStart(beat));
         }
       });
     }
     get tickPosition() {
       return this.sought.at(-1) ?? 0;
     }
+    sent(by: string) {
+      if (this.countingIn) {
+        this.sentWhileCountingIn.push(by);
+      }
+    }
     set tickPosition(tick: number) {
+      this.sent('tick');
       this.sought.push(tick);
     }
     set playbackSpeed(speed: number) {
+      this.sent('speed');
       this.speeds.push(speed);
     }
     set playbackRange(range: { startTick: number; endTick: number } | null) {
-      this.ranges.push(range && { startTick: range.startTick, endTick: range.endTick });
+      this.range = range && { startTick: range.startTick, endTick: range.endTick };
+      if (this.range) {
+        this.sent('range');
+        this.sought.push(this.range.startTick);
+      }
+      this.ranges.push(this.range);
     }
     renderScore() {}
     /** alphaTab makes a new player, with a new audio context, only when the player's mode has changed. */
@@ -671,6 +698,38 @@ test('a loop set before the player is ready is given to it once it is', () => {
   expect(alphaTabApi.made.ranges).toHaveLength(1);
 });
 
+test('a loop set after a bar was chosen, before the player is ready, starts at its first bar', () => {
+  sheet.seekBar(4);
+  sheet.setPractice(practice({ loop: { from: 1, to: 4 } }));
+
+  playerIsReady();
+  expect(alphaTabApi.made.range).toEqual({ startTick: BAR, endTick: 5 * BAR });
+  expect(alphaTabApi.made.tickPosition).toBe(BAR);
+  playerAt(BAR, true);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(1, 0);
+});
+
+test('a bar chosen after a loop was set, before the player is ready, is gone to once it is', () => {
+  sheet.setPractice(practice({ loop: { from: 1, to: 4 } }));
+  sheet.seekBar(3);
+  // Another setting is not a new loop.
+  sheet.setPractice(practice({ loop: { from: 1, to: 4 }, metronome: true }));
+
+  playerIsReady();
+  expect(alphaTabApi.made.range).toEqual({ startTick: BAR, endTick: 5 * BAR });
+  expect(alphaTabApi.made.tickPosition).toBe(3 * BAR);
+});
+
+test('a loop set and ended before the player is ready leaves the player at the bar it went to', () => {
+  sheet.seekBar(4);
+  sheet.setPractice(practice({ loop: { from: 1, to: 2 } }));
+  sheet.setPractice(practice({}));
+
+  playerIsReady();
+  expect(alphaTabApi.made.range).toBeNull();
+  expect(alphaTabApi.made.tickPosition).toBe(BAR);
+});
+
 test('a repeat inside a loop is played with its repeats', () => {
   open(REPEAT);
   playerIsReady();
@@ -733,16 +792,17 @@ test('a speed changed while playing leaves the player where it is', () => {
 
 test('with a loop, Restart goes to its first bar and bars outside it are not gone to', () => {
   playerIsReady();
+  // alphaTab's player goes to the start of the loop by itself.
   sheet.setPractice(practice({ loop: { from: 1, to: 3 } }));
 
   sheet.seekBar(2);
-  expect(alphaTabApi.made.sought).toEqual([2 * BAR]);
+  expect(alphaTabApi.made.sought).toEqual([BAR, 2 * BAR]);
   sheet.seekBar(0);
   sheet.seekBar(4);
-  expect(alphaTabApi.made.sought).toEqual([2 * BAR]);
+  expect(alphaTabApi.made.sought).toEqual([BAR, 2 * BAR]);
 
   sheet.restart();
-  expect(alphaTabApi.made.sought).toEqual([2 * BAR, BAR]);
+  expect(alphaTabApi.made.sought).toEqual([BAR, 2 * BAR, BAR]);
 });
 
 test('in a loop over a repeat, a bar is gone to at a time it is played inside the loop', () => {
@@ -753,7 +813,7 @@ test('in a loop over a repeat, a bar is gone to at a time it is played inside th
 
   sheet.seekBar(2);
   sheet.seekBar(1);
-  expect(alphaTabApi.made.sought).toEqual([4 * BAR, 3 * BAR]);
+  expect(alphaTabApi.made.sought).toEqual([3 * BAR, 4 * BAR, 3 * BAR]);
   sheet.restart();
   expect(alphaTabApi.made.tickPosition).toBe(3 * BAR);
 });
@@ -897,4 +957,130 @@ test('a pause during the count-in ends it', () => {
   expect(events.onCountIn).toHaveBeenLastCalledWith(null);
   clicksHeard(1);
   expect(events.onCountIn).toHaveBeenCalledTimes(2);
+});
+
+/** Plays from the start of a bar with the count-in on, up to the first beat of the count. */
+function countInAt(bar: number, changes: Partial<typeof DEFAULT_PRACTICE> = {}) {
+  playerIsReady();
+  sheet.setPractice(practice({ countIn: true, ...changes }));
+  sheet.seekBar(bar);
+  playerAt(bar * BAR, true);
+  sheet.play();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  clicksHeard(0);
+  alphaTabApi.made.sought.length = 0;
+}
+/** The count is over: alphaTab reports the place it plays from, as a jump. */
+function countEnds(tick: number) {
+  alphaTabApi.made.countingIn = false;
+  playerAt(tick, true);
+}
+
+test('a speed changed during the count-in is given to the player once the count is over', () => {
+  countInAt(4);
+  sheet.setPractice(practice({ countIn: true, speed: 90 }));
+  sheet.setPractice(practice({ countIn: true, speed: 80 }));
+  expect(alphaTabApi.made.speeds).toEqual([]);
+
+  countEnds(4 * BAR);
+  expect(alphaTabApi.made.speeds).toEqual([0.8]);
+  expect(alphaTabApi.made.sought).toEqual([]);
+  expect(alphaTabApi.made.sentWhileCountingIn).toEqual([]);
+  expect(events.onPosition).toHaveBeenLastCalledWith(4, 0);
+});
+
+test('a bar chosen, or Restart, during the count-in is gone to once the count is over', () => {
+  countInAt(1);
+  events.onPosition.mockClear();
+  sheet.seekBar(3);
+  expect(alphaTabApi.made.sought).toEqual([]);
+  countEnds(BAR);
+  expect(alphaTabApi.made.sought).toEqual([3 * BAR]);
+  // The screen already shows the bar that was chosen, and is not sent back to the old one.
+  expect(events.onPosition).not.toHaveBeenCalled();
+  playerAt(3 * BAR, true);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(3, 0);
+
+  changeState(alphaTab.synth.PlayerState.Paused);
+  sheet.play();
+  clicksHeard(0);
+  sheet.restart();
+  countEnds(3 * BAR);
+  expect(alphaTabApi.made.tickPosition).toBe(0);
+  expect(alphaTabApi.made.sentWhileCountingIn).toEqual([]);
+});
+
+test('a loop set or ended during the count-in is given to the player once the count is over', () => {
+  countInAt(4);
+  sheet.setPractice(practice({ countIn: true, loop: { from: 1, to: 2 } }));
+  expect(alphaTabApi.made.ranges).toEqual([]);
+  countEnds(4 * BAR);
+  expect(alphaTabApi.made.range).toEqual({ startTick: BAR, endTick: 3 * BAR });
+  expect(alphaTabApi.made.tickPosition).toBe(BAR);
+  playerAt(BAR, true);
+
+  changeState(alphaTab.synth.PlayerState.Paused);
+  sheet.play();
+  clicksHeard(0);
+  sheet.setPractice(practice({ countIn: true }));
+  countEnds(BAR);
+  expect(alphaTabApi.made.range).toBeNull();
+  expect(alphaTabApi.made.isLooping).toBe(false);
+  expect(alphaTabApi.made.sentWhileCountingIn).toEqual([]);
+});
+
+test('a pause during the count-in takes the player out of it, at the same place with the same loop', () => {
+  countInAt(2, { loop: { from: 1, to: 3 } });
+  changeState(alphaTab.synth.PlayerState.Paused);
+
+  expect(alphaTabApi.made.countingIn).toBe(false);
+  expect(alphaTabApi.made.range).toEqual({ startTick: BAR, endTick: 4 * BAR });
+  expect(alphaTabApi.made.isLooping).toBe(true);
+  expect(alphaTabApi.made.tickPosition).toBe(2 * BAR);
+
+  // What is chosen from now on is not held back.
+  sheet.seekBar(3);
+  expect(alphaTabApi.made.tickPosition).toBe(3 * BAR);
+  sheet.setPractice(practice({ countIn: true, loop: { from: 1, to: 3 }, speed: 70 }));
+  expect(alphaTabApi.made.speeds).toEqual([0.7]);
+  expect(alphaTabApi.made.sentWhileCountingIn).toEqual([]);
+});
+
+test('what was chosen during the count-in is used when it is paused', () => {
+  countInAt(4, { loop: { from: 3, to: 4 } });
+  sheet.setPractice(practice({ countIn: true, speed: 50 }));
+  sheet.seekBar(1);
+  changeState(alphaTab.synth.PlayerState.Paused);
+
+  expect(alphaTabApi.made.speeds).toEqual([0.5]);
+  expect(alphaTabApi.made.range).toBeNull();
+  expect(alphaTabApi.made.isLooping).toBe(false);
+  expect(alphaTabApi.made.tickPosition).toBe(BAR);
+  expect(alphaTabApi.made.sentWhileCountingIn).toEqual([]);
+});
+
+test('a pause during the count-in in the second time through a repeat stays there', () => {
+  open(REPEAT);
+  playerIsReady();
+  sheet.setPractice(practice({ countIn: true }));
+  playerAt(3 * BAR + 960, true);
+  sheet.play();
+  clicksHeard(0);
+
+  changeState(alphaTab.synth.PlayerState.Paused);
+  expect(alphaTabApi.made.tickPosition).toBe(3 * BAR + 960);
+  expect(alphaTabApi.made.sentWhileCountingIn).toEqual([]);
+});
+
+test('the report that the notes were loaded again does not end a count-in begun since', () => {
+  countInAt(1);
+  changeState(alphaTab.synth.PlayerState.Paused);
+  sheet.play();
+  changeState(alphaTab.synth.PlayerState.Paused, true);
+  changeState(alphaTab.synth.PlayerState.Playing);
+  events.onCountIn.mockClear();
+
+  clicksHeard(0);
+  expect(events.onCountIn).toHaveBeenCalledExactlyOnceWith(1);
+  expect(alphaTabApi.made.loadMidiForScore).toHaveBeenCalledTimes(1);
 });

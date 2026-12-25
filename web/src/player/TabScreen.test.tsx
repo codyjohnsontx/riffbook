@@ -122,8 +122,6 @@ beforeEach(() => {
   // The frame also loads the library, which is empty unless a test fills it.
   answers = { '/api/me': json({ email: 'player@example.com' }), '/api/tabs': json([]) };
   vi.stubGlobal('fetch', fetchMock);
-  // A screen with room for the practice tools, which hold the Auto-scroll key.
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('min-width'), media: query }));
   // The stand-in reports its first drawing a moment after it is made, as alphaTab does.
   createSheet.mockImplementation((...args: unknown[]) => {
     queueMicrotask((args[4] as SheetEvents).onDrawn);
@@ -165,21 +163,18 @@ test('opening a tab loads it from the API and shows its name, its first bar and 
   expect(trackIndex).toBe(0);
 });
 
-test('the keys under the window are the transport, the practice key and the two displays, then the practice tools', async () => {
+test('the keys under the window are the transport and the two displays, then the practice tools', async () => {
   await openPorchSteps();
 
   const tabScreen = within(screen.getByRole('main'));
   const names = (keys: HTMLElement[]) => keys.map((button) => button.getAttribute('aria-label') ?? button.textContent);
-  // The practice tools are a group of their own, tested in PracticeTools.test.tsx. The Practice key puts them away.
-  expect(tabScreen.getByRole('group', { name: 'Practice tools' })).toBeDefined();
-  fireEvent.click(key('Practice'));
-  expect(tabScreen.queryByRole('group', { name: 'Practice tools' })).toBeNull();
-  expect(names(tabScreen.getAllByRole('button'))).toEqual([
+  // The practice tools are a group of their own, tested in PracticeTools.test.tsx.
+  const tools = tabScreen.getByRole('group', { name: 'Practice tools' });
+  expect(names(tabScreen.getAllByRole('button').filter((button) => !tools.contains(button)))).toEqual([
     'Play',
     'Restart',
     'Prev bar',
     'Next bar',
-    'Practice',
     'Notes',
     'Sheet',
   ]);

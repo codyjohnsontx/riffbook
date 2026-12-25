@@ -1,6 +1,6 @@
 // The playing screen for one tab file. This module and everything it imports
 // (alphaTab among it) is loaded when a tab opens, not with the app.
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { TabFile } from '../app/api.ts';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
@@ -34,12 +34,20 @@ type TabViewProps = {
   onPlayed?: () => void;
 };
 
-/**
- * The practice tools take room from the tab. They start out shown where the screen has enough for both,
- * and put away on a phone, a tablet or a small laptop, where the Practice key brings them out.
- */
-function hasRoomForTools() {
-  return typeof matchMedia !== 'function' || matchMedia('(min-width: 1200px) and (min-height: 780px)').matches;
+/** The phone width of the styles. Only there are the practice tools a drawer, opened with the Practice key. */
+const PHONE_WIDTH = '(max-width: 640px)';
+
+function isPhoneWidth() {
+  return typeof matchMedia === 'function' && matchMedia(PHONE_WIDTH).matches;
+}
+
+function onWidthChange(changed: () => void) {
+  if (typeof matchMedia !== 'function') {
+    return () => {};
+  }
+  const query = matchMedia(PHONE_WIDTH);
+  query.addEventListener('change', changed);
+  return () => query.removeEventListener('change', changed);
 }
 
 /** Space is left alone where it already does something: it types in a field and presses a key that has the focus. */
@@ -94,7 +102,8 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
   const [playing, setPlaying] = useState(false);
   const [held, setHeld] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
-  const [toolsShown, setToolsShown] = useState(hasRoomForTools);
+  const phone = useSyncExternalStore(onWidthChange, isPhoneWidth);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   /** The tab's own tempo where the player is. */
   const [tempo, setTempo] = useState(score.tempo);
   /** The beat of the count-in being heard, if any. */
@@ -150,12 +159,14 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
     }
   });
   const loop = practice.loop;
-  const firstBar = loop?.from ?? 0;
-  const lastBar = loop?.to ?? barCount - 1;
+  // While the ends of a new loop are chosen the old one holds nothing, so every bar can be reached.
+  const played = useMemo(() => (choosing ? { ...practice, loop: null } : practice), [choosing, practice]);
+  const firstBar = played.loop?.from ?? 0;
+  const lastBar = played.loop?.to ?? barCount - 1;
 
   // With a loop, the bars outside it are not gone to: the nearest end of the loop is.
   function goToBar(to: number) {
-    const next = keepInLoop(Math.min(barCount - 1, Math.max(0, to)), loop);
+    const next = keepInLoop(Math.min(barCount - 1, Math.max(0, to)), played.loop);
     showChosen(next);
     transport.current?.seekBar(next);
   }
@@ -170,6 +181,18 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
     setChoosing(null);
     changePractice((was) => ({ ...was, loop: next }));
     showChosen(next.from);
+  }
+
+  // Giving up brings back the loop there was, and the player goes to its first bar.
+  function chooseLoop() {
+    if (!choosing) {
+      setChoosing({ first: null });
+      return;
+    }
+    setChoosing(null);
+    if (loop) {
+      showChosen(loop.from);
+    }
   }
 
   function clearLoop() {
@@ -286,7 +309,7 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
           autoScroll={autoScroll}
           choices={choices}
           onPickBar={pickBar}
-          practice={practice}
+          practice={played}
           loop={choosing && choosing.first !== null ? { from: choosing.first, to: choosing.first } : loop}
           events={{
             onSound: setSound,
@@ -315,9 +338,11 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
             Next bar
           </LitButton>
         </div>
-        <LitButton pressed={toolsShown} onClick={() => setToolsShown(!toolsShown)}>
-          Practice
-        </LitButton>
+        {phone && (
+          <LitButton pressed={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>
+            Practice
+          </LitButton>
+        )}
         <div className="key-group" role="group" aria-label="Displays">
           <LitButton pressed={shown.notes} onClick={() => toggle('notes')}>
             Notes
@@ -326,14 +351,14 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
             Sheet
           </LitButton>
         </div>
-        {toolsShown && (
+        {(!phone || drawerOpen) && (
           <PracticeTools
             practice={practice}
             onChange={changePractice}
             tracks={tracks}
             tempo={tempo}
             choosingLoop={choosing !== null}
-            onSetLoop={() => setChoosing(choosing ? null : { first: null })}
+            onSetLoop={chooseLoop}
             onClearLoop={clearLoop}
             autoScroll={autoScroll}
             onAutoScroll={setAutoScroll}

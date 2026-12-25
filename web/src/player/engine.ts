@@ -107,14 +107,14 @@ export type Sheet = {
   /**
    * Moves the player to the start of a bar. If it is playing, it plays on from there.
    * A bar that is played more than once is gone to at the nearest time it is played, forward for a later bar and back for an earlier one.
-   * A bar outside the loop is not gone to.
+   * A bar outside the loop is not gone to. During a count-in the player goes there once the count is over.
    */
   seekBar(barIndex: number): void;
   /** Moves the player to the start of the tune, or of the loop when there is one. */
   restart(): void;
   /**
    * Plays the tab the way the practice settings say, from now on. A new loop sends the player to its first bar.
-   * With a loop, the bars outside it cannot be gone to.
+   * With a loop, the bars outside it cannot be gone to. A speed or loop changed during a count-in is used once the count is over.
    */
   setPractice(practice: Practice): void;
   /** Fetches the sounds, and the code that plays them, again after they failed to load. The player stays at its bar. */
@@ -232,7 +232,7 @@ export function createSheet(
   api.postRenderFinished.on(events.onDrawn);
   api.renderer.error.on(events.onError);
 
-  /** A bar chosen before the player was ready, to go to once it is. */
+  /** A bar chosen while the player could not be sent anywhere, to go to once it can. */
   let waitingBar: number | null = null;
   /**
    * The tick at which the bar the player was last sent to starts, until it reports being there,
@@ -248,13 +248,19 @@ export function createSheet(
     clearTimeout(heldTimer);
     clearTimeout(stalledTimer);
   }
-  /** How the screen last asked for the tab to be played, and the loop and the mutes and solos the player has been given. */
+  /** How the screen last asked for the tab to be played, and the speed, the loop and the mutes and solos the player has been given. */
   let practice = DEFAULT_PRACTICE;
+  let speed = DEFAULT_PRACTICE.speed;
   let loop: { key: string; first: alphaTab.midi.MasterBarTickLookup; end: number } | null = null;
   let mix = '/';
   let tempo: number | null = null;
   /** The count-in before playing is on its way, and how many of its beats were heard. Null while there is none. */
   let counted: number | null = null;
+
+  // During its count-in alphaTab loses its place when it is sent somewhere, and setting a speed or a loop sends it too.
+  function canBeSent() {
+    return api.isReadyForPlayback && counted === null;
+  }
 
   // With repeats a bar is played more than once, so the bar is looked up by the tick being played.
   // A tune that opens with a grace note starts a little before tick 0, and that is still its first bar.
@@ -279,7 +285,7 @@ export function createSheet(
     if (!score.masterBars[barIndex]) {
       return;
     }
-    if (!cache || !api.isReadyForPlayback) {
+    if (!cache || !canBeSent()) {
       waitingBar = barIndex;
       return;
     }
@@ -303,17 +309,21 @@ export function createSheet(
 
   const loopKey = (range: Practice['loop']) => (range ? `${range.from}-${range.to}` : '');
 
+  function dropLoop() {
+    loop = null;
+    api.isLooping = false;
+    api.playbackRange = null;
+  }
+
   // alphaTab plays a range of ticks over and over. Giving it a range also sends the player to its start.
   function applyLoop() {
     const cache = api.tickCache;
-    if (!cache || !api.isReadyForPlayback || loopKey(practice.loop) === (loop?.key ?? '')) {
+    if (!cache || !canBeSent() || loopKey(practice.loop) === (loop?.key ?? '')) {
       return;
     }
     const span = practice.loop && loopSpan(cache.masterBars, practice.loop);
     if (!span) {
-      loop = null;
-      api.isLooping = false;
-      api.playbackRange = null;
+      dropLoop();
       return;
     }
     loop = { key: loopKey(practice.loop), first: span.first, end: span.last.end };
@@ -324,6 +334,23 @@ export function createSheet(
     range.endTick = span.last.end;
     api.isLooping = true;
     api.playbackRange = range;
+  }
+
+  // Only a new speed is passed on: alphaTab moves the player to set one, even the one it has.
+  function applySpeed() {
+    if (counted === null && practice.speed !== speed) {
+      speed = practice.speed;
+      api.playbackSpeed = speed / 100;
+    }
+  }
+
+  /** Gives the player what it could not be given earlier. */
+  function catchUp() {
+    applySpeed();
+    applyLoop();
+    if (waitingBar !== null) {
+      seekBar(waitingBar);
+    }
   }
 
   // The player forgets mutes and solos it is given before it is ready, so they wait for it.
@@ -344,37 +371,43 @@ export function createSheet(
   function setPractice(next: Practice) {
     const was = practice;
     practice = next;
-    // Only what changed is passed on: alphaTab moves the player to set a speed, even the one it has.
-    if (next.speed !== was.speed) {
-      api.playbackSpeed = next.speed / 100;
-    }
     if (next.metronome !== was.metronome) {
       api.metronomeVolume = next.metronome ? 1 : 0;
     }
     if (next.countIn !== was.countIn) {
       api.countInVolume = next.countIn ? 1 : 0;
     }
+    if (next.loop && loopKey(next.loop) !== loopKey(was.loop) && !canBeSent()) {
+      waitingBar = next.loop.from;
+    }
     applyMix();
+    applySpeed();
     applyLoop();
   }
 
   function endCountIn() {
-    if (counted !== null) {
-      counted = null;
-      events.onCountIn(null);
-    }
+    counted = null;
+    events.onCountIn(null);
   }
 
   // On a pause alphaTab goes back to the start of the beat, but always to the first time the beat is
-  // played. This keeps the beat and puts the player back in the repeat it was in.
-  function stayInRepeat() {
-    if (!current || !api.tickCache) {
-      return;
+  // played. This keeps the beat and puts the player back in the repeat it was in. A pause during the
+  // count-in leaves alphaTab in it, which only loading the notes again ends. That also drops the loop.
+  function settleAfterPause() {
+    const bar = current;
+    const offset = bar && api.tickCache ? api.tickPosition - api.tickCache.getMasterBarStart(bar.masterBar) : 0;
+    const lowest = bar ? lowestOffset(bar) : 0;
+    const inBar = bar !== null && sought === null && offset >= lowest && offset < bar.end - bar.start;
+    const chosen = waitingBar !== null;
+    if (counted !== null) {
+      endCountIn();
+      dropLoop();
+      api.loadMidiForScore();
+      catchUp();
     }
-    const offset = api.tickPosition - api.tickCache.getMasterBarStart(current.masterBar);
-    const lowest = lowestOffset(current);
-    const inBar = sought === null && offset >= lowest && offset < current.end - current.start;
-    sendTo(current, inBar ? offset : lowest);
+    if (bar && !chosen) {
+      sendTo(bar, inBar ? offset : lowest);
+    }
   }
 
   // The context alphaTab plays through. It is not part of alphaTab's public types, so it may be missing.
@@ -401,17 +434,13 @@ export function createSheet(
       events.onTimes(api.tickCache);
     }
     applyMix();
-    applyLoop();
-    if (waitingBar !== null) {
-      seekBar(waitingBar);
-    }
+    catchUp();
   });
   api.playerStateChanged.on((change) => {
     if (change.state !== alphaTab.synth.PlayerState.Playing) {
       stopWaitingForSound();
-      endCountIn();
       if (!change.stopped) {
-        stayInRepeat();
+        settleAfterPause();
       }
     }
     events.onPlaying(change.state === alphaTab.synth.PlayerState.Playing);
@@ -434,6 +463,7 @@ export function createSheet(
     // The player stands still during the count-in. Once it moves, or is put where it was after a count, the count is over.
     if (counted !== null && (!position.isSeek || counted > 0)) {
       endCountIn();
+      catchUp();
     }
     if (waitingBar !== null) {
       return;
