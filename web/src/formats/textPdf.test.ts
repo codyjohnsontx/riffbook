@@ -199,6 +199,33 @@ describe('lining up columns', () => {
     expect(layoutIssues(result)).toEqual([]);
   });
 
+  it.each([0, 1, 1.5, 2, 3])('keeps two-digit frets together when letters stand %s points apart', async (spacing) => {
+    const lines = ['e|--12--3--|', 'B|--1---3--|', 'G|--10--0--|', 'D|--2---0--|', 'A|--3---2--|', 'E|------3--|'];
+    const content = [`${spacing} Tc`, ...linesAt(50, 700, lines, { font: 'helvetica' })];
+    const result = await read(makePdf([{ content }]));
+    expect(result.text).toBe(lines.join('\n'));
+    expect(result.alphaTex).toBe(typed(lines));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it('keeps spaces that the file leaves out between dashes', async () => {
+    const lines = ['e| - 12- - 3 -', 'B| - 1 - - 3 -', 'G| - 0 - - 0 -', 'D| - 2 - - 0 -', 'A| - 3 - - 2 -', 'E| - - - - 3 -'];
+    const content = lines.map((line, i) => {
+      // Character widths of 10-point Helvetica.
+      const width = (character: string) => ({ '|': 2.6, '-': 3.33, ' ': 2.78, G: 7.78, D: 7.22 })[character] ?? 5.56;
+      let x = 50;
+      return [...line]
+        .map((character) => {
+          const command = character === ' ' ? '' : textAt(x, 700 - i * 12, character, { font: 'helvetica' });
+          x += width(character);
+          return command;
+        })
+        .join('\n');
+    });
+    const result = await read(makePdf([{ content }]));
+    expect(result.text).toBe(lines.join('\n'));
+  });
+
   it('reports a proportional block that lines up neither way', async () => {
     const lines = first.map((line, i) => (i === 2 ? line.replace('|-5', '|-----5') : line));
     const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));
@@ -292,6 +319,55 @@ describe('pages and blocks', () => {
     expect(result.issues.map(({ kind }) => kind)).toEqual(['layout']);
   });
 
+  it.each([
+    ['named strings, half a line lower', second, 6, 12],
+    ['named strings, some lines and a half lower', second, 42, 12],
+    ['named strings with other line spacing', second, 0, 14],
+    ['strings without names, half a line lower', second.map((line) => line.slice(1)), 6, 12],
+  ])('reads two columns at different heights: %s', async (_, lines, lower, leading) => {
+    const content = [
+      textAt(200, 800, 'A heading that runs across both columns'),
+      ...linesAt(50, 700, lines),
+      ...linesAt(300, 700 - lower, lines, { leading }),
+    ];
+    const result = await read(makePdf([{ content }]));
+    expect(result.alphaTex).toBe(typed([...lines, '', ...lines]));
+    expect(layoutIssues(result)).toEqual([expect.stringContaining('two columns')]);
+  });
+
+  it('reads systems at different sides of the page from top to bottom', async () => {
+    const other = first.map((line) => line.slice(0, 18));
+    const content = [...linesAt(50, 700, second), ...linesAt(300, 600, other), ...linesAt(50, 500, second)];
+    const result = await read(makePdf([{ content }]));
+    expect(result.alphaTex).toBe(typed([...second, '', ...other, '', ...second]));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it('does not take frets after a wide gap for the names of a second column', async () => {
+    const lines = [3, 5, 4, 5, 3, 3].map((fret, i) => `${'eBGDAE'[i]}|-------|    ${fret}---${fret}---|`);
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines) }]));
+    expect(result.text).toBe(lines.join('\n'));
+    expect(result.alphaTex).toBe(typed(lines));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it('reads a second column whose strings are numbered', async () => {
+    const lines = second.map((line, i) => `${i + 1}${line.slice(1)}`);
+    const result = await read(makePdf([{ content: [...linesAt(50, 700, lines), ...linesAt(300, 700, lines)] }]));
+    expect(result.text).toBe([...lines, '', ...lines].join('\n'));
+  });
+
+  it('points to a line of the text when the last page is damaged', async () => {
+    const pdf = makePdf([{ content: linesAt(50, 700, first) }, { content: linesAt(50, 700, first) }]);
+    // The second page is no longer in the file.
+    const damaged = new TextDecoder('latin1').decode(pdf).replace('/Kids [6 0 R 8 0 R]', '/Kids [6 0 R 99 0 R]');
+    const result = await read(Uint8Array.from(damaged, (character) => character.charCodeAt(0)));
+    expect(result.text).toBe(first.join('\n'));
+    expect(result.issues).toEqual([
+      expect.objectContaining({ kind: 'layout', page: 2, line: 6, message: 'Page 2 is damaged and was left out.' }),
+    ]);
+  });
+
   it('names the pages without text', async () => {
     const result = await read(makePdf([{ content: linesAt(50, 700, first) }, { content: ['0 0 50 50 re f'] }]));
     expect(result.issues.find(({ page }) => page === 2)?.message).toBe('There is no text on page 2.');
@@ -357,6 +433,18 @@ describe('the worker', () => {
     const result = await readTextPdf(new Blob([new Uint8Array(maxTextPdfBytes + 1)]));
     expect(result).toEqual({ status: 'too-large', maxBytes: maxTextPdfBytes });
     expect(start).not.toHaveBeenCalled();
+  });
+
+  it('answers when the file can no longer be read or the worker does not start', async () => {
+    vi.stubGlobal('Worker', FakeWorker);
+    const moved = new Blob(['%PDF']);
+    moved.arrayBuffer = () => Promise.reject(new DOMException('Gone', 'NotReadableError'));
+    expect(await readTextPdf(moved)).toEqual({ status: 'failed' });
+
+    vi.stubGlobal('Worker', function () {
+      throw new DOMException('Blocked', 'SecurityError');
+    });
+    expect(await readTextPdf(new Blob(['%PDF']))).toEqual({ status: 'failed' });
   });
 
   it('is stopped after an answer, an error or too much time', async () => {

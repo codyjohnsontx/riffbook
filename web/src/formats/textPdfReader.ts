@@ -70,7 +70,8 @@ function readPages(pages: PdfPage[], unreadable: number[], pageCount: number): T
     ...unreadable.map((page) => ({
       kind: 'layout' as const,
       page,
-      line: 1 + layout.pages.filter((other) => other < page).length,
+      // There is no line after a damaged last page.
+      line: Math.min(layout.lines.length, 1 + layout.pages.filter((other) => other < page).length),
       column: 1,
       text: '',
       message: `Page ${page} is damaged and was left out.`,

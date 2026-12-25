@@ -39,26 +39,30 @@ export type TextPdfResult =
   | { status: 'too-many-pages'; pageCount: number; maxPages: number }
   | { status: 'too-long'; maxLength: number }
   | { status: 'timed-out' }
-  /** The reader could not be loaded, for example offline, or it ran out of memory. */
+  /** The file could not be opened any more, or the reader could not be loaded, as when offline, or ran out of memory. */
   | { status: 'failed' };
 
 export async function readTextPdf(file: Blob): Promise<TextPdfResult> {
   if (file.size > maxTextPdfBytes) return { status: 'too-large', maxBytes: maxTextPdfBytes };
-  const bytes = new Uint8Array(await file.arrayBuffer());
 
-  const worker = new Worker(new URL('./textPdf.worker.ts', import.meta.url), { type: 'module' });
+  let worker: Worker | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const started = new Worker(new URL('./textPdf.worker.ts', import.meta.url), { type: 'module' });
+    worker = started;
     return await new Promise<TextPdfResult>((resolve) => {
       timer = setTimeout(() => resolve({ status: 'timed-out' }), timeLimit);
-      worker.addEventListener('error', () => resolve({ status: 'failed' }));
-      worker.addEventListener('message', ({ data }: MessageEvent) => {
+      started.addEventListener('error', () => resolve({ status: 'failed' }));
+      started.addEventListener('message', ({ data }: MessageEvent) => {
         if (data.riffbookResult) resolve(data.riffbookResult);
       });
-      worker.postMessage({ riffbookPdf: bytes }, [bytes.buffer]);
+      started.postMessage({ riffbookPdf: bytes }, [bytes.buffer]);
     });
+  } catch {
+    return { status: 'failed' };
   } finally {
     clearTimeout(timer);
-    worker.terminate();
+    worker?.terminate();
   }
 }

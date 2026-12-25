@@ -119,9 +119,10 @@ function toRows(glyphs: PdfGlyph[]): Row[] {
 function splitColumns(rows: Row[]): { parts: Row[][]; hasColumns: boolean } {
   const ownStarts = rows.map(secondStringStart);
   const starts = ownStarts.filter((x) => x !== null);
-  if (starts.length < minColumnRows) return { parts: rows.length ? [rows] : [], hasColumns: false };
+  const middle =
+    starts.length < minColumnRows ? interleavedStart(rows) : starts.sort((a, b) => a - b)[starts.length >> 1];
+  if (middle === null) return { parts: rows.length ? [rows] : [], hasColumns: false };
 
-  const middle = starts.sort((a, b) => a - b)[starts.length >> 1];
   const parts: Row[][] = [];
   let left: Row[] = [];
   let right: Row[] = [];
@@ -152,6 +153,33 @@ function splitColumns(rows: Row[]): { parts: Row[][]; hasColumns: boolean } {
   return { parts, hasColumns: true };
 }
 
+/**
+ * Where the right one of two tabs starts that stand side by side at different heights, or null. Their strings are
+ * in rows of their own, with a string of one tab between two of the other.
+ */
+function interleavedStart(rows: Row[]): number | null {
+  const strings = rows
+    .map((row) => row.filter(isVisible))
+    // Leaves out headings such as "---- Chorus ----".
+    .filter(
+      (row) =>
+        looksLikeString(row) &&
+        row.slice(row.findIndex(isStringSign)).every((glyph) => isStringSign(glyph) || isMark(glyph)),
+    )
+    .map((row) => ({ start: row[0].x, end: row[row.length - 1].x + row[row.length - 1].width, size: row[0].size }));
+  for (const { start: middle } of [...strings].sort((a, b) => a.start - b.start)) {
+    const sides = strings.map(({ start, end, size }) =>
+      start >= middle ? 'right' : end <= middle - size / 2 ? 'left' : 'across',
+    );
+    const isInterleaved = sides.some(
+      (side, i) => i > 1 && side === sides[i - 2] && side !== sides[i - 1] && !sides.slice(i - 2, i).includes('across'),
+    );
+    const count = (wanted: string) => sides.filter((side) => side === wanted).length;
+    if (isInterleaved && count('left') >= minColumnRows && count('right') >= minColumnRows) return middle;
+  }
+  return null;
+}
+
 /** Where a second named string starts in a row that has two of them side by side, or null. */
 function secondStringStart(row: Row): number | null {
   const visible = row.filter(isVisible);
@@ -160,7 +188,8 @@ function secondStringStart(row: Row): number | null {
     const previous = visible[i - 1];
     if (i < visible.length && visible[i].x - previous.x - previous.width < gutter * previous.size) continue;
     const part = visible.slice(start, i).map(({ text }) => text).join('');
-    if (!/^(?:[A-Ga-g][#♯b♭]?\d?|[1-8])[|:]?[-|‐-―−].*[-|‐-―−]/.test(part)) return null;
+    // A digit is only a name in front of a bar line or colon, otherwise it is a fret after a wide gap.
+    if (!/^(?:[A-Ga-g][#♯b♭]?\d?|[1-8](?=[|:]))[|:]?[-|‐-―−].*[-|‐-―−]/.test(part)) return null;
     if (start > 0) return visible[start].x;
     start = i;
   }
@@ -204,7 +233,8 @@ function layOutBlock(block: Row[]): { lines: string[]; problem?: string } {
   const grid = onGrid(rows, cell);
   if (grid) return { lines: join(rows, grid, cell) };
 
-  const counted = rows.map(({ core }) => inOrder(core));
+  const spacing = findSpacing(rows);
+  const counted = rows.map(({ core }) => inOrder(core, spacing));
   const isString = findStrings(rows);
   const columns = counted.map((text) => [...text].map((text, place) => ({ text, place })).filter(isVisible));
   const markersIn = (placed: Placed[][]) =>
@@ -216,7 +246,7 @@ function layOutBlock(block: Row[]): { lines: string[]; problem?: string } {
   const { cores, hasSplits } =
     byCount <= byPlace ? { cores: counted, hasSplits: false } : byPosition(rows, isString, cell);
   return {
-    lines: join(rows, cores, usualSpace * rows[0].core[0].size),
+    lines: join(rows, cores, usualSpace * rows[0].core[0].size, spacing),
     problem:
       Math.min(byCount, byPlace) > 0 || hasSplits
         ? 'The strings of this block could not be lined up exactly, so notes may be in the wrong place or chords split.'
@@ -270,27 +300,41 @@ function findStrings(rows: StringRow[]): boolean[] {
 }
 
 /** Puts names, strings and the text after them together, with all strings starting in the same column. */
-function join(rows: StringRow[], cores: string[], space: number): string[] {
+function join(rows: StringRow[], cores: string[], space: number, spacing = 0): string[] {
   const labels = rows.map(({ label, core }) => {
-    const text = inOrder(label).trim();
+    const text = inOrder(label, spacing).trim();
     const last = label.findLast(isVisible);
     // A gap in front of the string is kept as one space, whatever its width.
-    return last && core[0].x - last.x - last.width > touching * last.size + space * 0.5 ? `${text} ` : text;
+    return last && core[0].x - last.x - last.width > (touching + spacing) * last.size + space * 0.5 ? `${text} ` : text;
   });
   const width = Math.max(...labels.map((label) => label.length));
   return rows.map(({ core, tail }, i) => {
     const end = core[core.length - 1];
-    return `${labels[i].padStart(width)}${cores[i]}${inOrder([end, ...tail]).slice(end.text.length)}`.trimEnd();
+    return `${labels[i].padStart(width)}${cores[i]}${inOrder([end, ...tail], spacing).slice(end.text.length)}`.trimEnd();
   });
 }
 
-/** Characters in their order, with spaces for the gaps between them. */
-function inOrder(row: Row): string {
+/**
+ * How far apart the letters of a block were set, as a share of the font size. It widens every gap, so it is the
+ * smallest one: a block where any two characters touch has none.
+ */
+function findSpacing(rows: StringRow[]): number {
+  const gaps = rows.flatMap(({ core }) => core.slice(1).map((glyph, i) => gapBetween(core[i], glyph)));
+  return Math.max(0, gaps.reduce((least, gap) => Math.min(least, gap)));
+}
+
+/** A share of the font size. */
+function gapBetween(previous: PdfGlyph, glyph: PdfGlyph): number {
+  return (glyph.x - previous.x - previous.width) / previous.size;
+}
+
+/** Characters in their order, with spaces for the gaps between them beyond the usual `spacing`. */
+function inOrder(row: Row, spacing = 0): string {
   let text = '';
   for (const [i, glyph] of row.entries()) {
     const previous = row[i - 1];
     if (previous) {
-      const gap = (glyph.x - previous.x - previous.width) / previous.size;
+      const gap = gapBetween(previous, glyph) - spacing;
       if (gap > touching) text += ' '.repeat(Math.min(50, Math.max(1, Math.round(gap / usualSpace))));
     }
     text += glyph.text;
