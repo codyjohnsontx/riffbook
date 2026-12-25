@@ -138,6 +138,7 @@ function ShareDialog({ tabId, onClose }: { tabId: string; onClose: () => void })
       className="share-dialog"
       aria-labelledby={`${id}-name`}
       aria-describedby={`${id}-about`}
+      closedby={stopping ? 'none' : undefined}
       onClose={onClose}
       onCancel={(event) => {
         // Escape waits for Stop sharing to finish, so its outcome is not missed.

@@ -169,7 +169,7 @@ test('Stop sharing ends the link, takes it off the dialog and leaves only Close'
   expect(document.activeElement).toBe(key('Close'));
 });
 
-test('while Stop sharing is on its way the keys wait, and Escape does not close the dialog', async () => {
+test('while Stop sharing is on its way the keys wait, and Escape does not close the dialog however often it is pressed', async () => {
   let answer!: (response: Response) => void;
   answers[`DELETE ${SHARE}`] = () => new Promise((resolve) => (answer = resolve));
   const dialog = await openDialog();
@@ -179,8 +179,12 @@ test('while Stop sharing is on its way the keys wait, and Escape does not close 
   expect(key('Stopping').disabled).toBe(true);
   expect(key('Copy link').disabled).toBe(true);
   expect(key('Close').disabled).toBe(true);
-  act(() => pressEscape(dialog));
-  expect(screen.getByRole('dialog')).toBe(dialog);
+  for (let press = 0; press < 3; press += 1) {
+    act(() => pressEscape(dialog));
+    expect(screen.getByRole('dialog')).toBe(dialog);
+  }
+  // A browser that does not know closedby still asks, and is refused.
+  expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(false);
 
   await act(async () => answer(new Response(null, { status: 204 })));
   expect(screen.getByRole('status').textContent).toBe('Sharing has stopped. The link no longer works.');
