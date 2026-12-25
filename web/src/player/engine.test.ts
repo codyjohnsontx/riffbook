@@ -1,6 +1,6 @@
 import * as alphaTab from '@coderline/alphatab';
-import { beforeEach, expect, test, vi } from 'vitest';
-import { createSheet, readScore } from './engine.ts';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createSheet, DRAWING_GIVE_UP_AFTER_MS, readScore } from './engine.ts';
 import type { Sheet, SheetLook } from './engine.ts';
 import type { Score } from './notes.ts';
 
@@ -22,6 +22,10 @@ const alphaTabApi = vi.hoisted(() => {
       AlphaTabApi.made = this;
     }
     renderScore() {}
+    destroy() {}
+    drawingFinishes() {
+      this.postRenderFinished.trigger();
+    }
     soundFontLoadFails() {
       this.error.trigger();
     }
@@ -50,9 +54,14 @@ let score: Score;
 let sheet: Sheet;
 
 beforeEach(() => {
+  vi.useFakeTimers();
   onError.mockClear();
   score = readScore(new TextEncoder().encode('3.3.4 5.3 7.3 8.3 | r.1 | r.1 | r.1 | 3.3.1'), 'alphatex');
   sheet = createSheet(document.createElement('div'), score, 0, look, vi.fn(), onError);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 test('a SoundFont that does not load is not reported as a failed drawing', () => {
@@ -63,6 +72,26 @@ test('a SoundFont that does not load is not reported as a failed drawing', () =>
 test('a drawing that fails is reported once', () => {
   alphaTabApi.made.drawingFails();
   expect(onError).toHaveBeenCalledTimes(1);
+});
+
+test('a first drawing that never finishes is reported as failed, once', () => {
+  // alphaTab says nothing when its worker file does not load.
+  vi.advanceTimersByTime(DRAWING_GIVE_UP_AFTER_MS - 1);
+  expect(onError).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(onError).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(DRAWING_GIVE_UP_AFTER_MS);
+  expect(onError).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['finished', () => alphaTabApi.made.drawingFinishes(), 0],
+  ['failed', () => alphaTabApi.made.drawingFails(), 1],
+  ['was closed', () => sheet.destroy(), 0],
+])('a drawing that %s in time is not reported again later', (_, happens, reports) => {
+  happens();
+  vi.advanceTimersByTime(DRAWING_GIVE_UP_AFTER_MS);
+  expect(onError).toHaveBeenCalledTimes(reports);
 });
 
 /** Lays the score out with alphaTab's own renderer, which needs no browser, and gives where it put each bar. */
