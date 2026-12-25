@@ -63,7 +63,7 @@ The window has two displays, each switched by its own key. The last one lit stay
 - **Notes** shows the chosen bar of the chosen track as strings and frets, highest string at the top. Fret numbers take the colour of their string. A screen reader gets the same notes as a list.
 - **Sheet** is alphaTab's own drawing of the track: tab, with standard notation when the file has it. The chosen bar is marked. Click a bar to choose it.
 
-Prev bar and Next bar step through the bars. A file with more than one track gets a track selector. A track the file has no tab for (a piano part, say) still shows its sheet, and the notes display says there are no frets to show. A file that cannot be read shows a message in place of the displays. At phone width the window takes the height the screen has left between the tab's name and the keys.
+Prev bar and Next bar step through the bars. A file with more than one track gets a track selector. A track the file has no tab for (a piano part, say) still shows its sheet, and the notes display says there are no frets to show. A bar with a repeat sign shows the notes of the bar or the two bars it repeats. A file that cannot be read shows a message in place of the displays, and a sheet that is not drawn within 30 seconds says so. At phone width, and on a phone held sideways, the window takes the height the screen has left between the tab's name and the keys, and never less than 460 px, so on a low screen the page scrolls.
 
 Nothing plays yet. The transport and the practice tools come in later changes. alphaTab's synthesizer and the SoundFont are already loaded with a tab, so those changes only add controls.
 

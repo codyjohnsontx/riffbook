@@ -2,9 +2,11 @@ import * as alphaTab from '@coderline/alphatab';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { RETRY_EVERY_MS } from '../app/api.ts';
 import appStyles from '../app/App.css?raw';
 import { App } from '../app/App.tsx';
 import libraryStyles from '../library/library.css?raw';
+import { rulesAt } from '../test-layout.ts';
 import type { Sheet } from './engine.ts';
 import { longStudy } from './fixtures/long-study.ts';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
@@ -74,6 +76,8 @@ async function openPorchSteps() {
   answers[CONTENT] = file(text(porchSteps), 'alphatex');
   openTab();
   await screen.findByRole('heading', { name: 'Porch Steps' });
+  // The sheet is started a moment after the screen is shown.
+  await waitFor(() => expect(createSheet).toHaveBeenCalled());
 }
 
 /** What a screen reader is given for the chosen bar. */
@@ -478,6 +482,43 @@ test('a tab that does not exist says so', async () => {
 
   expect((await screen.findByRole('alert')).textContent).toBe('This tab does not exist. It may have been deleted.');
   expect(createSheet).not.toHaveBeenCalled();
+});
+
+test('once a tab is known not to exist, its file is not asked for again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  answers[TAB] = status(404);
+  // The server is still waking for the file, which the app would go on asking for.
+  answers[CONTENT] = status(503);
+  openTab();
+  expect((await screen.findByRole('alert')).textContent).toBe('This tab does not exist. It may have been deleted.');
+
+  const asked = () => fetchMock.mock.calls.filter(([input]) => input === CONTENT).length;
+  const before = asked();
+  await act(() => vi.advanceTimersByTimeAsync(3 * RETRY_EVERY_MS));
+  expect(asked()).toBe(before);
+  expect(screen.queryByText('Waking the server', { exact: false })).toBeNull();
+});
+
+test.each([
+  [390, 844, true],
+  // A phone held sideways: the notes and the sheet do not fit a window as low as the screen.
+  [844, 390, true],
+  [932, 430, true],
+  [1024, 600, false],
+  [1440, 900, false],
+])('on a %i by %i screen the window keeps a least height, so the page scrolls: %s', async (width, height, phone) => {
+  await openPorchSteps();
+
+  // jsdom does not work out a size given as a variable, so the rule is looked up as it is written.
+  const window = document.querySelector('.player-window')!;
+  const leastHeight = rulesAt(playerStyles, width, height).some((rule) => {
+    const [selector, sets] = rule.split('{');
+    return window.matches(selector.trim()) && sets.includes('var(--window-tall)');
+  });
+  expect(leastHeight).toBe(phone);
 });
 
 test('a tab that fails to load can be tried again', async () => {

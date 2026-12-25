@@ -198,11 +198,11 @@
 }
 
 /*
- * Phone width: the open tab is a screen of its own. The window takes what the
- * name above it and the keys below it leave of the screen, and on a short
- * screen it keeps a least height and the page scrolls.
+ * Phone width, or a phone held sideways: the open tab is a screen of its own.
+ * The window takes what the name above it and the keys below it leave of the
+ * screen, and on a short screen it keeps a least height and the page scrolls.
  */
-@media (max-width: 640px) {
+@media (max-width: 640px), (max-height: 499px) {
   .tab-view > .glass.player-window {
     flex: 1 1 var(--window-tall);
   }
