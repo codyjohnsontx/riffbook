@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { GIVE_UP_AFTER_MS, RETRY_EVERY_MS, SLOW_AFTER_MS } from './api.ts';
 import { App } from './App.tsx';
 import appStyles from './App.css?raw';
+import libraryStyles from '../library/library.css?raw';
 
 // The API is mocked at fetch. Each test says how it answers, by path.
 type Answer = () => Response | Promise<Response>;
@@ -197,4 +198,51 @@ test('on a wide screen the right column fills all three rows, or leaves the last
   cleanup();
   renderAt('/tabs/1');
   expect(await rows()).toBe('1 / span 2');
+});
+
+/** The media queries of the style sheets that place the two columns. */
+const layoutQueries = [appStyles, libraryStyles].flatMap((sheet) =>
+  Array.from(sheet.matchAll(/@media ([^{]+)\{/g), ([, query]) => query.trim()),
+);
+const twoColumnQueries = layoutQueries.filter((query) => query.includes('min-width'));
+const phoneQueries = layoutQueries.filter((query) => query.includes('max-width'));
+
+/** Whether a media query holds on a screen of this size. It knows the width and height limits, which is all these sheets use. */
+function holds(query: string, width: number, height: number) {
+  return query.split(',').some((part) => {
+    const limits = Array.from(part.matchAll(/\((min|max)-(width|height): (\d+)px\)/g));
+    return (
+      limits.length > 0 &&
+      limits.every(([, limit, side, px]) => {
+        const size = side === 'width' ? width : height;
+        return limit === 'min' ? size >= Number(px) : size <= Number(px);
+      })
+    );
+  });
+}
+
+test('both style sheets have layout rules to check', () => {
+  expect(twoColumnQueries).toHaveLength(2);
+  expect(phoneQueries).toHaveLength(1);
+});
+
+test.each([
+  [390, 844],
+  [640, 900],
+  // Phones held sideways: wide, but too low for a list under the search and the filter.
+  [812, 375],
+  [844, 390],
+  [932, 430],
+])('a %i by %i screen gets the phone layout, one screen at a time', (width, height) => {
+  expect(phoneQueries.map((query) => holds(query, width, height))).toEqual([true]);
+  expect(twoColumnQueries.map((query) => holds(query, width, height))).toEqual([false, false]);
+});
+
+test.each([
+  [1024, 600],
+  [1024, 768],
+  [1440, 900],
+])('a %i by %i screen gets the two columns', (width, height) => {
+  expect(phoneQueries.map((query) => holds(query, width, height))).toEqual([false]);
+  expect(twoColumnQueries.map((query) => holds(query, width, height))).toEqual([true, true]);
 });

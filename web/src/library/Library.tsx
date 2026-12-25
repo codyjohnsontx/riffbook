@@ -105,8 +105,10 @@ export function Library({ openTabId }: { openTabId?: string }) {
     if (place < 0 || document.activeElement !== document.body) {
       return;
     }
-    const links = list.current?.querySelectorAll<HTMLElement>('.tab-link') ?? [];
-    const next = links[Math.min(place, links.length - 1)] ?? searchField.current;
+    const rows = list.current?.querySelectorAll('.tab-row') ?? [];
+    const row = rows[Math.min(place, rows.length - 1)];
+    // The title link, the title field of a row being renamed, or Keep on a row that is asking.
+    const next = row?.querySelector<HTMLElement>('.tab-link, .field, .soft-key:last-child') ?? searchField.current;
     next?.focus();
   });
 
@@ -140,7 +142,8 @@ export function Library({ openTabId }: { openTabId?: string }) {
     release(deleted.id);
     changeTabs((current) => current.filter((tab) => tab.id !== deleted.id));
     if (deleted.id === latest.current.openTabId) {
-      navigate('/');
+      // Replaced, so that Back does not open a tab that is gone.
+      navigate('/', { replace: true });
     }
   }
 

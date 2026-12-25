@@ -67,10 +67,12 @@ const scale = tab({
 
 /** Goes to a path without a click, as the browser's Back and Forward keys do. */
 let goTo: (path: string) => void;
+let goBack: () => void;
 function Navigation() {
   const navigate = useNavigate();
   useEffect(() => {
     goTo = (path) => void navigate(path);
+    goBack = () => void navigate(-1);
   });
   return null;
 }
@@ -104,6 +106,8 @@ function titles() {
   return list ? within(list).getAllByRole('link').map((link) => link.textContent) : [];
 }
 const row = (title: string) => within(screen.getByRole('link', { name: title }).closest('li')!);
+/** The row at this place in the list, counted from 0, whatever it shows. */
+const rowAt = (place: number) => within(within(screen.getByRole('list', { name: 'Tabs' })).getAllByRole('listitem')[place]);
 const search = (text: string) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search tabs' }), { target: { value: text } });
 const key = (name: string) => screen.getByRole('button', { name });
 const press = (name: string) => fireEvent.click(key(name));
@@ -145,7 +149,9 @@ test('each row shows the title, instruments, tunings, format, last played and a 
   expect(row('Two Bar Walk').queryByText(/Draft/)).toBeNull();
 
   expect(row('Island Strum').getByText('Ukulele · G C E A')).toBeDefined();
-  expect(row('Island Strum').getByText(/MusicXML · Played Mar 2020/)).toBeDefined();
+  // The date is in the reader's language, so the month is not always "Mar".
+  const month = new Date(strum.lastPlayedAtUtc!).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  expect(row('Island Strum').getByText((text) => text.includes(`MusicXML · Played ${month}`))).toBeDefined();
   expect(row('Island Strum').getByText(/Draft/)).toBeDefined();
 
   // A tab without a fretted instrument has no tuning to show.
@@ -579,6 +585,22 @@ test('deleting the open tab closes it', async () => {
   expect(screen.getByRole('main').textContent).toBe('No tab open.');
 });
 
+test('Back after the open tab is deleted does not open it again', async () => {
+  await openLibrary([walk, strum]);
+  answers[`DELETE /api/tabs/${walk.id}`] = status(204);
+  fireEvent.click(screen.getByRole('link', { name: 'Two Bar Walk' }));
+  expect(screen.getByLabelText('Transport')).toBeDefined();
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+  expect(await screen.findByText('1 tab')).toBeDefined();
+  await act(async () => goBack());
+
+  expect(screen.queryByLabelText('Transport')).toBeNull();
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+});
+
 test('a delete that fails says so and keeps the row', async () => {
   await openLibrary();
   answers[`DELETE /api/tabs/${walk.id}`] = status(500);
@@ -681,6 +703,53 @@ test('a tab imported during a delete does not shift the row that gets the focus'
 
   expect(titles()).toEqual(['New Riff', 'Island Strum', 'Slow Scale']);
   expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Island Strum' }));
+});
+
+const chords = tab({ id: '019b4f0e-0000-7000-8000-000000000004', title: 'Campfire Chords' });
+/** A browser takes the focus from a key that is disabled while its request runs; jsdom leaves it where it was. */
+const leaveFocus = () => (document.activeElement as HTMLElement).blur();
+
+test('a row that is being renamed does not shift the row that gets the focus after a delete', async () => {
+  await openLibrary([walk, strum, scale, chords]);
+  answers[`DELETE /api/tabs/${strum.id}`] = status(204);
+
+  press('Rename or delete Two Bar Walk');
+  press('Rename or delete Island Strum');
+  fireEvent.click(rowAt(1).getByRole('button', { name: 'Delete' }));
+  fireEvent.click(rowAt(1).getByRole('button', { name: 'Delete' }));
+  leaveFocus();
+
+  expect(await screen.findByText('3 tabs')).toBeDefined();
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Slow Scale' }));
+});
+
+test('after a delete the keyboard goes into the title of a row that is being renamed', async () => {
+  await openLibrary();
+  answers[`DELETE /api/tabs/${walk.id}`] = status(204);
+
+  press('Rename or delete Island Strum');
+  press('Rename or delete Two Bar Walk');
+  fireEvent.click(rowAt(0).getByRole('button', { name: 'Delete' }));
+  fireEvent.click(rowAt(0).getByRole('button', { name: 'Delete' }));
+  leaveFocus();
+
+  expect(await screen.findByText('2 tabs')).toBeDefined();
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Title' }));
+});
+
+test('after a delete the keyboard goes to Keep on a row that is asking before it deletes', async () => {
+  await openLibrary();
+  answers[`DELETE /api/tabs/${walk.id}`] = status(204);
+
+  press('Rename or delete Island Strum');
+  press('Delete');
+  press('Rename or delete Two Bar Walk');
+  fireEvent.click(rowAt(0).getByRole('button', { name: 'Delete' }));
+  fireEvent.click(rowAt(0).getByRole('button', { name: 'Delete' }));
+  leaveFocus();
+
+  expect(await screen.findByText('2 tabs')).toBeDefined();
+  expect(document.activeElement).toBe(key('Keep'));
 });
 
 test('a tab that is already gone on the API counts as deleted', async () => {

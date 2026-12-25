@@ -183,8 +183,8 @@
   overflow-wrap: anywhere;
 }
 
-/* Wider than a phone: the list scrolls inside its window. */
-@media (min-width: 641px) {
+/* The two-column layout of ../app/App.css: the list scrolls inside its window. */
+@media (min-width: 641px) and (min-height: 500px) {
   .library-list {
     min-height: 0;
   }
