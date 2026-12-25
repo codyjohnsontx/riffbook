@@ -36,13 +36,14 @@ const alphaTabApi = vi.hoisted(() => {
     /** How far before tick 0 the tune starts: the length of a grace note it opens with. */
     midiTickShift = 0;
     isReadyForPlayback = false;
+    private playerMode: alphaTab.PlayerMode;
     /** Every tick the player was sent to, in order. */
     sought: number[] = [];
     play = vi.fn();
     pause = vi.fn();
     destroy = vi.fn();
-    loadSoundFontFromUrl = vi.fn();
-    constructor() {
+    constructor(_host: unknown, private settings: alphaTab.Settings) {
+      this.playerMode = settings.player.playerMode;
       this.renderer.error.on(() => this.error.trigger());
       AlphaTabApi.made = this;
       // On a pause alphaTab itself goes to the start of the beat, the first time that beat is played.
@@ -62,6 +63,19 @@ const alphaTabApi = vi.hoisted(() => {
       this.sought.push(tick);
     }
     renderScore() {}
+    /** alphaTab makes a new player, with a new audio context, only when the player's mode has changed. */
+    updateSettings() {
+      const mode = this.settings.player.playerMode;
+      if (mode === this.playerMode) {
+        return;
+      }
+      this.playerMode = mode;
+      this.isReadyForPlayback = false;
+      if (mode !== 0) {
+        this.context = { state: 'running' };
+        this.player.output = { context: this.context };
+      }
+    }
     soundFontLoadFails() {
       this.error.trigger();
       this.player.soundFontLoadFailed.trigger();
@@ -157,7 +171,8 @@ test('sounds or notes that do not load are reported as failed, and the sounds ca
 
   sheet.loadSound();
   expect(events.onSound).toHaveBeenLastCalledWith({ status: 'loading', percent: null });
-  expect(alphaTabApi.made.loadSoundFontFromUrl).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('sonivox'), false);
+  playerIsReady();
+  expect(events.onSound).toHaveBeenLastCalledWith({ status: 'ready' });
 
   alphaTabApi.made.player.midiLoadFailed.trigger();
   expect(events.onSound).toHaveBeenLastCalledWith({ status: 'failed' });
@@ -484,6 +499,32 @@ test('a player that does not move after Play is paused, and the sounds are repor
   expect(alphaTabApi.made.pause).toHaveBeenCalledTimes(1);
   expect(events.onSound).toHaveBeenLastCalledWith({ status: 'failed' });
   expect(events.onHeld).not.toHaveBeenCalled();
+});
+
+test('after a player that did not move, the sounds are loaded into a new audio context, at the same bar and repeat', () => {
+  vi.useFakeTimers();
+  open(REPEAT);
+  playerIsReady();
+  // Bar 2, the second time it is played.
+  playerAt(3 * BAR, true);
+  sheet.play();
+  vi.advanceTimersByTime(STALLED_AFTER_MS);
+  const failed = alphaTabApi.made.context;
+
+  // A browser does not fetch the code for the sound again for a context in which that failed.
+  sheet.loadSound();
+  expect(alphaTabApi.made.context).not.toBe(failed);
+  expect(alphaTabApi.made.isReadyForPlayback).toBe(false);
+  events.onPosition.mockClear();
+  // The new player starts at the beginning.
+  playerAt(0, true);
+  expect(events.onPosition).not.toHaveBeenCalled();
+
+  playerIsReady();
+  expect(events.onSound).toHaveBeenLastCalledWith({ status: 'ready' });
+  expect(alphaTabApi.made.tickPosition).toBe(3 * BAR);
+  sheet.play();
+  expect(alphaTabApi.made.play).toHaveBeenCalledTimes(2);
 });
 
 test('a player that moves after Play, or is paused first, is left alone', () => {

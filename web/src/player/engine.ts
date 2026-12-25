@@ -105,7 +105,7 @@ export type Sheet = {
   seekBar(barIndex: number): void;
   /** Moves the player to the start of the tune. */
   restart(): void;
-  /** Fetches the sounds again after they failed to load. */
+  /** Fetches the sounds, and the code that plays them, again after they failed to load. The player stays at its bar. */
   loadSound(): void;
   /**
    * Where a bar was drawn, measured from the top left of the element. Null until it has been drawn.
@@ -390,7 +390,14 @@ export function createSheet(
     restart,
     loadSound() {
       events.onSound({ status: 'loading', percent: null });
-      api.loadSoundFontFromUrl(soundFontUrl, false);
+      // A browser remembers for each audio context that the code for the sound did not load, and does not
+      // ask for it again. Off and on again, alphaTab makes a new player with a new context, and that
+      // fetches the sounds itself. The sheet stays drawn. The new player starts at bar 1, so it is sent back.
+      waitingBar ??= current?.masterBar.index ?? 0;
+      settings.player.playerMode = alphaTab.PlayerMode.Disabled;
+      api.updateSettings();
+      settings.player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
+      api.updateSettings();
     },
     barRect(barIndex) {
       const bounds = masterBars().findLast((bar) => bar.index <= barIndex)?.visualBounds;
