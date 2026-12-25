@@ -403,6 +403,37 @@ describe('pages and blocks', () => {
     expect(layoutIssues(result)).toEqual([]);
   });
 
+  const dotted = ['G||---5---|-----5-|', 'D||o5---5-|---7---|', 'A||o------|-5-----|', 'E||-3-----|-------|'];
+  it.each([
+    ...[6, 12, 18, 24, 30, 36].map((lower): [string, string[], number] => ['named', dotted, lower]),
+    ...[6, 12, 18, 24, 30, 36].map((lower): [string, string[], number] => ['unnamed', dotted.map((line) => line.slice(1)), lower]),
+    ['slides', ['G|s-5-----|', 'D|s-5---5-|', 'A|s-7-----|', 'E|s-3-----|'], 12],
+  ])('reads two columns of strings that open with a letter: %s', async (_, lines, lower) => {
+    const result = await read(makePdf([{ content: [...linesAt(50, 700, lines), ...linesAt(300, 700 - lower, lines)] }]));
+    expect(result.text).toBe([...lines, '', ...lines].join('\n'));
+    expect(result.alphaTex).toBe(typed([...lines, '', ...lines]));
+    expect(layoutIssues(result)).toEqual([expect.stringContaining('two columns')]);
+  });
+
+  it.each([42, 48])('separates tabs with repeat dots when one starts beside the end of the other, %s points lower', async (lower) => {
+    const content = [...linesAt(50, 700, dotted), ...linesAt(300, 700 - lower, dotted)];
+    const result = await read(makePdf([{ content }]));
+    expect(result.text).toBe([...dotted, '', ...dotted].join('\n'));
+    expect(result.alphaTex).toBe(typed([...dotted, '', ...dotted]));
+  });
+
+  it.each(
+    ['o', 's', 'v', '='].flatMap((sign) => [3, 4, 8].map((gap): [string, number] => [sign, gap])),
+  )('keeps one tab together when some strings open with "%s" and have a gap of %s spaces', async (sign, gap) => {
+    const lines = [...'eBGDAE'].map(
+      (name) => `${name}||${'GD'.includes(name) ? sign : '-'}--5---|${' '.repeat(gap)}|---5---|`,
+    );
+    const result = await read(makePdf([{ content: linesAt(50, 700, lines) }]));
+    expect(result.text).toBe(lines.join('\n'));
+    expect(result.alphaTex).toBe(typed(lines));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
   it('separates a tab from a lower one on the left that has a bracket beside the last string', async () => {
     const content = [...linesAt(300, 700, second), textAt(56, 640, '|-3-|'), ...linesAt(50, 628, second)];
     const result = await read(makePdf([{ content }]));

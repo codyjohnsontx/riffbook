@@ -238,11 +238,12 @@ function startsLikeString(row: Row): boolean {
   return looksLikeString(row) && hasStringStart(row);
 }
 
+/** Besides the usual signs, a string can have single letters, such as the "o" of repeat dots and the "s" of slides. */
 function hasStringStart(row: Row): boolean {
   const text = row.filter(isVisible).map((glyph) => glyph.text).join('');
   return (
     row.some(isStringSign) &&
-    /^(?:[A-G][#♯b♭]?)?(?:[\d:.)]{0,2}\|[-|‐-―−\dhpbrx/\\~()<>:*]{2}|[-|‐-―−\dhpbrx/\\~()<>:*]+$)/i.test(text)
+    /^(?:[A-G][#♯b♭]?)?(?:[\d:.)]{0,2}\|(?:[-|‐-―−\dhpbrx/\\~()<>:*]|[ost](?=[-|‐-―−\d/\\~()<>:*])){2}|(?:[-|‐-―−\dhpbrx/\\~()<>:*]|[ost](?=[-|‐-―−\d/\\~()<>:*]))+$)/i.test(text)
   );
 }
 
@@ -331,10 +332,19 @@ function takeTextOf(neighbour: Row, row: Row): { text: Row; rest: Row } {
 
 /** From where to where the first string of a row goes, without the text beside it. */
 function stringExtent(row: Row): { start: number; end: number } | null {
-  const [first, ...others] = splitAtGaps(row).filter(hasStringStart);
+  const [first, ...others] = splitAtGaps(row).filter(canBeString);
   const string = first && isBracket(first) ? (others.find(([{ text }]) => /[A-G]/i.test(text)) ?? first) : first;
   const last = string?.findLast(isVisible);
   return string && last ? { start: string[0].x, end: last.x + last.width } : null;
+}
+
+/** Whether a part of a row can belong to a string, also with signs that are not known. Words and "PM----|" cannot. */
+function canBeString(part: Row): boolean {
+  const text = part.filter(isVisible).map((glyph) => glyph.text).join('');
+  return (
+    hasStringStart(part) ||
+    (/^(?:[A-G][#♯b♭]?)?(?:\||(?:sl|[a-z](?![a-z.])|[^a-z]).*[-|‐-―−].*[-|‐-―−])/i.test(text) && !/[a-z]{4}/i.test(text))
+  );
 }
 
 /** The parts of a row between its wide gaps. */
