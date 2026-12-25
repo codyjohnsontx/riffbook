@@ -43,7 +43,7 @@ The app calls the API on its own origin. `npm run dev` and `npm run preview` for
 
 ### The library
 
-Once signed in, the sidebar lists the person's tabs from `GET /api/tabs`: the title, instruments, tunings, file format, when the tab was last played, and a draft mark. Those routes are not in this branch's API yet, so here the list ends on "Riffbook could not load your tabs".
+Once signed in, the sidebar lists the person's tabs from `GET /api/tabs`: the title with the artist beside it, instruments, tunings, file format, when the tab was last played, and a draft mark. Those routes are not in this branch's API yet, so here the list ends on "Riffbook could not load your tabs".
 
 - Search looks in the title and the artist. The instrument keys narrow the list to Guitar, Bass or Ukulele. Both work on the list already loaded, without another request.
 - Import sends the chosen files to `POST /api/tabs` one at a time and names the file being imported. A file the API refuses is listed with the API's own reason. A file over 10 MB is refused before it is sent.

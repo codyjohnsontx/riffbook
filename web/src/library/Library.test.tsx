@@ -139,11 +139,12 @@ afterEach(() => {
 
 // ---- The list
 
-test('each row shows the title, instruments, tunings, format, last played and a draft mark', async () => {
+test('each row shows the title, artist, instruments, tunings, format, last played and a draft mark', async () => {
   await openLibrary();
 
   expect(titles()).toEqual(['Two Bar Walk', 'Island Strum', 'Slow Scale']);
   expect(screen.getByRole('link', { name: 'Two Bar Walk' }).getAttribute('href')).toBe(`/tabs/${walk.id}`);
+  expect(row('Two Bar Walk').getByText('Riffbook Tests')).toBeDefined();
   expect(row('Two Bar Walk').getByText('Guitar, Bass · Dropped D, Standard')).toBeDefined();
   expect(row('Two Bar Walk').getByText('GP5 · Not played yet')).toBeDefined();
   expect(row('Two Bar Walk').queryByText(/Draft/)).toBeNull();
@@ -154,7 +155,8 @@ test('each row shows the title, instruments, tunings, format, last played and a 
   expect(row('Island Strum').getByText((text) => text.includes(`MusicXML · Played ${month}`))).toBeDefined();
   expect(row('Island Strum').getByText(/Draft/)).toBeDefined();
 
-  // A tab without a fretted instrument has no tuning to show.
+  // A tab without an artist has only its title on the first line, and one without a fretted instrument no tuning.
+  expect(screen.getByRole('link', { name: 'Slow Scale' }).parentElement!.textContent).toBe('Slow Scale');
   expect(row('Slow Scale').getByText('Piano')).toBeDefined();
   expect(row('Slow Scale').getByText('GP · Not played yet')).toBeDefined();
 });
@@ -192,6 +194,16 @@ test('a long title is kept whole in the link, for the layout to cut', async () =
 
   expect(screen.getByRole('link', { name: long })).toBeDefined();
   expect(key(`Rename or delete ${long}`)).toBeDefined();
+});
+
+test('pointing at a row shows its title and artist whole, however the layout cuts them', async () => {
+  const long = 'An etude for seven string guitar in an unusual tuning '.repeat(4).trim().slice(0, 200);
+  await openLibrary([tab({ id: 'long', title: long, artist: 'The Patient Players of Somewhere Far Away' }), scale]);
+
+  expect(screen.getByTitle(`${long} · The Patient Players of Somewhere Far Away`)).toBe(
+    screen.getByRole('link', { name: long }).parentElement,
+  );
+  expect(screen.getByTitle('Slow Scale')).toBe(screen.getByRole('link', { name: 'Slow Scale' }).parentElement);
 });
 
 test('500 tabs are all listed, and a search narrows them', async () => {

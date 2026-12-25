@@ -58,28 +58,55 @@
   list-style: none;
 }
 
+/* Room under the last row for the focus ring of its key. */
+.tab-list {
+  padding-bottom: var(--row-key-reach);
+}
+
 .tab-row {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--row-gap) var(--gap-small);
-  align-items: end;
+  align-items: center;
   padding: var(--row-pad) var(--glass-pad-side);
   border-bottom: 1px solid var(--glass-rule);
 }
 
-/* The title, on up to two lines. The whole row opens the tab, not only the words. */
-.tab-link {
-  display: -webkit-box;
+/* The words of a row are in the narrower face, so that more rows fit in the window. */
+.tab-name,
+.tab-facts {
+  min-width: 0;
+  font-family: var(--font-list);
+  line-height: var(--line-list);
+}
+
+/* Title and artist on one line, the width of the row. A long title is cut first; the artist keeps up to 45% of the line. */
+.tab-name {
+  display: flex;
   grid-column: 1 / -1;
+  gap: var(--gap-small);
+  align-items: baseline;
+}
+
+.tab-link,
+.tab-artist {
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The whole row opens the tab, not only the words. */
+.tab-link {
+  min-width: 0;
   color: inherit;
   text-decoration: none;
   text-shadow: var(--lamp-glow);
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+}
+
+.tab-artist {
+  flex: none;
+  max-width: 45%;
 }
 
 .tab-link::after {
@@ -93,7 +120,6 @@
 }
 
 .tab-facts {
-  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -105,9 +131,14 @@
   color: var(--lamp);
 }
 
-/* Above the row-wide link, so it can be pressed. */
+/*
+ * Beside the two lines of facts, and above the row-wide link, so it can be
+ * pressed. It is higher than those lines, and keeps its height by reaching
+ * into the space above and under them.
+ */
 .tab-row > .soft-key {
   position: relative;
+  margin-block: calc(-1 * var(--row-gap)) calc(-1 * var(--row-key-reach));
 }
 
 /* The open tab's row is lit like a key that is on. */
