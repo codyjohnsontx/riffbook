@@ -22,7 +22,7 @@
 import type { model } from '@coderline/alphatab';
 
 export type MusicXmlIssueKind =
-  /** A note that is missing, or that is written without its string and fret. */
+  /** A note or tie that is missing or changed, for example written without its string and fret or at another pitch. */
   | 'note'
   /** A playing technique that is left out or simplified. */
   | 'technique'
