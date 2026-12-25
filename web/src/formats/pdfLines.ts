@@ -84,7 +84,7 @@ export function layOutPages(pages: PdfPage[], maxLength: number): PdfText | null
       add('');
       report(`There is no text on page ${number}.`);
     }
-    for (const [i, rows] of parts.entries()) {
+    for (const [i, rows] of parts.flatMap(separateTabs).entries()) {
       if (i > 0) add('');
       for (const block of toBlocks(rows)) {
         const start = text.lines.length + 1 - firstLine;
@@ -193,10 +193,14 @@ function unevenStart(rows: Row[]): { middle: number | null; isUnclear: boolean }
     for (const left of findTabs(before)) {
       for (const right of rightTabs) {
         if (left[0] > right[right.length - 1] || right[0] > left[left.length - 1]) continue;
-        const leftAlone = left.some((i) => !looksLikeString(after[i]));
-        const rightAlone = right.some((i) => !looksLikeString(before[i]));
-        if (leftAlone && rightAlone) return { middle, isUnclear: false };
-        if (leftAlone || rightAlone) isUnclear = true;
+        const leftAlone = left.filter((i) => !looksLikeString(after[i]));
+        const rightAlone = right.filter((i) => !looksLikeString(before[i]));
+        if (leftAlone.length > 0 && rightAlone.length > 0) return { middle, isUnclear: false };
+        const [first, ...others] = [...leftAlone, ...rightAlone];
+        if (first === undefined) continue;
+        const isBracketAbove =
+          others.length === 0 && (first === left[0] || first === right[0]) && isBracket([...before[first], ...after[first]]);
+        if (!isBracketAbove) isUnclear = true;
       }
     }
   }
@@ -224,11 +228,20 @@ function findTabs(column: Row[], start?: number): number[][] {
     .filter((strings) => strings.length >= minColumnRows);
 }
 
+/** Whether a row can be the "|--3--|" of triplets. A string with one note looks the same. */
+function isBracket(row: Row): boolean {
+  return /^(?:\|[-‐-―−]+\d+[-‐-―−]+\|)+$/.test(row.filter(isVisible).map(({ text }) => text).join(''));
+}
+
 /** Leaves out rows such as "PM----|" and "---- Chorus ----". */
 function startsLikeString(row: Row): boolean {
+  return looksLikeString(row) && hasStringStart(row);
+}
+
+function hasStringStart(row: Row): boolean {
   const text = row.filter(isVisible).map((glyph) => glyph.text).join('');
   return (
-    looksLikeString(row) &&
+    row.some(isStringSign) &&
     /^(?:[A-G][#♯b♭]?)?(?:[\d:.)]{0,2}\|[-|‐-―−\dhpbrx/\\~()<>:*]{2}|[-|‐-―−\dhpbrx/\\~()<>:*]+$)/i.test(text)
   );
 }
@@ -256,34 +269,88 @@ function secondStringStart(row: Row): number | null {
 /** Groups neighbouring string lines. Any other row is a block of its own, and an empty one is an empty line. */
 function toBlocks(rows: Row[]): Row[][] {
   const isString = rows.map(looksLikeString);
-  const isBelowString = rows.map((_, i) => i > 0 && isString[i] && isString[i - 1]);
-  /** The distance to the string line above in the same tab. */
-  const gaps = rows.map((row, i) =>
-    isBelowString[i] && !startsBesideTab(rows, i) ? row[0].y - rows[i - 1][0].y : null,
-  );
+  /** The distance to the row above when both are string lines. */
+  const gaps = rows.map((row, i) => (i > 0 && isString[i] && isString[i - 1] ? row[0].y - rows[i - 1][0].y : null));
   const blocks: Row[][] = [];
   rows.forEach((row, i) => {
     const gap = gaps[i];
-    if (!isBelowString[i]) blocks.push([row]);
+    if (gap === null) {
+      blocks.push([row]);
+      return;
+    }
     // Two systems can follow each other with only some more space between them.
-    else if (gap === null || gap > 1.5 * Math.min(gaps[i - 1] ?? Infinity, gaps[i + 1] ?? Infinity)) {
-      blocks.push([], [row]);
-    } else blocks.at(-1)!.push(row);
+    if (gap > 1.5 * Math.min(gaps[i - 1] ?? Infinity, gaps[i + 1] ?? Infinity)) blocks.push([], [row]);
+    else blocks.at(-1)!.push(row);
   });
   return blocks;
+}
+
+/** Cuts rows where a tab starts right below the end of another one that stands beside it. */
+function separateTabs(rows: Row[]): Row[][] {
+  const parts: Row[][] = [];
+  let part: Row[] = [];
+  for (const [i, row] of rows.entries()) {
+    if (!startsBesideTab(rows, i)) {
+      part.push(row);
+      continue;
+    }
+    const above = takeTextOf(row, part.pop()!);
+    const below = takeTextOf(rows[i - 1], row);
+    // Text such as "PM----|" would count as a string if it stood next to the strings.
+    parts.push([...part, above.rest], [below.text, above.text].filter(({ length }) => length > 0));
+    part = [below.rest];
+  }
+  return [...parts, part].filter(({ length }) => length > 0);
 }
 
 /** Whether a tab starts at this row beside the one above it. A single row such as "|-3-|" is not a tab. */
 function startsBesideTab(rows: Row[], i: number): boolean {
   if (i < 2 || i + 1 >= rows.length) return false;
-  const near = rows.slice(i - 2, i + 2).map((row) => row.filter(isVisible));
-  if (!near.every(startsLikeString)) return false;
-  const [a, b, c, d] = near.map((row) => ({ start: row[0].x, end: row[row.length - 1].x + row[row.length - 1].width }));
-  const { size } = near[0][0];
+  const near = rows.slice(i - 2, i + 2);
+  if (!near.every(looksLikeString)) return false;
+  const [before, between, after] = near.slice(1).map((row, n) => row[0].y - near[n][0].y);
+  // More space already sets them apart.
+  if (Math.max(before, between, after) > 1.5 * Math.min(before, after)) return false;
+  const [a, b, c, d] = near.map(stringExtent);
+  if (!a || !b || !c || !d) return false;
+  const { size } = rows[i][0];
   const areAlike = (one: typeof a, other: typeof a) =>
     Math.abs(one.start - other.start) <= size &&
     Math.min(one.end - one.start, other.end - other.start) >= Math.max(one.end - one.start, other.end - other.start) / 2;
   return areAlike(a, b) && areAlike(c, d) && (b.end <= c.start || c.end <= b.start);
+}
+
+/** Takes the text out of a row that stands where the tab of a neighbouring row is, such as the title of that tab. */
+function takeTextOf(neighbour: Row, row: Row): { text: Row; rest: Row } {
+  const own = stringExtent(row)!;
+  const other = stringExtent(neighbour)!;
+  const isBeside = ([{ x, size }]: Row) => (other.start > own.start ? x >= other.start - size : x < other.end);
+  const parts = splitAtGaps(row);
+  return { text: parts.filter(isBeside).flat(), rest: parts.filter((part) => !isBeside(part)).flat() };
+}
+
+/** From where to where the first string of a row goes, without the text beside it. */
+function stringExtent(row: Row): { start: number; end: number } | null {
+  const [first, ...others] = splitAtGaps(row).filter(hasStringStart);
+  const string = first && isBracket(first) ? (others.find(([{ text }]) => /[A-G]/i.test(text)) ?? first) : first;
+  const last = string?.findLast(isVisible);
+  return string && last ? { start: string[0].x, end: last.x + last.width } : null;
+}
+
+/** The parts of a row between its wide gaps. */
+function splitAtGaps(row: Row): Row[] {
+  const parts: Row[] = [];
+  let previous: PdfGlyph | null = null;
+  for (const glyph of row) {
+    if (!isVisible(glyph)) {
+      parts.at(-1)?.push(glyph);
+      continue;
+    }
+    if (previous && gapBetween(previous, glyph) < gutter) parts.at(-1)!.push(glyph);
+    else parts.push([glyph]);
+    previous = glyph;
+  }
+  return parts;
 }
 
 function looksLikeString(row: Row): boolean {
@@ -406,7 +473,7 @@ function inOrder(row: Row, spacing = 0): string {
     const previous = row[i - 1];
     if (previous) {
       const gap = gapBetween(previous, glyph) - spacing;
-      if (gap > touching) text += ' '.repeat(Math.min(50, Math.max(1, Math.round(gap / usualSpace))));
+      if (gap > touching) text += ' '.repeat(Math.min(50, Math.max(1, Math.round(gap / (usualSpace + spacing)))));
     }
     text += glyph.text;
   }

@@ -226,6 +226,24 @@ describe('lining up columns', () => {
     expect(result.text).toBe(lines.join('\n'));
   });
 
+  it.each([1, 2, 3])('keeps wide gaps that the file leaves out when letters stand %s points apart', async (spacing) => {
+    const lines = ['e|--12--|      --3--|', 'B|--1---|      --3--|', 'G|--10--|      --0--|', 'D|--2---|      --0--|', 'A|--3---|      --2--|', 'E|------|      --3--|'];
+    const content = lines.map((line, i) => {
+      // Character widths of 10-point Helvetica.
+      const width = (character: string) => ({ '|': 2.6, '-': 3.33, ' ': 2.78, G: 7.78, D: 7.22 })[character] ?? 5.56;
+      let x = 50;
+      return [...line]
+        .map((character) => {
+          const command = character === ' ' ? '' : textAt(x, 700 - i * 12, character, { font: 'helvetica' });
+          x += width(character) + spacing;
+          return command;
+        })
+        .join('\n');
+    });
+    const result = await read(makePdf([{ content }]));
+    expect(result.text).toBe(lines.join('\n'));
+  });
+
   it('reports a proportional block that lines up neither way', async () => {
     const lines = first.map((line, i) => (i === 2 ? line.replace('|-5', '|-----5') : line));
     const result = await read(makePdf([{ content: linesAt(50, 700, lines, { font: 'helvetica' }) }]));
@@ -367,6 +385,31 @@ describe('pages and blocks', () => {
     expect(layoutIssues(result)).toEqual([]);
   });
 
+  const shortBass = bass.map((line) => line.slice(0, 10));
+  it.each([
+    ['a title beside the last string', second, 'Chorus', 300, 5, 12],
+    ['a palm mute beside the last string', second, 'PM----|', 300, 5, 12],
+    ['a title beside the last of four strings', bass, 'Chorus', 300, 3, 12],
+    ['a title beside the last of four short strings', shortBass, 'Chorus', 300, 3, 12],
+    ['a title a little higher above the right tab', second, 'Chorus', 300, 5, 14],
+    ['a mark beside the last string, half a line above the right tab', second, 'x2', 300, 5, 6],
+    ['text beside the first string of the right tab', second, 'Fine', 50, 6, 12],
+    ['text beside the first of four strings of the right tab', bass, 'Fine', 50, 4, 12],
+  ])('separates a tab from one that starts beside its end, with %s', async (_, lines, text, x, line, below) => {
+    const end = 700 - (lines.length - 1) * 12;
+    const content = [...linesAt(50, 700, lines), textAt(x, 700 - line * 12, text), ...linesAt(300, end - below, lines)];
+    const result = await read(makePdf([{ content }]));
+    expect(result.alphaTex).toBe(typed([...lines, '', ...lines]));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it('separates a tab from a lower one on the left that has a bracket beside the last string', async () => {
+    const content = [...linesAt(300, 700, second), textAt(56, 640, '|-3-|'), ...linesAt(50, 628, second)];
+    const result = await read(makePdf([{ content }]));
+    expect(result.alphaTex).toBe(typed([...second, '', ...second]));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
   it('says so when it is unclear whether there are two tabs side by side', async () => {
     const content = [...linesAt(50, 700, unnamed), ...linesAt(300, 688, unnamedBass)];
     const result = await read(makePdf([{ content }]));
@@ -383,6 +426,16 @@ describe('pages and blocks', () => {
     ];
     const result = await read(makePdf([{ content }]));
     expect(result.text.split('\n').slice(1).map((line) => line.trim())).toEqual([...wide, '', ...unnamed, '', ...unnamed]);
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it.each([
+    ['the right', 50 + 16 * 6],
+    ['the left', 50 + 6],
+  ])('keeps one tab with a wide gap below a bracket above %s part together', async (_, x) => {
+    const wide = ['e|--5-----|     |--------|', ...[...'BGDAE'].map((name) => `${name}|--------|     |-3------|`)];
+    const result = await read(makePdf([{ content: [textAt(x, 712, '|--3---|'), ...linesAt(50, 700, wide)] }]));
+    expect(result.text.split('\n').slice(1).map((line) => line.trim())).toEqual(wide);
     expect(layoutIssues(result)).toEqual([]);
   });
 
