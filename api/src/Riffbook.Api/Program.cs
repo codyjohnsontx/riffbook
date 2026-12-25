@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Riffbook.Api.Auth;
 using Riffbook.Api.Data;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -12,9 +14,26 @@ builder.Services.AddDataProtection()
     .SetApplicationName("Riffbook")
     .PersistKeysToDbContext<RiffbookDbContext>();
 
+// The Worker in front of the API has no fixed address to list, so its host and scheme are
+// accepted from any caller. They only decide the callback URL, which Google checks.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedHost | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
+builder.AddSignIn();
+
 var app = builder.Build();
 
-app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.UseForwardedHeaders();
+app.UseRiffbookHeaderRule();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+app.MapSignIn();
 
 app.Run();
 
