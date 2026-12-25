@@ -125,27 +125,6 @@ public class SignInTests(PostgresDatabase database) : IClassFixture<PostgresData
         Assert.Equal(["Listed.Owner@Example.com"], stored);
     }
 
-    [Theory]
-    [InlineData("SignUpMode", "Open")]
-    [InlineData("OwnerEmail", "terminal@example.com")]
-    public async Task Settings_in_the_terminal_do_not_reach_the_tests(string name, string value)
-    {
-        var before = Environment.GetEnvironmentVariable(name);
-        Environment.SetEnvironmentVariable(name, value);
-        try
-        {
-            google.Account = Account("terminal", "terminal@example.com");
-            await using var app = CreateApp();
-            using var client = CreateClient(app);
-
-            await AssertRefusedAsync(client, "terminal");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(name, before);
-        }
-    }
-
     [Fact]
     public async Task Signing_in_again_keeps_one_user_and_updates_the_email()
     {

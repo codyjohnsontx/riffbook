@@ -22,7 +22,6 @@ public sealed class FakeGoogle : HttpMessageHandler
     public WebApplicationFactory<Program> CreateApp(string connectionString, params (string Key, string Value)[] settings) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
         {
-            host.UseSetting("ConnectionStrings:Riffbook", connectionString);
             host.UseSetting("Authentication:Google:ClientId", "test-client");
             host.UseSetting("Authentication:Google:ClientSecret", "test-only");
             foreach (var (key, value) in settings)
@@ -30,11 +29,17 @@ public sealed class FakeGoogle : HttpMessageHandler
                 host.UseSetting(key, value);
             }
 
-            // UseSetting loses to environment variables, so a terminal set up to run the app would
-            // change these two. The Google settings stay above because the app reads them earlier.
+            // A setting a test leaves out would otherwise come from the terminal, so SignUpMode and
+            // OwnerEmail always get a value here. The connection string is pinned here too, so the
+            // tests can never reach a real database. The Google settings stay above because the app
+            // reads them while it is being built, before this collection is added.
             host.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(
-                new[] { "SignUpMode", "OwnerEmail" }.Select(name => KeyValuePair.Create<string, string?>(
-                    name, settings.LastOrDefault(setting => setting.Key == name).Value ?? ""))));
+                new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Riffbook"] = connectionString,
+                    ["SignUpMode"] = settings.LastOrDefault(setting => setting.Key == "SignUpMode").Value ?? "",
+                    ["OwnerEmail"] = settings.LastOrDefault(setting => setting.Key == "OwnerEmail").Value ?? "",
+                }));
 
             host.ConfigureTestServices(services => services.Configure<GoogleOptions>(
                 GoogleDefaults.AuthenticationScheme, options => options.BackchannelHttpHandler = this));
