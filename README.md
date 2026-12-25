@@ -73,14 +73,14 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 20 kB | 8 kB |
+| The playing screen (`TabView`), code and styles | 21 kB | 8 kB |
 | alphaTab, with the exporters | 1,307 kB | 321 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
 
 alphaTab's worker and audio worklet are two more files of about 1 kB each that reuse the alphaTab file. The first page load, before any tab opens, is 285 kB of code (89 kB compressed).
 
-To see the screen without an API or a sign-in, run `npm run dev` and open `/player.html`. It opens the self-written test files in `web/src/player/fixtures/` (several tracks, four to eight strings, a 180-bar file, a Guitar Pro file and a damaged file) in the same frame the app uses. Like `/pieces.html`, it is for development and is not part of `npm run build`.
+To see the screen without an API or a sign-in, run `npm run dev` and open `/player.html`. It opens self-written test files from `web/src/player/fixtures/` (several tracks, four to eight strings, a 180-bar file, a Guitar Pro file and a damaged file) in the same frame the app uses. Like `/pieces.html`, it is for development and is not part of `npm run build`.
 
 ### Export
 
@@ -97,7 +97,7 @@ The Export key in the open tab's header opens a list of formats. Choosing one ma
 - The key opens and closes the list. Tab moves through the formats, Escape closes the list, and so does a press or a move of the keyboard to anywhere else. At phone width the list takes a line of its own under the tab's name.
 - The formats are the `EXPORT_FORMATS` list in `web/src/player/exporters.ts`. MusicXML is not in it yet: its exporter is a separate change, and adding it is one more entry in that list.
 
-`npm test` exports each test file, reads the result again and compares: notes, strings, frets and note lengths for Guitar Pro 7 and alphaTex, read back by alphaTab, and pitches and times for MIDI, read back by a small MIDI reader in the test.
+`npm test` exports each test file, reads the result again and compares: notes, strings, frets and note lengths for Guitar Pro 7 and alphaTex, read back by alphaTab, and pitches and times for MIDI, read back by a small MIDI reader in the test. Other tests check the channel and instrument each MIDI track plays on.
 
 ## License
 
