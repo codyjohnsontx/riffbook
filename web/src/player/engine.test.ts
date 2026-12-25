@@ -920,6 +920,7 @@ const click = (beat: number) => new alphaTab.midi.AlphaTabMetronomeEvent(0, beat
 const clicksHeard = (...beats: number[]) => alphaTabApi.made.midiEventsPlayed.trigger({ events: beats.map(click) });
 
 test('the beats of the count-in are reported as they are heard, until the player moves', () => {
+  vi.useFakeTimers();
   playerIsReady();
   sheet.setPractice(practice({ countIn: true }));
   expect(alphaTabApi.made.midiEventsPlayedFilter).toEqual([alphaTab.midi.MidiEventType.AlphaTabMetronome]);
@@ -927,14 +928,57 @@ test('the beats of the count-in are reported as they are heard, until the player
   sheet.play();
   changeState(alphaTab.synth.PlayerState.Playing);
   clicksHeard(0);
-  clicksHeard(1);
-  clicksHeard(2, 3);
+  vi.advanceTimersByTime(1500);
   expect(events.onCountIn.mock.calls).toEqual([[1], [2], [3], [4]]);
 
   // The count is over: alphaTab puts the player where it was and plays.
   playerAt(0, true);
   expect(events.onCountIn).toHaveBeenLastCalledWith(null);
   expect(events.onCountIn).toHaveBeenCalledTimes(5);
+});
+
+// A beat at 120 BPM lasts 500 ms. The clicks are heard that far apart divided by the speed.
+test.each([25, 70, 100, 135, 150])('at %i%% each beat of the count-in is shown with its click', (speed) => {
+  vi.useFakeTimers();
+  playerIsReady();
+  sheet.setPractice(practice({ countIn: true, speed }));
+  sheet.play();
+  clicksHeard(0);
+  const beatMs = 500 / (speed / 100);
+  for (const beat of [2, 3, 4]) {
+    vi.advanceTimersByTime(beatMs - 5);
+    expect(events.onCountIn).toHaveBeenLastCalledWith(beat - 1);
+    vi.advanceTimersByTime(5 + 1);
+    // alphaTab's own report of a later click comes at another time, and changes nothing.
+    clicksHeard(beat - 1);
+    expect(events.onCountIn).toHaveBeenLastCalledWith(beat);
+  }
+  // The report that the count is over can come a little late. No fifth beat is shown until then.
+  vi.advanceTimersByTime(beatMs * 2);
+  expect(events.onCountIn).toHaveBeenCalledTimes(4);
+});
+
+test.each([
+  { place: 'the third beat of a bar', alphaTex: ':4 3.3 5.3 7.3 8.3 | r.1', tick: 1920, beats: [1, 2, 3, 4, 1, 2] },
+  { place: 'a bar of three beats', alphaTex: '\\ts 3 4 :4 3.3 5.3 7.3 | r.2 {d}', tick: 0, beats: [1, 2, 3] },
+  {
+    place: 'after the last beat, before a bar of three',
+    alphaTex: ':4 3.3 5.3 7.3 :8 8.3 8.3 | \\ts 3 4 r.2 {d}',
+    tick: 3360,
+    beats: [1, 2, 3],
+  },
+])('the count-in from $place shows the beats alphaTab clicks', ({ alphaTex, tick, beats }) => {
+  vi.useFakeTimers();
+  open(alphaTex);
+  playerIsReady();
+  sheet.setPractice(practice({ countIn: true }));
+  // alphaTab reports a place as the tick after it.
+  playerAt(tick + 1, true);
+  alphaTabApi.made.sought.push(tick + 1);
+  sheet.play();
+  clicksHeard(0);
+  vi.advanceTimersByTime(10_000);
+  expect(events.onCountIn.mock.calls).toEqual(beats.map((beat) => [beat]));
 });
 
 test('clicks of the metronome while playing are not counted', () => {
@@ -970,6 +1014,7 @@ test('a jump reported late, after Play, does not end a count-in that has not beg
 });
 
 test('a pause during the count-in ends it', () => {
+  vi.useFakeTimers();
   playerIsReady();
   sheet.setPractice(practice({ countIn: true }));
   sheet.play();
@@ -979,6 +1024,7 @@ test('a pause during the count-in ends it', () => {
   changeState(alphaTab.synth.PlayerState.Paused);
   expect(events.onCountIn).toHaveBeenLastCalledWith(null);
   clicksHeard(1);
+  vi.advanceTimersByTime(10_000);
   expect(events.onCountIn).toHaveBeenCalledTimes(2);
 });
 

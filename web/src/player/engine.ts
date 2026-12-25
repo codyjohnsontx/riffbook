@@ -86,6 +86,12 @@ export const STALLED_AFTER_MS = 5000;
 /** How long positions from before a jump are dropped while the player has not reported the jump. */
 export const JUMP_WAIT_MS = 1000;
 
+/** alphaTab's ticks in a quarter note. */
+const QUARTER_TICKS = 960;
+
+/** How far past a beat a reported tick can be while the player is on that beat: alphaTab rounds up, and takes a beat up to 1 ms ago as the next one. */
+const TICK_SLACK = 3;
+
 /** The colours and letter sizes of the sheet, read from the look by whoever draws it. */
 export type SheetLook = {
   font: string;
@@ -257,6 +263,8 @@ export function createSheet(
   let tempo: number | null = null;
   /** The count-in before playing is on its way, and how many of its beats were heard. Null while there is none. */
   let counted: number | null = null;
+  /** The beats of the count-in still to be shown. */
+  let countTimers: ReturnType<typeof setTimeout>[] = [];
 
   // During its count-in alphaTab loses its place when it is sent somewhere, and setting a speed or a loop sends it too.
   function canBeSent() {
@@ -393,7 +401,46 @@ export function createSheet(
     applyLoop();
   }
 
+  // alphaTab counts one whole bar, then the beats of the bar the player is in up to where it is.
+  function countInBeats(tick: number) {
+    const bars = api.tickCache?.masterBars ?? [];
+    const at = bars.findLastIndex((bar) => bar.start <= tick);
+    if (at < 0) {
+      return { inBar: 4, all: 4 };
+    }
+    const { masterBar, start, end } = bars[at];
+    const beat = (4 * QUARTER_TICKS) / masterBar.timeSignatureDenominator;
+    const fullBar = masterBar.timeSignatureNumerator * beat;
+    // A pickup bar is the end of a whole bar.
+    const missing = masterBar.isAnacrusis ? Math.max(0, fullBar - (end - start)) : 0;
+    const before = Math.max(0, Math.ceil((tick - start + missing - TICK_SLACK) / beat));
+    // Past the last beat of the bar, the beat that comes next is the first of the bar after it.
+    if (before * beat - missing >= end - start) {
+      const inBar = (bars[at + 1]?.masterBar ?? masterBar).timeSignatureNumerator;
+      return { inBar, all: inBar };
+    }
+    const inBar = masterBar.timeSignatureNumerator;
+    return { inBar, all: inBar + (before % inBar) };
+  }
+
+  // alphaTab reports the first click of the count-in on time, but the later ones as if the speed were
+  // 100%. So the beats after the first are timed here, at the speed the clicks are heard at.
+  function startCount(first: alphaTab.midi.AlphaTabMetronomeEvent) {
+    const beats = countInBeats(api.tickPosition);
+    const beatMs = first.metronomeDurationInMilliseconds / (speed / 100);
+    const show = (index: number) => {
+      counted = index + 1;
+      events.onCountIn((index % beats.inBar) + 1);
+    };
+    show(0);
+    for (let index = 1; index < beats.all; index++) {
+      countTimers.push(setTimeout(() => show(index), index * beatMs));
+    }
+  }
+
   function endCountIn() {
+    countTimers.forEach(clearTimeout);
+    countTimers = [];
     counted = null;
     events.onCountIn(null);
   }
@@ -453,15 +500,12 @@ export function createSheet(
     }
     events.onPlaying(change.state === alphaTab.synth.PlayerState.Playing);
   });
-  // The clicks of the metronome are reported as they are heard. Those of the count-in come before the
-  // player moves, and are counted for the screen.
+  // The first click reported after Play, before the player moves, starts the count shown on the screen.
   api.midiEventsPlayedFilter = [alphaTab.midi.MidiEventType.AlphaTabMetronome];
   api.midiEventsPlayed.on((played) => {
-    for (const event of played.events) {
-      if (counted !== null && event instanceof alphaTab.midi.AlphaTabMetronomeEvent) {
-        counted += 1;
-        events.onCountIn(event.metronomeNumerator + 1);
-      }
+    const first = played.events.find((event) => event instanceof alphaTab.midi.AlphaTabMetronomeEvent);
+    if (counted === 0 && first) {
+      startCount(first);
     }
   });
   api.playerPositionChanged.on((position) => {
@@ -556,6 +600,7 @@ export function createSheet(
     },
     destroy() {
       stopWaitingForSound();
+      countTimers.forEach(clearTimeout);
       api.destroy();
     },
   };
