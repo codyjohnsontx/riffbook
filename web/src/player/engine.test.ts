@@ -777,6 +777,29 @@ test('at the end of a loop the player is reported back at its first bar', () => 
   expect(events.onPosition).toHaveBeenLastCalledWith(1, 0);
 });
 
+test('the end of a loop is not reported as the bar after it, and a pause there stays in the loop', () => {
+  playerIsReady();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  sheet.setPractice(practice({ loop: { from: 1, to: 2 } }));
+  playerAt(BAR, true, 96);
+  playerAt(3 * BAR - 10, false, 96);
+  events.onPosition.mockClear();
+  events.onTempo.mockClear();
+
+  // alphaTab reports the tick it reached before it goes back. The bar after the loop starts there, here with a tempo of its own.
+  playerAt(3 * BAR, false, 132);
+  playerAt(3 * BAR + 40, false, 132);
+  expect(events.onPosition).not.toHaveBeenCalled();
+  expect(events.onTempo).not.toHaveBeenCalled();
+  playerAt(BAR, true, 96);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(1, 0);
+
+  playerAt(3 * BAR - 10, false, 96);
+  playerAt(3 * BAR, false, 96);
+  changeState(alphaTab.synth.PlayerState.Paused);
+  expect(alphaTabApi.made.tickPosition).toBe(2 * BAR);
+});
+
 test('a speed changed while playing leaves the player where it is', () => {
   playerIsReady();
   changeState(alphaTab.synth.PlayerState.Playing);
@@ -1110,4 +1133,21 @@ test('Restart in a loop over a repeat goes to the first time its first bar is pl
 
   sheet.restart();
   expect(alphaTabApi.made.tickPosition).toBe(0);
+});
+
+test('the metronome switched during the count-in leaves the count as loud as it was until it is over', () => {
+  countInAt(1, { metronome: true });
+  sheet.setPractice(practice({ countIn: true }));
+  // alphaTab plays the count on the metronome's channel, so a volume of 0 would silence the rest of it.
+  expect(alphaTabApi.made.metronomeVolume).toBe(1);
+  countEnds(BAR);
+  expect(alphaTabApi.made.metronomeVolume).toBe(0);
+
+  changeState(alphaTab.synth.PlayerState.Paused);
+  sheet.play();
+  clicksHeard(0);
+  sheet.setPractice(practice({ countIn: true, metronome: true }));
+  expect(alphaTabApi.made.metronomeVolume).toBe(0);
+  changeState(alphaTab.synth.PlayerState.Paused);
+  expect(alphaTabApi.made.metronomeVolume).toBe(1);
 });

@@ -114,7 +114,7 @@ export type Sheet = {
   restart(): void;
   /**
    * Plays the tab the way the practice settings say, from now on. A new loop sends the player to its first bar.
-   * With a loop, the bars outside it cannot be gone to. A speed or loop changed during a count-in is used once the count is over.
+   * With a loop, the bars outside it cannot be gone to. A speed, loop or metronome changed during a count-in is used once the count is over.
    */
   setPractice(practice: Practice): void;
   /** Fetches the sounds, and the code that plays them, again after they failed to load. The player stays at its bar. */
@@ -248,9 +248,10 @@ export function createSheet(
     clearTimeout(heldTimer);
     clearTimeout(stalledTimer);
   }
-  /** How the screen last asked for the tab to be played, and the speed, the loop and the mutes and solos the player has been given. */
+  /** How the screen last asked for the tab to be played, and the speed, the metronome, the loop and the mutes and solos the player has been given. */
   let practice = DEFAULT_PRACTICE;
   let speed = DEFAULT_PRACTICE.speed;
+  let metronome = DEFAULT_PRACTICE.metronome;
   let loop: { key: string; first: alphaTab.midi.MasterBarTickLookup; end: number } | null = null;
   let mix = '/';
   let tempo: number | null = null;
@@ -344,9 +345,18 @@ export function createSheet(
     }
   }
 
+  // The count-in is heard on the metronome's channel, so a new volume would change the rest of the count.
+  function applyMetronome() {
+    if (counted === null && practice.metronome !== metronome) {
+      metronome = practice.metronome;
+      api.metronomeVolume = metronome ? 1 : 0;
+    }
+  }
+
   /** Gives the player what it could not be given earlier. */
   function catchUp() {
     applySpeed();
+    applyMetronome();
     applyLoop();
     if (waitingBar !== null) {
       seekBar(waitingBar);
@@ -371,9 +381,6 @@ export function createSheet(
   function setPractice(next: Practice) {
     const was = practice;
     practice = next;
-    if (next.metronome !== was.metronome) {
-      api.metronomeVolume = next.metronome ? 1 : 0;
-    }
     if (next.countIn !== was.countIn) {
       api.countInVolume = next.countIn ? 1 : 0;
     }
@@ -382,6 +389,7 @@ export function createSheet(
     }
     applyMix();
     applySpeed();
+    applyMetronome();
     applyLoop();
   }
 
@@ -465,7 +473,8 @@ export function createSheet(
       endCountIn();
       catchUp();
     }
-    if (waitingBar !== null) {
+    // alphaTab reports the end of a loop, where the bar after it starts, before it goes back to the loop's start.
+    if (waitingBar !== null || (loop && position.currentTick >= loop.end)) {
       return;
     }
     const bar = barAtTick(position.currentTick);
