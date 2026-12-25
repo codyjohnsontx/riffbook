@@ -214,7 +214,8 @@ public static class TabFile
     private static bool HoldsAudio(byte[] bytes, List<Entry> zipEntries)
     {
         if (zipEntries.Any(entry => Path.GetExtension(entry.Name).ToLowerInvariant()
-            is ".mp3" or ".wav" or ".ogg" or ".oga" or ".opus" or ".m4a" or ".aac" or ".flac" or ".aif" or ".aiff" or ".wma"))
+            is ".mp3" or ".wav" or ".ogg" or ".oga" or ".opus" or ".m4a" or ".aac" or ".flac" or ".aif" or ".aiff" or ".wma"
+            or ".mp4" or ".m4b" or ".webm" or ".weba" or ".mka" or ".caf" or ".aifc" or ".amr"))
         {
             return true;
         }

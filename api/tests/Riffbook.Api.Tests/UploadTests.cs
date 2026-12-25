@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -231,6 +233,7 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
             { "alphaTex comment", "walk.alphatex", Text("// just a comment") },
             { "alphaTex title", "walk.alphatex", Text("\\title \"Foo\"") },
             { "MXL with audio", "walk.mxl", Mxl("""<rootfile full-path="score.xml"/>""", "song.MP3") },
+            { "MXL with WebM audio", "walk.mxl", Mxl("""<rootfile full-path="score.xml"/>""", "song.webm") },
             { "MXL listing audio", "walk.mxl", Mxl(
                 """<rootfile full-path="score.xml"/><rootfile full-path="take" media-type="audio/mpeg"/>""", "take") },
             { "deeply nested XML", "walk.xml", Text(string.Concat(Enumerable.Repeat("<a>", 500_000))) },
@@ -343,6 +346,28 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
         {
             slow.Finish();
         }
+    }
+
+    [Fact]
+    public async Task Upload_that_stalls_is_told_it_took_too_long_by_the_real_server()
+    {
+        var (address, cookie) = await SignInOnKestrelAsync();
+
+        // HttpClient hands over no answer until it has sent the whole body, which never happens here.
+        using var connection = new TcpClient();
+        await connection.ConnectAsync(address.Host, address.Port, Cancel);
+        await using var stream = new SslStream(connection.GetStream(), false, (_, _, _, _) => true);
+        await stream.AuthenticateAsClientAsync(address.Host);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(
+            $"POST /api/tabs HTTP/1.1\r\nHost: {address.Authority}\r\nCookie: {cookie}\r\nX-Riffbook: 1\r\n"
+            + "Content-Type: multipart/form-data; boundary=x\r\nContent-Length: 1000\r\n\r\n"
+            + "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.gp5\"\r\n\r\n"), Cancel);
+
+        using var reader = new StreamReader(stream);
+        var answer = await reader.ReadToEndAsync(Cancel).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+
+        Assert.StartsWith("HTTP/1.1 408 ", answer);
+        Assert.Contains("The upload took too long to arrive.", answer);
     }
 
     [Fact]

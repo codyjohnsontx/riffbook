@@ -259,16 +259,17 @@ public static class Library
                 }
             }
         }
+        catch (Exception error) when (error is BadHttpRequestException { StatusCode: StatusCodes.Status408RequestTimeout }
+            || (error is OperationCanceledException && !cancel.IsCancellationRequested))
+        {
+            return (null, Problem("The upload took too long to arrive.", StatusCodes.Status408RequestTimeout));
+        }
         catch (Exception error) when (error is IOException or InvalidDataException)
         {
             // Includes the server's own refusal of a body that is cut off or too long.
             return (error as BadHttpRequestException)?.StatusCode == StatusCodes.Status413PayloadTooLarge
                 ? (null, Problem(TooLarge, StatusCodes.Status413PayloadTooLarge))
                 : (null, Problem("The upload is incomplete or malformed.", StatusCodes.Status400BadRequest));
-        }
-        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
-        {
-            return (null, Problem("The upload took too long to arrive.", StatusCodes.Status408RequestTimeout));
         }
 
         if (fileName is null)
