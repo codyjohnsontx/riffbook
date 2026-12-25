@@ -43,12 +43,12 @@ The app calls the API on its own origin. `npm run dev` and `npm run preview` for
 
 ### The library
 
-Once signed in, the sidebar lists the person's tabs from `GET /api/tabs`: the title, instruments, tunings, file format, when the tab was last played, and a draft mark. Those routes are not in this branch's API yet, so here the list ends on "Riffbook could not load your tabs".
+Once signed in, the sidebar lists the person's tabs from `GET /api/tabs`: the title with the artist beside it, instruments, tunings, file format, when the tab was last played, and a draft mark. The API has none of the tab routes yet, and without the sign-in routes the app stops before this screen, so for now only the tests show it.
 
 - Search looks in the title and the artist. The instrument keys narrow the list to Guitar, Bass or Ukulele. Both work on the list already loaded, without another request.
 - Import sends the chosen files to `POST /api/tabs` one at a time and names the file being imported. A file the API refuses is listed with the API's own reason. A file over 10 MB is refused before it is sent.
 - The three-dot key on a row renames the tab (`PATCH /api/tabs/{id}`) or deletes it (`DELETE /api/tabs/{id}`). Delete asks first.
-- At phone width the library and the open tab are separate screens, and the tab screen has a Library key that goes back.
+- At phone width, and on a screen less than 500 px high such as a phone held sideways, the library and the open tab are separate screens, and the tab screen has a Library key that goes back.
 
 ### The look
 

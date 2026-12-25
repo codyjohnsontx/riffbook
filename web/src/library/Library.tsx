@@ -66,6 +66,7 @@ export function Library({
   const uploading = useRef<AbortController | null>(null);
   /** After a control or its row is gone: the place in the list whose row gets the focus, or -1. */
   const focusRow = useRef(-1);
+  const deletedIds = useRef(new Set<string>());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -91,6 +92,12 @@ export function Library({
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (openTabId !== undefined && deletedIds.current.has(openTabId)) {
+      navigate('/', { replace: true });
+    }
+  }, [openTabId, navigate]);
+
   const tabs = load.status === 'ready' ? load.tabs : [];
   const matches = findTabs(tabs, search, instrument);
   const found = held.length === 0 ? matches : tabs.filter((tab) => matches.includes(tab) || held.includes(tab.id));
@@ -112,8 +119,10 @@ export function Library({
     if (place < 0 || document.activeElement !== document.body) {
       return;
     }
-    const links = list.current?.querySelectorAll<HTMLElement>('.tab-link') ?? [];
-    const next = links[Math.min(place, links.length - 1)] ?? searchField.current;
+    const rows = list.current?.querySelectorAll('.tab-row') ?? [];
+    const row = rows[Math.min(place, rows.length - 1)];
+    // The title link, the title field of a row being renamed, or Keep on a row that is asking.
+    const next = row?.querySelector<HTMLElement>('.tab-link, .field, .soft-key:last-child') ?? searchField.current;
     next?.focus();
   });
 
@@ -151,10 +160,12 @@ export function Library({
   }
 
   function handleDeleted(deleted: Tab) {
+    deletedIds.current.add(deleted.id);
     release(deleted.id);
     changeTabs((current) => current.filter((tab) => tab.id !== deleted.id));
     if (deleted.id === latest.current.openTabId) {
-      navigate('/');
+      // Replaced, so that Back does not open a tab that is gone.
+      navigate('/', { replace: true });
     }
   }
 
