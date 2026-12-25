@@ -11,6 +11,7 @@ namespace Riffbook.Api.Auth;
 public static class SignIn
 {
     private const string EmailVerifiedClaim = "email_verified";
+    private const string AllowedUserClaim = "allowed_user";
 
     public static void AddSignIn(this WebApplicationBuilder builder)
     {
@@ -26,6 +27,7 @@ public static class SignIn
                 // The API answers with status codes; the front end decides where to go.
                 options.Events.OnRedirectToLogin = context => Answer(context, StatusCodes.Status401Unauthorized);
                 options.Events.OnRedirectToAccessDenied = context => Answer(context, StatusCodes.Status403Forbidden);
+                options.Events.OnValidatePrincipal = EndSessionIfRemovedAsync;
             });
 
         // The Google handler throws on every request when it has no client, so it is only
@@ -137,10 +139,18 @@ public static class SignIn
         var google = context.Principal!;
         var subject = google.FindFirstValue(ClaimTypes.NameIdentifier);
         var email = google.FindFirstValue(ClaimTypes.Email);
-        var verified = bool.TryParse(google.FindFirstValue(EmailVerifiedClaim), out var value) && value;
 
+        // Seeded here and not at startup, so the app can start without a database.
+        var ownerEmail = configuration["OwnerEmail"]?.Trim().ToLowerInvariant();
+        if (!IsOpen(configuration) && !string.IsNullOrEmpty(ownerEmail))
+        {
+            await db.Database.ExecuteSqlAsync(
+                $"""INSERT INTO "AllowedUser" ("Email") VALUES ({ownerEmail}) ON CONFLICT DO NOTHING""", cancel);
+        }
+
+        var allowedId = await AllowedIds(db, google).Order().Select(id => (Guid?)id).FirstOrDefaultAsync(cancel);
         if (string.IsNullOrEmpty(subject) || string.IsNullOrEmpty(email)
-            || !await MaySignInAsync(db, configuration, email, verified, cancel))
+            || (allowedId is null && !IsOpen(configuration)))
         {
             context.Response.Redirect("/sign-in?error=not-allowed");
             context.HandleResponse();
@@ -157,29 +167,55 @@ public static class SignIn
             """).ToListAsync(cancel);
 
         // The session holds Riffbook's own user id, not Google's claims.
-        context.Principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, ids.Single().ToString()), new Claim(ClaimTypes.Email, email)],
-            CookieAuthenticationDefaults.AuthenticationScheme));
+        List<Claim> claims =
+        [
+            new(ClaimTypes.NameIdentifier, ids.Single().ToString()),
+            new(ClaimTypes.Email, email),
+            new(EmailVerifiedClaim, google.FindFirstValue(EmailVerifiedClaim) ?? "false"),
+        ];
+        if (allowedId is not null)
+        {
+            claims.Add(new(AllowedUserClaim, allowedId.Value.ToString()));
+        }
+
+        context.Principal = new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
     }
 
-    private static async Task<bool> MaySignInAsync(
-        RiffbookDbContext db, IConfiguration configuration, string email, bool verified, CancellationToken cancel)
+    /// <summary>
+    /// Runs on every request that carries a session. With the allow list on, the session needs the row it
+    /// was made with: someone removed and added again has a new row. If the database cannot be reached this
+    /// throws, so the request fails but the person keeps the cookie.
+    /// </summary>
+    private static async Task EndSessionIfRemovedAsync(CookieValidatePrincipalContext context)
     {
-        // Read on every sign-in. Anything other than "Open" keeps the allow list on.
-        if (string.Equals(configuration["SignUpMode"], "Open", StringComparison.OrdinalIgnoreCase))
+        var http = context.HttpContext;
+        var db = http.RequestServices.GetRequiredService<RiffbookDbContext>();
+        var configuration = http.RequestServices.GetRequiredService<IConfiguration>();
+        if (IsOpen(configuration))
         {
-            return true;
+            return;
         }
 
-        // Seeded here and not at startup, so the app can start without a database.
-        var ownerEmail = configuration["OwnerEmail"]?.Trim().ToLowerInvariant();
-        if (!string.IsNullOrEmpty(ownerEmail))
+        var person = context.Principal!;
+        if (!Guid.TryParse(person.FindFirstValue(AllowedUserClaim), out var allowedId)
+            || !await AllowedIds(db, person).ContainsAsync(allowedId, http.RequestAborted))
         {
-            await db.Database.ExecuteSqlAsync(
-                $"""INSERT INTO "AllowedUser" ("Email") VALUES ({ownerEmail}) ON CONFLICT DO NOTHING""", cancel);
+            context.RejectPrincipal();
+            await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         }
+    }
 
-        var lowerEmail = email.ToLowerInvariant();
-        return verified && await db.AllowedUsers.AnyAsync(allowed => allowed.Email.ToLower() == lowerEmail, cancel);
+    // Read each time. Anything other than "Open" keeps the allow list on.
+    private static bool IsOpen(IConfiguration configuration) =>
+        string.Equals(configuration["SignUpMode"], "Open", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The allow list rows for the person's verified email. The list can hold it in more than one case.</summary>
+    private static IQueryable<Guid> AllowedIds(RiffbookDbContext db, ClaimsPrincipal person)
+    {
+        var lowerEmail = person.FindFirstValue(ClaimTypes.Email)?.ToLowerInvariant();
+        var verified = bool.TryParse(person.FindFirstValue(EmailVerifiedClaim), out var value) && value;
+        return db.AllowedUsers
+            .Where(allowed => verified && allowed.Email.ToLower() == lowerEmail)
+            .Select(allowed => allowed.Id);
     }
 }

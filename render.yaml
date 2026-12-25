@@ -21,6 +21,8 @@ services:
         sync: false
       - key: Authentication__Google__ClientSecret
         sync: false
+      - key: SessionKeyCertificate
+        sync: false
       - key: OwnerEmail
         sync: false
       - key: PublicHost

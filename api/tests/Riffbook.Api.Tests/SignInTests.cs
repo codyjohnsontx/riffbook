@@ -91,6 +91,131 @@ public class SignInTests(PostgresDatabase database) : IClassFixture<PostgresData
     }
 
     [Fact]
+    public async Task Removal_from_the_allow_list_ends_a_live_session()
+    {
+        await AllowAsync("Removed@Example.com");
+        await AllowAsync("staying@example.com");
+        await using var app = CreateApp();
+        using var client = CreateClient(app);
+        using var staying = CreateClient(app);
+        google.Account = Account("staying", "staying@example.com");
+        using var stayingCallback = await FakeGoogle.SignInAsync(staying);
+        google.Account = Account("removed", "rEMOVED@example.com");
+        using var callback = await FakeGoogle.SignInAsync(client);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/me"));
+
+        await RemoveAsync("Removed@Example.com");
+
+        using (var refused = await client.GetAsync("/api/me", Cancel))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            Assert.StartsWith("Riffbook=; expires=Thu, 01 Jan 1970", Assert.Single(SetCookies(refused)));
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(staying, "/api/me"));
+        await AssertRefusedAsync(client, "removed", isUser: true);
+
+        await AllowAsync("removed@example.com");
+        using var again = await FakeGoogle.SignInAsync(client);
+        AssertRedirect("/", again);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/me"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Session_from_before_a_removal_stays_ended_after_the_person_is_added_again(bool isOwner)
+    {
+        var name = $"readded-{isOwner}".ToLowerInvariant();
+        var email = $"{name}@example.com";
+        await AllowAsync(email);
+        await using var app = CreateApp(("OwnerEmail", isOwner ? email : ""));
+        using var before = CreateClient(app);
+        google.Account = Account(name, email);
+        using var callback = await FakeGoogle.SignInAsync(before);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(before, "/api/me"));
+
+        // The old session is not used while the person is off the list.
+        await RemoveAsync(email);
+        if (!isOwner)
+        {
+            await AllowAsync(email);
+        }
+
+        // For the owner, this sign-in is what adds the row again.
+        using var after = CreateClient(app);
+        using var again = await FakeGoogle.SignInAsync(after);
+
+        AssertRedirect("/", again);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(after, "/api/me"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(before, "/api/me"));
+    }
+
+    [Fact]
+    public async Task Removed_person_can_still_open_a_public_route()
+    {
+        await AllowAsync("public@example.com");
+        google.Account = Account("public", "public@example.com");
+        await using var app = CreateApp();
+        using var client = CreateClient(app);
+        using var callback = await FakeGoogle.SignInAsync(client);
+        await RemoveAsync("public@example.com");
+
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/health"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sign_up_mode_decides_whether_a_live_session_needs_the_allow_list(bool isOnList)
+    {
+        var name = $"open-{isOnList}".ToLowerInvariant();
+        var email = $"{name}@example.com";
+        if (isOnList)
+        {
+            await AllowAsync(email);
+        }
+
+        google.Account = Account(name, email);
+        await using var app = CreateApp(("SignUpMode", "Open"));
+        using var client = CreateClient(app);
+        using var callback = await FakeGoogle.SignInAsync(client);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/me"));
+
+        var configuration = app.Services.GetRequiredService<IConfiguration>();
+        configuration["SignUpMode"] = "AllowList";
+        Assert.Equal(isOnList ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, await StatusAsync(client, "/api/me"));
+
+        if (isOnList)
+        {
+            configuration["SignUpMode"] = "Open";
+            await RemoveAsync(email);
+            Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/me"));
+        }
+    }
+
+    [Fact]
+    public async Task Unreachable_database_fails_the_request_and_keeps_the_session()
+    {
+        await AllowAsync("offline@example.com");
+        google.Account = Account("offline", "offline@example.com");
+        await using var app = CreateApp();
+        using var client = CreateClient(app);
+        using var callback = await FakeGoogle.SignInAsync(client);
+        var configuration = app.Services.GetRequiredService<IConfiguration>();
+
+        configuration["ConnectionStrings:Riffbook"] = "Host=127.0.0.1;Port=1";
+        using (var failed = await client.GetAsync("/api/me", Cancel))
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+            Assert.Empty(SetCookies(failed));
+        }
+
+        configuration["ConnectionStrings:Riffbook"] = database.ConnectionString;
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/me"));
+    }
+
+    [Fact]
     public async Task Owner_from_configuration_is_added_to_the_allow_list()
     {
         google.Account = Account("owner", "owner@example.com");
@@ -237,7 +362,13 @@ public class SignInTests(PostgresDatabase database) : IClassFixture<PostgresData
             $"INSERT INTO \"AllowedUser\" (\"Email\") VALUES ({email}) ON CONFLICT DO NOTHING", Cancel);
     }
 
-    private async Task AssertRefusedAsync(HttpClient client, string subject)
+    private async Task RemoveAsync(string email)
+    {
+        await using var db = database.CreateContext();
+        Assert.Equal(1, await db.AllowedUsers.Where(allowed => allowed.Email == email).ExecuteDeleteAsync(Cancel));
+    }
+
+    private async Task AssertRefusedAsync(HttpClient client, string subject, bool isUser = false)
     {
         using var callback = await FakeGoogle.SignInAsync(client);
 
@@ -245,7 +376,7 @@ public class SignInTests(PostgresDatabase database) : IClassFixture<PostgresData
         Assert.DoesNotContain(SetCookies(callback), c => c.StartsWith("Riffbook=", StringComparison.Ordinal));
         Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(client, "/api/me"));
         await using var db = database.CreateContext();
-        Assert.False(await db.Users.AnyAsync(u => u.GoogleSubject == subject, Cancel));
+        Assert.Equal(isUser, await db.Users.AnyAsync(u => u.GoogleSubject == subject, Cancel));
     }
 
     private static void AssertRedirect(string expected, HttpResponseMessage response)
