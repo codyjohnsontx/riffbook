@@ -200,13 +200,6 @@ test('on a wide screen the right column fills all three rows, or leaves the last
   expect(await rows()).toBe('1 / span 2');
 });
 
-/** The media queries of the style sheets that place the two columns. */
-const layoutQueries = [appStyles, libraryStyles].flatMap((sheet) =>
-  Array.from(sheet.matchAll(/@media ([^{]+)\{/g), ([, query]) => query.trim()),
-);
-const twoColumnQueries = layoutQueries.filter((query) => query.includes('min-width'));
-const phoneQueries = layoutQueries.filter((query) => query.includes('max-width'));
-
 /** Whether a media query holds on a screen of this size. It knows the width and height limits, which is all these sheets use. */
 function holds(query: string, width: number, height: number) {
   return query.split(',').some((part) => {
@@ -221,10 +214,35 @@ function holds(query: string, width: number, height: number) {
   });
 }
 
-test('both style sheets have layout rules to check', () => {
-  expect(twoColumnQueries).toHaveLength(2);
-  expect(phoneQueries).toHaveLength(1);
-});
+/** Applies the layout of the app and the library as on a screen of this size. jsdom has no screen, so the media rules that hold are picked here. */
+function applyLayout(width: number, height: number) {
+  const style = document.head.appendChild(document.createElement('style'));
+  style.textContent = appStyles + libraryStyles;
+  const rules = Array.from(style.sheet!.cssRules).flatMap((rule) => {
+    if (!(rule instanceof CSSMediaRule)) {
+      return [rule.cssText];
+    }
+    return holds(rule.media.mediaText, width, height) ? Array.from(rule.cssRules, (inner) => inner.cssText) : [];
+  });
+  style.textContent = rules.join('\n');
+  onTestFinished(() => style.remove());
+}
+
+/** What the layout does with the parts of the signed-in frame. */
+async function layoutAt(path: string) {
+  answers['/api/me'] = signedIn;
+  renderAt(path);
+  // Looked up without its name, which a hidden part does not have.
+  const sidebar = await screen.findByRole('complementary', { hidden: true });
+  const shown = (part: Element) => getComputedStyle(part).display !== 'none';
+  return {
+    library: shown(sidebar),
+    tab: shown(screen.getByRole('main', { hidden: true }).parentElement!),
+    backKey: shown(document.querySelector('.to-library')!),
+    // In the two columns the list may shrink to what is left of the screen, and scrolls inside its window.
+    listMayShrink: getComputedStyle(document.querySelector('.library-list')!).minHeight === '0px',
+  };
+}
 
 test.each([
   [390, 844],
@@ -233,16 +251,22 @@ test.each([
   [812, 375],
   [844, 390],
   [932, 430],
-])('a %i by %i screen gets the phone layout, one screen at a time', (width, height) => {
-  expect(phoneQueries.map((query) => holds(query, width, height))).toEqual([true]);
-  expect(twoColumnQueries.map((query) => holds(query, width, height))).toEqual([false, false]);
+])('a %i by %i screen shows one screen at a time, with the list at its full height', async (width, height) => {
+  applyLayout(width, height);
+
+  expect(await layoutAt('/')).toEqual({ library: true, tab: false, backKey: true, listMayShrink: false });
+  cleanup();
+  expect(await layoutAt('/tabs/1')).toEqual({ library: false, tab: true, backKey: true, listMayShrink: false });
 });
 
 test.each([
   [1024, 600],
   [1024, 768],
   [1440, 900],
-])('a %i by %i screen gets the two columns', (width, height) => {
-  expect(phoneQueries.map((query) => holds(query, width, height))).toEqual([false]);
-  expect(twoColumnQueries.map((query) => holds(query, width, height))).toEqual([true, true]);
+])('a %i by %i screen shows the library beside the tab, with the list scrolling in its window', async (width, height) => {
+  applyLayout(width, height);
+
+  expect(await layoutAt('/')).toEqual({ library: true, tab: true, backKey: false, listMayShrink: true });
+  cleanup();
+  expect(await layoutAt('/tabs/1')).toEqual({ library: true, tab: true, backKey: false, listMayShrink: true });
 });
