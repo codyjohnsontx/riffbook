@@ -84,7 +84,7 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 21 kB | 8 kB |
+| The playing screen (`TabView`), code and styles | 22 kB | 8 kB |
 | alphaTab | 1,250 kB | 307 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
