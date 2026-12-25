@@ -526,18 +526,63 @@ function heardBar(bar: model.Bar): model.Bar | null {
   return repeated ? heardBar(repeated) : null;
 }
 
-/** The notes of a bar with their places, to compare two bars. */
-const notesText = ({ voices }: model.Bar) =>
-  voices
-    .flatMap(({ index, beats }) =>
-      beats
-        .filter(({ notes }) => notes.length > 0)
-        .map(({ displayStart, displayDuration, notes }) => {
-          const places = notes.map(({ realValue, string }) => `${realValue}.${string}`).sort();
-          return `${index} ${displayStart} ${displayDuration} ${places.join(' ')}`;
-        }),
-    )
+/** The notes of a bar with their places and marks, to compare two bars. Marks over a bar line do not count. */
+function notesText(bar: model.Bar): string {
+  const placeInBar = (note: model.Note | null) =>
+    note?.beat.voice.bar === bar && [note.beat.voice.index, note.beat.index, note.realValue, note.string];
+  const noteText = (note: model.Note) => {
+    const slide = slidesOut[note.slideOutType];
+    const target = placeInBar(note.slideTarget);
+    return JSON.stringify([
+      note.realValue,
+      note.string,
+      note.isTieDestination && placeInBar(note.tieOrigin),
+      placeInBar(note.slurDestination),
+      note.isHammerPullOrigin && placeInBar(note.hammerPullDestination),
+      slide === 'shift' || slide === 'legato' ? target && [slide, target] : slide,
+      note.slideInType,
+      note.hasBend && note.bendPoints?.map(({ offset, value }) => [offset, value]),
+      note.hasBend && note.bendStyle,
+      note.isDead,
+      note.isGhost,
+      note.isPalmMute,
+      note.isLetRing,
+      note.isStaccato,
+      note.isLeftHandTapped,
+      note.isVisible,
+      note.accentuated,
+      note.vibrato,
+      note.harmonicType,
+      note.harmonicValue,
+      note.ornament,
+      note.isTrill && note.trillValue,
+      note.leftHandFinger,
+      note.rightHandFinger,
+      note.durationPercent,
+    ]);
+  };
+  const beatText = (beat: model.Beat) =>
+    JSON.stringify([
+      beat.voice.index,
+      beat.displayStart,
+      beat.displayDuration,
+      beat.graceType,
+      beat.dynamics,
+      beat.crescendo,
+      beat.ottava,
+      beat.brushType,
+      beat.pickStroke,
+      beat.tap,
+      beat.golpe,
+      beat.tremoloPicking && [beat.tremoloPicking.style, beat.tremoloPicking.marks],
+      beat.isLegatoOrigin && beat.nextBeat?.voice.bar === bar,
+      beatsLeftOut.map(([isUsed]) => isUsed(beat)),
+      beat.notes.map(noteText).sort(),
+    ]);
+  return bar.voices
+    .flatMap(({ beats }) => beats.filter(({ notes }) => notes.length > 0).map(beatText))
     .join('\n');
+}
 
 /** Whether a beat directly follows another one. Grace notes in between do not count, unless it starts at one. */
 function isNextBeat(first: model.Beat, second: model.Beat): boolean {
@@ -788,6 +833,11 @@ class PartWriter {
     // What happens in a repeated bar is listed for the bar that it is in.
     if (this.isRepeating) return;
     this.reportIssue(kind, message, this.track.index, bar);
+  }
+
+  /** Lists something that depends on the bar being written, even if its notes are those of an earlier bar. */
+  private reportHere(kind: MusicXmlIssueKind, message: string) {
+    this.reportIssue(kind, message, this.track.index, this.barIndex);
   }
 
   private reportBeat(kind: MusicXmlIssueKind, message: string, beat: model.Beat) {
@@ -1424,14 +1474,16 @@ class PartWriter {
 
   /** alphaTab fills even the smallest gap with a beat, and then no longer finds the ties across it. */
   private reportGap(voice: model.Voice) {
-    const { index } = voice.bar;
-    const hasLostTie = voice.beats.some(({ notes }) =>
-      notes.some((note) => this.tied.has(note) && note.tieOrigin?.beat.voice.bar.index !== index),
-    );
+    // In a repeated bar, the ties into it are cut off anyway.
+    const hasLostTie =
+      !this.isRepeating &&
+      voice.beats.some(({ notes }) =>
+        notes.some((note) => this.tied.has(note) && note.tieOrigin?.beat.voice.bar.index !== this.barIndex),
+      );
     if (hasLostTie) {
-      this.report('note', 'A tie into a bar is written, but Riffbook does not read it after some tuplets in an earlier voice or staff.', index);
+      this.reportHere('note', 'A tie into a bar is written, but Riffbook does not read it after some tuplets in an earlier voice or staff.');
     } else {
-      this.report('layout', 'Riffbook reads an extra empty beat after some tuplets in an earlier voice or staff.', index);
+      this.reportHere('layout', 'Riffbook reads an extra empty beat after some tuplets in an earlier voice or staff.');
     }
   }
 
@@ -1494,20 +1546,20 @@ class PartWriter {
     const wedge = beat.crescendo;
     if (wedge !== 0) {
       parts.push(
-        this.startSpan('wedge', beat, voice, staff, { type: wedge === 1 ? 'crescendo' : 'diminuendo' }, 'below'),
+        this.startSpan('wedge', voice, staff, { type: wedge === 1 ? 'crescendo' : 'diminuendo' }, 'below'),
       );
     }
     const octaves = ottavas[beat.ottava];
     if (octaves !== 0) {
       // "down" is about how the notes are drawn: an octave lower than they sound.
       const attributes = { type: octaves > 0 ? 'down' : 'up', size: Math.abs(octaves) === 2 ? 15 : 8 };
-      parts.push(this.startSpan('octave-shift', beat, voice, staff, attributes, octaves > 0 ? 'above' : 'below'));
+      parts.push(this.startSpan('octave-shift', voice, staff, attributes, octaves > 0 ? 'above' : 'below'));
     }
     if (this.beatsWithDynamics.get(this.barIndex)?.has(beat)) {
       const mark = element('dynamics', {}, element(dynamics[beat.dynamics]));
       parts.push(this.direction([mark], { placement: 'below', voice, staff }));
     }
-    // Text, chords and lyrics belong to the bar they are in, not to the bars that repeat it.
+    // Text, chords, lyrics and fermatas belong to the bar they are in, not to the bars that repeat it.
     if (this.isRepeating) return parts;
     if (beat.text?.trim()) {
       parts.push(this.direction([element('words', {}, beat.text)], { placement: 'above', voice, staff }));
@@ -1545,12 +1597,7 @@ class PartWriter {
   }
 
   private reportCutMark() {
-    this.reportIssue(
-      'note',
-      'Ties, slurs and other marks over a bar line are cut off there in the bars that repeat it.',
-      this.track.index,
-      this.barIndex,
-    );
+    this.reportHere('note', 'Ties, slurs and other marks over a bar line are cut off there in the bars that repeat it.');
   }
 
   private spanValue(kind: 'wedge' | 'octave-shift', beat: model.Beat) {
@@ -1560,7 +1607,6 @@ class PartWriter {
   /** Starts a wedge or octave shift, unless the voice is already in it. */
   private startSpan(
     kind: 'wedge' | 'octave-shift',
-    beat: model.Beat,
     voice: number,
     staff: Content,
     attributes: Attributes,
@@ -1570,7 +1616,7 @@ class PartWriter {
     if (this.spans.has(key)) return null;
     const number = this.numbers[kind].take();
     if (number === undefined) {
-      this.reportBeat('layout', 'More than 16 overlapping marks of one kind: some are left out.', beat);
+      this.reportHere('layout', 'More than 16 overlapping marks of one kind: some are left out.');
       return null;
     }
     this.spans.set(key, number);
@@ -1843,7 +1889,7 @@ class PartWriter {
     const tuplet = hasTuplet(beat) ? beat.tupletGroup?.beats.filter((other) => other.graceType === 0) : undefined;
     if (tuplet?.[0] === beat) parts.push(element('tuplet', { type: 'start', number: 1 }));
     if (tuplet?.at(-1) === beat) parts.push(element('tuplet', { type: 'stop', number: 1 }));
-    if (beat.fermata) parts.push(element('fermata', {}, fermatas[beat.fermata.type]));
+    if (beat.fermata && !this.isRepeating) parts.push(element('fermata', {}, fermatas[beat.fermata.type]));
     return parts;
   }
 
@@ -1866,11 +1912,11 @@ class PartWriter {
       if (!this.isMarkKept(note, link.to)) continue;
       const { kind } = link;
       const number = this.numbers[kind].take();
+      link.number = number;
       if (number === undefined) {
-        this.reportBeat('technique', 'More than 16 overlapping marks of one kind: some are left out.', beat);
+        this.reportHere('technique', 'More than 16 overlapping marks of one kind: some are left out.');
         continue;
       }
-      link.number = number;
       const attributes = { type: 'start', number };
       if (kind === 'hammer-on' || kind === 'pull-off') {
         technical.push(element(kind, attributes, kind === 'hammer-on' ? 'H' : 'P'));

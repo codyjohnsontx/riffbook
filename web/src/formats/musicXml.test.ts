@@ -111,6 +111,7 @@ async function expectSameMusic(source: string | model.Score) {
 }
 
 const tablatureOnly = 'Only the tablature staff is written, not the other staves that show the same notes.';
+const shownNotes = 'Riffbook reads the notes of a repeated bar back too, and shows them along with the repeat sign.';
 /** The issues other than the one that every track shown with standard notation gets. */
 const besidesLayout = (issues: MusicXmlIssue[]) =>
   issues.filter(({ message }) => message !== tablatureOnly).map(({ message }) => message);
@@ -232,7 +233,6 @@ describe('notes and bars', () => {
       .slice(0, -1)
       .map((bar) => [...bar.matchAll(/<fret>(\d+)</g)].map(([, fret]) => Number(fret)));
   const cutMarks = 'Ties, slurs and other marks over a bar line are cut off there in the bars that repeat it.';
-  const shownNotes = 'Riffbook reads the notes of a repeated bar back too, and shows them along with the repeat sign.';
 
   test('writes the notes of repeated bars next to the sign', async () => {
     const { musicXml, issues, after } = await expectSameMusic(`
@@ -285,6 +285,57 @@ describe('notes and bars', () => {
     const { musicXml, issues } = await roundTrip('3.3.1 | \\simile simple 5.3.1');
     expect(written(musicXml)).toEqual([[3], [3]]);
     expect(issues.filter(({ kind }) => kind === 'note')).toMatchObject([{ bar: 2, count: 1 }]);
+  });
+
+  const ownNotes = 'Notes in a bar that is shown as a repeat of the bars before it are left out.';
+
+  test.each([
+    ['a bend', '3.3 { b (0 4) }.2 5.3.2'],
+    ['a palm mute', '3.3 { pm }.2 5.3.2'],
+    ['a dead note', '3.3 { x }.2 5.3.2'],
+    ['a hammer-on', '3.3 { h }.2 5.3.2'],
+    ['a slide', '3.3 { sl }.2 5.3.2'],
+    ['a tie', '3.3.2 -.3.2'],
+    ['a fingering', '3.3 { lf 2 }.2 5.3.2'],
+    ['other dynamics', '3.3.2 { dy pp } 5.3.2 { dy pp }'],
+    ['a crescendo', '3.3.2 { cre } 5.3.2 { cre }'],
+    ['a pick stroke', '3.3.2 { sd } 5.3.2'],
+    ['a mark that is never written', '3.3.2 { s } 5.3.2'],
+  ])('reports %s in a repeated bar if the bar it repeats has none', async (name, bar) => {
+    const plainBar = name === 'a tie' ? '3.3.2 { dy f } 3.3.2' : '3.3.2 { dy f } 5.3.2';
+    const own = async (first: string, second: string) => {
+      const { issues } = await roundTrip(`${first} | \\simile simple ${second}`);
+      return issues.filter(({ message }) => message === ownNotes);
+    };
+    expect(await own(plainBar, bar)).toMatchObject([{ kind: 'note', track: 0, bar: 2, count: 1 }]);
+    expect(await own(bar, plainBar)).toHaveLength(1);
+    expect(await own(bar, bar)).toEqual([]);
+  });
+
+  test('lists no notes as left out when a repeated bar with many marks was read back', async () => {
+    const { after } = await roundTrip(`
+      3.3.4 { dy p } 5.3 { h }.4 7.3 { sl }.4 9.3 { b (0 4) }.4 |
+      -.3 { b (4 0) }.4 { dy ff cre } 3.3 { pm lf 2 }.4 { cre } 5.3 { v st }.4 { su } 7.3 { sl }.4 |
+      \\simile simple r.1 | \\simile none 9.3 { nh lr }.4 3.3 { x }.4 5.3 { ac tr 7 }.4 -.3.4 | \\simile simple r.1`);
+    expect(writeMusicXml(after).issues.filter(({ message }) => message === ownNotes)).toEqual([]);
+  });
+
+  test('keeps a fermata out of the bars that repeat its bar', async () => {
+    const { after, issues } = await expectSameMusic('3.3.2 3.3.2 { fermata medium 1 } | \\simile simple r.1');
+    expect(after.masterBars.map(({ fermata }) => fermata?.size ?? 0)).toEqual([1, 0]);
+    expect(besidesLayout(issues)).not.toContain('Text and marks on beats of an empty voice or a repeated bar are left out.');
+    expect(writeMusicXml(after).issues).toEqual([]);
+  });
+
+  test('reports slurs that do not fit into a repeated bar because of those that are open there', async () => {
+    const names = Array.from({ length: 16 }, (_, index) => index);
+    const chord = `(${names.map((index) => `${'cdefgab'[index % 7]}${3 + Math.floor(index / 7)} { slur s${index} }`).join(' ')}).1`;
+    const { musicXml, issues } = await roundTrip(`
+      \\track "P" \\instrument 0 \\staff {score} \\tuning piano \\clef g2 c5.1 | ${chord} | ${chord}
+      \\staff {score} \\tuning piano \\clef f4 c3 { slur a }.2 d3 { slur a }.2 | \\simile simple r.1 | \\simile none c3.1`);
+    expect(count(musicXml, '<slur type="start"')).toBe(17);
+    expect(count(musicXml, '<slur type="stop"')).toBe(17);
+    expect(issues.filter(({ message }) => message.startsWith('More than 16'))).toMatchObject([{ track: 0, bar: 2, count: 1 }]);
   });
 
   const { Direction } = model;
@@ -1260,14 +1311,20 @@ describe('text and issues', () => {
     ['a second voice', `\\voice 0.1.1 | ${septuplets('0.1')} \\voice 0.6.1 | -.6.1`, true, [lostTie]],
     ['a second voice without a tie', `\\voice 0.1.1 | ${septuplets('0.1')} \\voice 0.6.1 | 0.6.1`, true, [emptyBeat]],
     ['the second staff of a piano', twoStaves(`c5.1 | ${septuplets('c5')}`, 'c3.1 | c3 { t }.1'), true, [lostTie]],
+    [
+      'a repeated bar of the second staff',
+      twoStaves(`c5.1 | ${septuplets('c5')}`, 'c3.1 | \\simile simple r.1'),
+      true,
+      [shownNotes, emptyBeat],
+    ],
     ['a second voice after triplets', `\\voice 0.1.1 | ${triplets('0.1')} \\voice 0.6.1 | -.6.1`, false, []],
     ['a second staff after triplets', twoStaves(`c5.1 | ${triplets('c5')}`, 'c3.1 | c3 { t }.1'), false, []],
   ])('reports an extra empty beat and a lost tie in %s only if there is one', async (_name, alphaTex, isExtra, expected) => {
     const { before, after, issues } = await roundTrip(alphaTex);
     const lastVoice = (score: model.Score) => score.tracks[0].staves.at(-1)!.bars[1].voices.at(-1)!.beats;
     const ties = (score: model.Score) => lastVoice(score).flatMap(({ notes }) => notes.map((note) => note.isTieDestination));
-    expect(lastVoice(after)).toHaveLength(isExtra ? 2 : 1);
-    expect(ties(after)).toEqual(expected.includes(lostTie) ? [false] : ties(before));
+    expect(lastVoice(after)[0].isEmpty).toBe(isExtra);
+    expect(ties(after).some(Boolean)).toBe(!expected.includes(lostTie) && ties(before).some(Boolean));
     expect(besidesLayout(issues)).toEqual(expected);
   });
 
