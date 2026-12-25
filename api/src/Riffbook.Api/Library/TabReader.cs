@@ -34,23 +34,8 @@ public sealed class TabReader(IConfiguration configuration, ILogger<TabReader> l
     private const string TooDemanding = "The file takes too much time or memory to read.";
     private const long HeapLimitBytes = 256 * 1024 * 1024;
 
-    // The host has 512 MB of memory, so files are read one at a time.
-    private readonly SemaphoreSlim oneAtATime = new(1);
-
+    /// <summary>Callers take turns; see Library.AddLibrary.</summary>
     public async Task<TabReading> ReadAsync(string fileName, byte[] bytes, CancellationToken cancel)
-    {
-        await oneAtATime.WaitAsync(cancel);
-        try
-        {
-            return await RunAsync(fileName, bytes, cancel);
-        }
-        finally
-        {
-            oneAtATime.Release();
-        }
-    }
-
-    private async Task<TabReading> RunAsync(string fileName, byte[] bytes, CancellationToken cancel)
     {
         // Generous, because the free host gives the API a tenth of a processor.
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);

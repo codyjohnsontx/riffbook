@@ -196,6 +196,10 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
     {
         byte[] Text(string text) => Encoding.UTF8.GetBytes(text);
         byte[] Half(string extension) => TwoBarWalk.As(extension) is var whole ? whole[..(whole.Length / 2)] : [];
+        byte[] Mxl(string rootFiles, string extra) => TwoBarWalk.Zip(
+            ("META-INF/container.xml", Text($"<container><rootfiles>{rootFiles}</rootfiles></container>")),
+            ("score.xml", TwoBarWalk.As("musicxml")),
+            (extra, new byte[1000]));
         var random = new byte[5000];
         new Random(1).NextBytes(random);
 
@@ -223,6 +227,12 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
             { "GP5 header only", "walk.gp5", Text("\u0018FICHIER GUITAR PRO v5.10") },
             { "zip without a score", "walk.gp", TwoBarWalk.Zip(("notes.txt", Text("hello"))) },
             { "other XML", "walk.xml", Text("<html><body>hello</body></html>") },
+            { "alphaTex space", "walk.alphatex", Text(" ") },
+            { "alphaTex comment", "walk.alphatex", Text("// just a comment") },
+            { "alphaTex title", "walk.alphatex", Text("\\title \"Foo\"") },
+            { "MXL with audio", "walk.mxl", Mxl("""<rootfile full-path="score.xml"/>""", "song.MP3") },
+            { "MXL listing audio", "walk.mxl", Mxl(
+                """<rootfile full-path="score.xml"/><rootfile full-path="take" media-type="audio/mpeg"/>""", "take") },
             { "deeply nested XML", "walk.xml", Text(string.Concat(Enumerable.Repeat("<a>", 500_000))) },
             { "entity bomb", "walk.xml", Text(EntityBomb()) },
             { "zip bomb", "walk.gp", TwoBarWalk.Zip(("Content/score.gpif", new byte[200_000_000])) },
@@ -245,6 +255,106 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
         var reason = await DetailAsync(response);
         Assert.Equal(what is "deeply nested XML" or "a billion beats", reason.Contains("too much time or memory"));
         Assert.Empty((await client.GetFromJsonAsync<TabReply[]>("/api/tabs", Cancel))!);
+    }
+
+    [Fact]
+    public async Task AlphaTex_with_only_rests_is_a_tab()
+    {
+        using var client = await SignInAsync();
+
+        using var response = await UploadAsync(client, "rests.alphatex", Encoding.UTF8.GetBytes("r.1"));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Saving_alphaTex_without_music_keeps_the_current_content()
+    {
+        using var client = await SignInAsync();
+        var tab = await AddTabAsync(client);
+
+        using var response = await SaveContentAsync(client, tab.Id, "a.alphatex", "// just a comment"u8.ToArray());
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal("The file has no music in it.", await DetailAsync(response));
+        await AssertContentAsync(client, tab.Id, "", "gp5", TwoBarWalk.As("gp5"));
+    }
+
+    [Fact]
+    public async Task Ten_uploads_wait_unread_for_a_slow_one_and_the_next_is_told_to_come_back()
+    {
+        using var client = await SignInAsync();
+        var slow = new SlowFile();
+        var sending = SendAsync(client, slow);
+        await slow.BeingRead.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+
+        var endless = new EndlessFile();
+        var others = Enumerable.Range(0, 10).Select(_ => UploadAsync(client, "walk.gp5", TwoBarWalk.As("gp5")))
+            .Append(SendAsync(client, endless)).ToList();
+        var first = await Task.WhenAny(others);
+        others.Remove(first);
+        using (var refused = await first)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+            Assert.NotNull(refused.Headers.RetryAfter);
+            Assert.Contains("busy", await DetailAsync(refused));
+        }
+
+        // Only what fits in the server's own small buffer has been taken from the one that waits.
+        Assert.InRange(endless.Sent, 0, 1_000_000);
+        slow.Finish();
+
+        using var sent = await sending;
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        foreach (var other in others)
+        {
+            using var response = await other;
+            Assert.True(response.StatusCode is HttpStatusCode.Created or HttpStatusCode.RequestEntityTooLarge);
+        }
+    }
+
+    [Fact]
+    public async Task Ten_files_can_be_imported_one_after_another()
+    {
+        using var client = await SignInAsync();
+
+        for (var i = 0; i < 10; i++)
+        {
+            await AddTabAsync(client);
+        }
+
+        Assert.Equal(10, (await client.GetFromJsonAsync<TabReply[]>("/api/tabs", Cancel))!.Length);
+    }
+
+    [Fact]
+    public async Task Upload_that_arrives_too_slowly_is_stopped_and_the_next_one_works()
+    {
+        using var client = await SignInAsync(("UploadTimeoutSeconds", "2"));
+        var slow = new SlowFile();
+        try
+        {
+            using var response = await SendAsync(client, slow).WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+
+            Assert.Equal(HttpStatusCode.RequestTimeout, response.StatusCode);
+            Assert.Contains("too long", await DetailAsync(response));
+            await AddTabAsync(client);
+        }
+        finally
+        {
+            slow.Finish();
+        }
+    }
+
+    [Fact]
+    public async Task Overlong_boundary_is_refused()
+    {
+        using var client = await SignInAsync();
+        using var content = new ByteArrayContent([1]);
+        content.Headers.TryAddWithoutValidation("Content-Type", $"multipart/form-data; boundary={new string('x', 4096)}");
+
+        using var response = await client.PostAsync("/api/tabs", content, Cancel);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     [Fact]
@@ -307,6 +417,12 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, HttpContent content)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/tabs") { Content = content };
+        return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Cancel);
+    }
+
     private static List<string> EntryNames(byte[] file)
     {
         using var zip = new ZipArchive(new MemoryStream(file));
@@ -349,6 +465,40 @@ public sealed class UploadTests(PostgresDatabase database) : LibraryTestBase(dat
                 await stream.WriteAsync(chunk);
                 Sent += chunk.Length;
             }
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    /// <summary>A whole GP5 file, padded to two megabytes, whose end is held back until Finish.</summary>
+    private sealed class SlowFile : HttpContent
+    {
+        private readonly TaskCompletionSource beingRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource finish = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public SlowFile() => Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=x");
+
+        /// <summary>Ends once the server has taken more than it buffers for a request nobody reads.</summary>
+        public Task BeingRead => beingRead.Task;
+
+        public void Finish() => finish.TrySetResult();
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync("--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.gp5\"\r\n\r\n"u8.ToArray());
+            await stream.WriteAsync(TwoBarWalk.As("gp5"));
+            for (var i = 0; i < 32; i++)
+            {
+                await stream.WriteAsync(new byte[65536]);
+            }
+
+            beingRead.TrySetResult();
+            await finish.Task;
+            await stream.WriteAsync("\r\n--x--\r\n"u8.ToArray());
         }
 
         protected override bool TryComputeLength(out long length)

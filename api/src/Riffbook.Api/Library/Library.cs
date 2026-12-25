@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Net.Http.Headers;
@@ -15,18 +16,46 @@ public static class Library
     // Room for the multipart boundary and headers around the largest file.
     private const long MaxRequestBytes = TabFile.MaxBytes + 64 * 1024;
 
+    // The longest boundary the multipart standard allows.
+    private const int MaxBoundaryLength = 70;
+
+    private const string OneUploadAtATime = "upload";
+
     private const string TooLarge = "The file is larger than 10 MB.";
+
+    public static void AddLibrary(this WebApplicationBuilder builder)
+    {
+        builder.Services.AddSingleton<TabReader>();
+
+        // The host has 512 MB of memory, and an upload needs up to 10 MB in the API and 256 MB in
+        // the reader. So one is handled at a time, and the others wait before their body is read.
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.AddConcurrencyLimiter(OneUploadAtATime, limit =>
+            {
+                limit.PermitLimit = 1;
+                limit.QueueLimit = 10;
+            });
+            options.OnRejected = async (context, _) =>
+            {
+                context.HttpContext.Response.Headers.RetryAfter = "10";
+                await Problem(
+                    "Riffbook is busy with other uploads. Try again in a moment.",
+                    StatusCodes.Status503ServiceUnavailable).ExecuteAsync(context.HttpContext);
+            };
+        });
+    }
 
     public static void MapLibrary(this WebApplication app)
     {
         var tabs = app.MapGroup("/api/tabs");
         tabs.MapGet("", ListAsync);
-        tabs.MapPost("", UploadAsync);
+        tabs.MapPost("", UploadAsync).RequireRateLimiting(OneUploadAtATime);
         tabs.MapGet("{id:guid}", GetAsync);
         tabs.MapPatch("{id:guid}", RenameAsync);
         tabs.MapDelete("{id:guid}", DeleteAsync);
         tabs.MapGet("{id:guid}/content", GetContentAsync);
-        tabs.MapPut("{id:guid}/content", SaveContentAsync);
+        tabs.MapPut("{id:guid}/content", SaveContentAsync).RequireRateLimiting(OneUploadAtATime);
         tabs.MapPost("{id:guid}/last-played", MarkPlayedAsync);
     }
 
@@ -206,21 +235,26 @@ public static class Library
             return (null, Problem(TooLarge, StatusCodes.Status413PayloadTooLarge));
         }
 
+        // The next upload waits for this one, so a slow sender must not keep it waiting for long.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(TimeSpan.FromSeconds(
+            request.HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue("UploadTimeoutSeconds", 60.0)));
+
         string? fileName = null;
         byte[]? bytes = null;
         try
         {
             if (MediaTypeHeaderValue.TryParse(request.ContentType, out var type)
                 && type.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase)
-                && HeaderUtilities.RemoveQuotes(type.Boundary) is { Length: > 0 } boundary)
+                && HeaderUtilities.RemoveQuotes(type.Boundary) is { Length: > 0 and <= MaxBoundaryLength } boundary)
             {
                 var form = new MultipartReader(boundary.Value!, request.Body) { BodyLengthLimit = MaxRequestBytes };
-                while (fileName is null && await form.ReadNextSectionAsync(cancel) is { } section)
+                while (fileName is null && await form.ReadNextSectionAsync(limit.Token) is { } section)
                 {
                     if (section.AsFileSection() is { FileStream: { } stream } file)
                     {
                         fileName = Clean(file.FileName);
-                        bytes = await ReadUpToLimitAsync(stream, cancel);
+                        bytes = await ReadUpToLimitAsync(stream, limit.Token);
                     }
                 }
             }
@@ -231,6 +265,10 @@ public static class Library
             return (error as BadHttpRequestException)?.StatusCode == StatusCodes.Status413PayloadTooLarge
                 ? (null, Problem(TooLarge, StatusCodes.Status413PayloadTooLarge))
                 : (null, Problem("The upload is incomplete or malformed.", StatusCodes.Status400BadRequest));
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+        {
+            return (null, Problem("The upload took too long to arrive.", StatusCodes.Status408RequestTimeout));
         }
 
         if (fileName is null)
