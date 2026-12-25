@@ -29,7 +29,7 @@ dotnet tool restore
 dotnet ef database update --project api/src/Riffbook.Api
 ```
 
-Or set `MigrateOnStart` to `true`, and the API creates or updates the tables itself before it answers requests. If several copies start at the same time, one applies every pending migration while the others wait.
+Or set `MigrateOnStart` to `true`, and the API creates or updates the tables itself before it answers requests. If several copies start at the same time, one applies every pending migration while the others wait. The same update checks the stored [session keys](#session-keys).
 
 After changing the model, add a migration with `dotnet ef migrations add <Name> --project api/src/Riffbook.Api --output-dir Data/Migrations`.
 
@@ -51,9 +51,48 @@ People sign in with Google. The API reads these environment variables; keep the 
 | `Authentication__Google__ClientId`, `Authentication__Google__ClientSecret` | The Google OAuth client. Until both are set the API runs, but nobody can sign in. |
 | `OwnerEmail` | Added to the allow list at the next sign-in attempt in `AllowList` mode. |
 | `SignUpMode` | `AllowList` (default) admits only Google accounts whose verified email is in the `AllowedUser` table. `Open` admits anyone. |
+| `SessionKeyCertificate` | The certificate that encrypts the session keys. Required outside development; see [Session keys](#session-keys). |
+| `SessionKeyOldCertificates` | Earlier certificates, separated by spaces, while keys encrypted with them are still in use. |
 | `PublicHost` | The host name people open Riffbook at, without `https://`. Needed when the API runs behind the Worker; see [Deploying](#deploying). |
 
 The callback path to register with Google is `/api/auth/signin-google`. State-changing requests must carry an `X-Riffbook` header.
+
+In `AllowList` mode the API checks the list on every signed-in request. To end someone's access, delete their row from `AllowedUser`: their next request answers `401` and clears their cookie. Compare in lower case, because the list ignores case:
+
+```sql
+DELETE FROM "AllowedUser" WHERE lower("Email") = lower('someone@example.com');
+```
+
+The email in `OwnerEmail` is added again at the next sign-in attempt, so change that setting before removing the owner. If the database cannot be reached, signed-in requests fail and people keep their sessions.
+
+### Session keys
+
+The keys that protect the session cookie are stored in the database, encrypted with a certificate that is not. Outside development the API does not start if the certificate is missing, unreadable or expired. In development it is optional, and without it the keys are stored unencrypted.
+
+Make a certificate with OpenSSL. This writes it and its private key to one file, as the single line that `SessionKeyCertificate` takes:
+
+```sh
+(umask 077 && openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=Riffbook session keys" \
+  -keyout - -out - | openssl base64 -A > ~/riffbook-session-key-certificate.txt)
+```
+
+Keep the line in a password manager, apart from the database and its backups, and then delete the file. Never commit it. The certificate is valid for ten years. Print its last day with:
+
+```sh
+openssl base64 -d -A -in ~/riffbook-session-key-certificate.txt | openssl x509 -noout -enddate
+```
+
+With a certificate set, the API ignores keys stored without encryption and makes a new one, so sessions made with them end. With `MigrateOnStart` it also deletes them, and it does not start if a stored key that has not expired needs a certificate it was not given.
+
+**To replace the certificate**, make a new one, move the current value to `SessionKeyOldCertificates` and put the new value in `SessionKeyCertificate`. Everyone stays signed in. The current key stays in use until it expires, at most 90 days after it was made, and a session can last 14 days longer, so remove the old value after four months.
+
+**If the certificate is lost**, the stored keys cannot be read and the API does not start with a new one. No tabs or accounts are lost. Set the new certificate, delete the keys and restart the API. Everyone has to sign in again:
+
+```sql
+DELETE FROM "DataProtectionKey";
+```
+
+**If the certificate may have leaked**, do the same with a new certificate, and leave `SessionKeyOldCertificates` empty.
 
 ### Library
 
@@ -132,6 +171,7 @@ Do these in order. Every account is on its free plan. If any of them asks for a 
    |---|---|
    | `ConnectionStrings__Riffbook` | from step 1 |
    | `Authentication__Google__ClientId`, `Authentication__Google__ClientSecret` | from step 3 |
+   | `SessionKeyCertificate` | a new certificate, made as in [Session keys](#session-keys) |
    | `OwnerEmail` | the Google account that may sign in first |
    | `PublicHost` | the public host from step 2 |
 
@@ -149,6 +189,8 @@ Do these in order. Every account is on its free plan. If any of them asks for a 
 To check, open `https://<public host>` and sign in. The free API sleeps after 15 idle minutes, so the first request can take about a minute.
 
 The API builds the callback URL from the `X-Riffbook-Host` header that the Worker sends. It accepts only the value in `PublicHost`, and ignores any other value and every `X-Forwarded` header.
+
+To roll back the API, turn off Auto-Sync first for the Blueprint in Render, then roll back the service to an earlier deploy. Do not go back to a version from before the session keys were encrypted: it cannot read them and stores a new one without encryption.
 
 To stop deploying, delete the `CLOUDFLARE_API_TOKEN` secret and turn off auto-deploy for the service in Render.
 

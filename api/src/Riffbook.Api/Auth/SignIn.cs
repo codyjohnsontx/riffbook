@@ -26,6 +26,7 @@ public static class SignIn
                 // The API answers with status codes; the front end decides where to go.
                 options.Events.OnRedirectToLogin = context => Answer(context, StatusCodes.Status401Unauthorized);
                 options.Events.OnRedirectToAccessDenied = context => Answer(context, StatusCodes.Status403Forbidden);
+                options.Events.OnValidatePrincipal = EndSessionIfRemovedAsync;
             });
 
         // The Google handler throws on every request when it has no client, so it is only
@@ -137,10 +138,17 @@ public static class SignIn
         var google = context.Principal!;
         var subject = google.FindFirstValue(ClaimTypes.NameIdentifier);
         var email = google.FindFirstValue(ClaimTypes.Email);
-        var verified = bool.TryParse(google.FindFirstValue(EmailVerifiedClaim), out var value) && value;
+
+        // Seeded here and not at startup, so the app can start without a database.
+        var ownerEmail = configuration["OwnerEmail"]?.Trim().ToLowerInvariant();
+        if (!IsOpen(configuration) && !string.IsNullOrEmpty(ownerEmail))
+        {
+            await db.Database.ExecuteSqlAsync(
+                $"""INSERT INTO "AllowedUser" ("Email") VALUES ({ownerEmail}) ON CONFLICT DO NOTHING""", cancel);
+        }
 
         if (string.IsNullOrEmpty(subject) || string.IsNullOrEmpty(email)
-            || !await MaySignInAsync(db, configuration, email, verified, cancel))
+            || !await IsAdmittedAsync(db, configuration, google, cancel))
         {
             context.Response.Redirect("/sign-in?error=not-allowed");
             context.HandleResponse();
@@ -158,28 +166,45 @@ public static class SignIn
 
         // The session holds Riffbook's own user id, not Google's claims.
         context.Principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, ids.Single().ToString()), new Claim(ClaimTypes.Email, email)],
+            [
+                new Claim(ClaimTypes.NameIdentifier, ids.Single().ToString()),
+                new Claim(ClaimTypes.Email, email),
+                new Claim(EmailVerifiedClaim, google.FindFirstValue(EmailVerifiedClaim) ?? "false"),
+            ],
             CookieAuthenticationDefaults.AuthenticationScheme));
     }
 
-    private static async Task<bool> MaySignInAsync(
-        RiffbookDbContext db, IConfiguration configuration, string email, bool verified, CancellationToken cancel)
+    /// <summary>
+    /// Runs on every request that carries a session. If the database cannot be reached this throws,
+    /// so the request fails but the person keeps the cookie.
+    /// </summary>
+    private static async Task EndSessionIfRemovedAsync(CookieValidatePrincipalContext context)
     {
-        // Read on every sign-in. Anything other than "Open" keeps the allow list on.
-        if (string.Equals(configuration["SignUpMode"], "Open", StringComparison.OrdinalIgnoreCase))
+        var http = context.HttpContext;
+        var db = http.RequestServices.GetRequiredService<RiffbookDbContext>();
+        var configuration = http.RequestServices.GetRequiredService<IConfiguration>();
+        if (!await IsAdmittedAsync(db, configuration, context.Principal!, http.RequestAborted))
+        {
+            context.RejectPrincipal();
+            await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        }
+    }
+
+    // Read each time. Anything other than "Open" keeps the allow list on.
+    private static bool IsOpen(IConfiguration configuration) =>
+        string.Equals(configuration["SignUpMode"], "Open", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The one rule for signing in and for staying signed in.</summary>
+    private static async Task<bool> IsAdmittedAsync(
+        RiffbookDbContext db, IConfiguration configuration, ClaimsPrincipal person, CancellationToken cancel)
+    {
+        if (IsOpen(configuration))
         {
             return true;
         }
 
-        // Seeded here and not at startup, so the app can start without a database.
-        var ownerEmail = configuration["OwnerEmail"]?.Trim().ToLowerInvariant();
-        if (!string.IsNullOrEmpty(ownerEmail))
-        {
-            await db.Database.ExecuteSqlAsync(
-                $"""INSERT INTO "AllowedUser" ("Email") VALUES ({ownerEmail}) ON CONFLICT DO NOTHING""", cancel);
-        }
-
-        var lowerEmail = email.ToLowerInvariant();
+        var lowerEmail = person.FindFirstValue(ClaimTypes.Email)?.ToLowerInvariant();
+        var verified = bool.TryParse(person.FindFirstValue(EmailVerifiedClaim), out var value) && value;
         return verified && await db.AllowedUsers.AnyAsync(allowed => allowed.Email.ToLower() == lowerEmail, cancel);
     }
 }

@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Riffbook.Api.Auth;
@@ -19,11 +18,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDbContext<RiffbookDbContext>((services, options) =>
     options.UseNpgsql(services.GetRequiredService<IConfiguration>().GetConnectionString("Riffbook")));
 
-// The fixed name keeps protected data readable if the app later runs from a different path.
-builder.Services.AddDataProtection()
-    .SetApplicationName("Riffbook")
-    .PersistKeysToDbContext<RiffbookDbContext>();
-
+builder.AddSessionKeys();
 builder.AddSignIn();
 builder.Services.AddSingleton<TabReader>();
 
@@ -44,7 +39,7 @@ if (app.Configuration.GetValue<bool>("MigrateOnStart"))
     await using var scope = app.Services.CreateAsyncScope();
     var database = scope.ServiceProvider.GetRequiredService<RiffbookDbContext>().Database;
 
-    // Of two copies starting at once, the second waits here until the first has applied every migration.
+    // Of two copies starting at once, the second waits here until the first has finished the whole update.
     // EF Core's own lock ends with each migration, so it does not keep them apart. Without pooling, the end
     // of the scope closes the connection, and Postgres then drops the lock even if a migration failed.
     database.SetConnectionString(new NpgsqlConnectionStringBuilder(database.GetConnectionString()) { Pooling = false }.ConnectionString);
@@ -53,6 +48,7 @@ if (app.Configuration.GetValue<bool>("MigrateOnStart"))
     await database.ExecuteSqlAsync($"SELECT pg_advisory_lock({MigrationLock})");
     database.SetCommandTimeout(null);
     await database.MigrateAsync();
+    await app.UpdateSessionKeysAsync(database);
 }
 
 await app.RunAsync();

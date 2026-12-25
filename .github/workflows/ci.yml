@@ -59,17 +59,23 @@ jobs:
       - run: docker build -f api/Dockerfile -t riffbook-api .
       - name: Start two copies at once on an empty database, each with the free host's memory
         run: |
+          # A certificate for this run only, made with the command in README.md.
+          openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=Riffbook session keys" \
+            -keyout - -out - | openssl base64 -A > "$RUNNER_TEMP/session-key-certificate"
+          export SessionKeyCertificate="$(cat "$RUNNER_TEMP/session-key-certificate")"
           for port in 10001 10002; do
             docker run -d --name "api-$port" --network host --memory 512m --memory-swap 512m \
               -e "ASPNETCORE_HTTP_PORTS=$port" -e MigrateOnStart=true -e "ConnectionStrings__Riffbook=$DATABASE" \
-              riffbook-api
+              -e SessionKeyCertificate riffbook-api
           done
           for port in 10001 10002; do
             curl -sS --fail --retry 30 --retry-delay 1 --retry-all-errors "http://localhost:$port/health"
             test "$(docker exec "api-$port" id -u)" != 0
           done
       - name: Upload files to both copies
-        run: dotnet run --project api/tests/Riffbook.Api.Tests -- -explicit only -class Riffbook.Api.Tests.ImageTests
+        run: |
+          export SessionKeyCertificate="$(cat "$RUNNER_TEMP/session-key-certificate")"
+          dotnet run --project api/tests/Riffbook.Api.Tests -- -explicit only -class Riffbook.Api.Tests.ImageTests
         env:
           RIFFBOOK_IMAGE_URLS: http://localhost:10001 http://localhost:10002
           RIFFBOOK_IMAGE_DATABASE: ${{ env.DATABASE }}

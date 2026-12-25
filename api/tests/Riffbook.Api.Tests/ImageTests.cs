@@ -8,7 +8,7 @@ namespace Riffbook.Api.Tests;
 /// <summary>
 /// Checks running copies of the API image from outside. The image job in ci.yml starts
 /// them and runs this test. A session made here is valid there, because they share the database that holds the
-/// Data Protection keys.
+/// session keys and the certificate in SessionKeyCertificate that encrypts them.
 /// </summary>
 public class ImageTests
 {
@@ -22,6 +22,10 @@ public class ImageTests
             new DbContextOptionsBuilder<RiffbookDbContext>().UseNpgsql(connectionString).Options))
         {
             Assert.Empty(await db.Database.GetPendingMigrationsAsync(Cancel));
+
+            // The copies keep the allow list on.
+            await db.Database.ExecuteSqlAsync(
+                $"""INSERT INTO "AllowedUser" ("Email") VALUES ('image@example.com') ON CONFLICT DO NOTHING""", Cancel);
         }
 
         var google = new FakeGoogle
