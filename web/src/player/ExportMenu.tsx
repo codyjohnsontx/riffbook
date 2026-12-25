@@ -1,6 +1,6 @@
 // The Export key in the open tab's header and the window of formats it opens.
 import { useEffect, useId, useRef, useState } from 'react';
-import type { FocusEvent, KeyboardEvent } from 'react';
+import type { FocusEvent } from 'react';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
 import { LitButton } from '../look/LitButton.tsx';
 import { SoftKey } from '../look/SoftKey.tsx';
@@ -15,9 +15,6 @@ type ExportMenuProps = {
   score: Score;
   /** The tab's title, which the file is named after. */
   title: string;
-  formats?: ExportFormat[];
-  /** What takes the finished file. The browser's download, unless a test says otherwise. */
-  save?: typeof saveFile;
 };
 
 /**
@@ -25,7 +22,7 @@ type ExportMenuProps = {
  * browser and downloads it, named after the tab. Each format says what a file
  * of it is for, and what it loses when it loses something.
  */
-export function ExportMenu({ score, title, formats = EXPORT_FORMATS, save = saveFile }: ExportMenuProps) {
+export function ExportMenu({ score, title }: ExportMenuProps) {
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -33,7 +30,7 @@ export function ExportMenu({ score, title, formats = EXPORT_FORMATS, save = save
   const key = useRef<HTMLButtonElement>(null);
   const id = useId();
 
-  // A press anywhere else closes the list.
+  // A press anywhere else closes the list, and so does Escape wherever the focus is.
   useEffect(() => {
     if (!open) {
       return;
@@ -43,22 +40,26 @@ export function ExportMenu({ score, title, formats = EXPORT_FORMATS, save = save
         setOpen(false);
       }
     }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+        key.current?.focus();
+      }
+    }
     document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
+    // While capturing, so this Escape closes the list and does nothing else on the page.
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
   }, [open]);
 
   function toggle() {
     setDone(null);
     setProblem(null);
     setOpen(!open);
-  }
-
-  function closeOnEscape(event: KeyboardEvent) {
-    if (event.key === 'Escape' && open) {
-      event.stopPropagation();
-      setOpen(false);
-      key.current?.focus();
-    }
   }
 
   // The keyboard moving on past the list closes it too.
@@ -71,7 +72,7 @@ export function ExportMenu({ score, title, formats = EXPORT_FORMATS, save = save
   function exportAs(format: ExportFormat) {
     const name = exportFileName(title, format.extension);
     try {
-      save(format.write(score), name, format.mime);
+      saveFile(format.write(score), name, format.mime);
     } catch {
       setProblem(`Riffbook could not make the ${format.name} file.`);
       return;
@@ -83,14 +84,14 @@ export function ExportMenu({ score, title, formats = EXPORT_FORMATS, save = save
   }
 
   return (
-    <div ref={root} className="export" onKeyDown={closeOnEscape} onBlur={closeWhenLeft}>
+    <div ref={root} className="export" onBlur={closeWhenLeft}>
       <LitButton ref={key} expanded={open} controls={`${id}-formats`} onClick={toggle}>
         Export
       </LitButton>
       <div id={`${id}-formats`} className="export-panel" role="group" aria-label="Export formats" hidden={!open}>
         <GlassDisplay status={<span className="quiet">Export as</span>}>
           <ul className="export-formats">
-            {formats.map((format) => (
+            {EXPORT_FORMATS.map((format) => (
               <li key={format.id}>
                 <SoftKey describedBy={`${id}-${format.id}`} onClick={() => exportAs(format)}>
                   {format.name}

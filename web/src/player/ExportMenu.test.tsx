@@ -1,12 +1,12 @@
 import * as alphaTab from '@coderline/alphatab';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { readScore } from './engine.ts';
-import type { ExportFormat } from './exporters.ts';
 import { EXPORT_FORMATS } from './exporters.ts';
 import { ExportMenu } from './ExportMenu.tsx';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
 import type { Score } from './notes.ts';
+import { saveFile } from './saveFile.ts';
 import { TabView } from './TabView.tsx';
 
 alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
@@ -17,19 +17,25 @@ vi.mock('./engine.ts', async (importOriginal) => ({
   createSheet: () => ({ showTrack() {}, barRect: () => null, barAt: () => null, destroy() {} }),
 }));
 
+/** Stands in for the browser's download and keeps what it was given. */
+vi.mock('./saveFile.ts', () => ({ saveFile: vi.fn() }));
+const save = vi.mocked(saveFile);
+
 const bytes = (alphaTex: string) => new TextEncoder().encode(alphaTex);
 const score: Score = readScore(bytes(porchSteps), 'alphatex');
-/** Stands in for the browser's download and keeps what it was given. */
-const save = vi.fn<(bytes: Uint8Array, name: string, mime: string) => void>();
 
 beforeEach(() => {
   save.mockReset();
 });
 
-function show(title = 'Porch Steps', formats?: ExportFormat[]) {
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function show(title = 'Porch Steps') {
   render(
     <>
-      <ExportMenu score={score} title={title} formats={formats} save={save} />
+      <ExportMenu score={score} title={title} />
       <button type="button">Elsewhere</button>
     </>,
   );
@@ -134,11 +140,22 @@ test('Escape closes the list and puts the keyboard back on the Export key', () =
   expect(save).not.toHaveBeenCalled();
 });
 
+test('Escape closes the list when the focus is on nothing in it', () => {
+  show();
+  fireEvent.click(exportKey());
+  expect(document.activeElement).toBe(document.body);
+
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+
+  expect(isOpen()).toBe(false);
+  expect(document.activeElement).toBe(exportKey());
+});
+
 test('Escape is left to the rest of the page while the list is closed', () => {
   const onKeyDown = vi.fn();
   render(
     <div onKeyDown={onKeyDown}>
-      <ExportMenu score={score} title="Porch Steps" save={save} />
+      <ExportMenu score={score} title="Porch Steps" />
     </div>,
   );
 
@@ -173,21 +190,14 @@ test('the keyboard moving on past the list closes it, and moving inside it does 
 });
 
 test('a file that cannot be made is said, the list stays open and another format still works', () => {
-  const broken: ExportFormat = {
-    id: 'broken',
-    name: 'Broken',
-    extension: 'bad',
-    mime: 'application/octet-stream',
-    about: 'Never works.',
-    write: () => {
-      throw new Error('no');
-    },
-  };
-  show('Porch Steps', [broken, ...EXPORT_FORMATS]);
+  vi.spyOn(EXPORT_FORMATS.find((format) => format.name === 'alphaTex')!, 'write').mockImplementation(() => {
+    throw new Error('no');
+  });
+  show();
   fireEvent.click(exportKey());
 
-  fireEvent.click(formatKey('Broken'));
-  expect(screen.getByRole('alert').textContent).toBe('Riffbook could not make the Broken file.');
+  fireEvent.click(formatKey('alphaTex'));
+  expect(screen.getByRole('alert').textContent).toBe('Riffbook could not make the alphaTex file.');
   expect(isOpen()).toBe(true);
   expect(save).not.toHaveBeenCalled();
   expect(screen.getByRole('status').textContent).toBe('');
@@ -207,29 +217,6 @@ test('a download the browser refuses is said in the same way', () => {
 
   expect(screen.getByRole('alert').textContent).toBe('Riffbook could not make the MIDI file.');
   expect(isOpen()).toBe(true);
-});
-
-test('one more entry in the list of formats is one more key on the menu', () => {
-  const musicXml: ExportFormat = {
-    id: 'musicxml',
-    name: 'MusicXML',
-    extension: 'musicxml',
-    mime: 'application/vnd.recordare.musicxml+xml',
-    about: 'For notation programs.',
-    loses: 'Loses some playing marks.',
-    write: () => bytes('<score-partwise/>'),
-  };
-  show('Porch Steps', [...EXPORT_FORMATS, musicXml]);
-  fireEvent.click(exportKey());
-
-  expect(formatKeys().map((key) => key.textContent)).toEqual(['Guitar Pro 7', 'alphaTex', 'MIDI', 'MusicXML']);
-  expect(about(formatKey('MusicXML'))).toBe('For notation programs. .musicxmlLoses some playing marks.');
-
-  fireEvent.click(formatKey('MusicXML'));
-  const [file, savedAs, type] = save.mock.calls[0];
-  expect(new TextDecoder().decode(file)).toBe('<score-partwise/>');
-  expect(savedAs).toBe('Porch Steps.musicxml');
-  expect(type).toBe('application/vnd.recordare.musicxml+xml');
 });
 
 test('the Export key is in the header of an open tab, beside its name', () => {

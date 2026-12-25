@@ -90,7 +90,7 @@ The Export key in the open tab's header opens a list of formats. Choosing one ma
 | --- | --- | --- |
 | Guitar Pro 7 | `.gp` | The whole tab, for Guitar Pro 7 and later. |
 | alphaTex | `.alphatex` | The whole tab, as text. |
-| MIDI | `.mid` | Sound only, one MIDI track for each track of the tab. Strings, frets and tab marks are lost, and repeats are written out. |
+| MIDI | `.mid` | Sound only, one MIDI track for each track of the tab. Strings, frets and tab marks are lost, and repeats are written out. In a tab with more than 15 tracks besides drums, some tracks share a MIDI channel, and with it volume, pan and bends. Tracks with the same instrument share first. |
 
 - The menu says what a format loses, so the MIDI entry carries that note.
 - The file is named after the tab's title. What a file name cannot hold is taken out or replaced: slashes, colons, line breaks, a name Windows keeps for a device, and anything past 180 bytes. A title with nothing left becomes `tab`.

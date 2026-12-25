@@ -174,16 +174,18 @@ test('exporting leaves the open tab as it was', () => {
 
 // ---- MIDI
 
-type MidiNote = { tick: number; pitch: number; length: number };
-type MidiFile = { format: number; ticksPerQuarter: number; tracks: MidiNote[][] };
+type MidiNote = { tick: number; pitch: number; length: number; channel: number };
+/** `kind` is the event's status without its channel: 0xc0 is a program change, 0xe0 a pitch bend. */
+type ChannelEvent = { tick: number; kind: number; channel: number; first: number; second: number };
+type MidiFile = { format: number; ticksPerQuarter: number; tracks: MidiNote[][]; events: ChannelEvent[][] };
 
-/** Reads a standard MIDI file: its header and, for each track, the notes with their start, pitch and length in ticks. */
+/** Reads a standard MIDI file: its header and, for each track, the notes with their start, pitch and length in ticks, and every event on a channel. */
 function readMidi(bytes: Uint8Array): MidiFile {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (at: number) => new TextDecoder().decode(bytes.subarray(at, at + 4));
   expect(tag(0)).toBe('MThd');
   expect(view.getUint32(4)).toBe(6);
-  const file: MidiFile = { format: view.getUint16(8), ticksPerQuarter: view.getUint16(12), tracks: [] };
+  const file: MidiFile = { format: view.getUint16(8), ticksPerQuarter: view.getUint16(12), tracks: [], events: [] };
   const trackCount = view.getUint16(10);
 
   let at = 14;
@@ -192,6 +194,7 @@ function readMidi(bytes: Uint8Array): MidiFile {
     const end = at + 8 + view.getUint32(at + 4);
     at += 8;
     const notes: MidiNote[] = [];
+    const events: ChannelEvent[] = [];
     /** Notes that have started and not yet stopped, by channel and pitch. */
     const sounding = new Map<string, MidiNote>();
     let tick = 0;
@@ -222,9 +225,10 @@ function readMidi(bytes: Uint8Array): MidiFile {
         const first = bytes[at++];
         // A program change and channel pressure have one data byte, the others two.
         const second = kind === 0xc0 || kind === 0xd0 ? 0 : bytes[at++];
+        events.push({ tick, kind, channel, first, second });
         const key = `${channel}:${first}`;
         if (kind === 0x90 && second > 0) {
-          const note = { tick, pitch: first, length: 0 };
+          const note = { tick, pitch: first, length: 0, channel };
           notes.push(note);
           sounding.set(key, note);
         } else if (kind === 0x80 || kind === 0x90) {
@@ -239,6 +243,7 @@ function readMidi(bytes: Uint8Array): MidiFile {
     expect(at).toBe(end);
     expect(sounding.size).toBe(0);
     file.tracks.push(notes);
+    file.events.push(events);
   }
   expect(at).toBe(bytes.length);
   return file;
@@ -308,4 +313,97 @@ test('a MIDI file has a repeat written out', () => {
   expect(bass).toEqual(expect.arrayContaining(again));
   // Eight bars are written, eleven are heard: 6 bars of 4/4 and 4 of 3/4 before the last one starts.
   expect(parseInt(bass.at(-1)!)).toBe(6 * 3840 + 2 * 2880);
+});
+
+const DRUMS = 9;
+/** A tab with one track for each General MIDI program given. Track 1 plays an open G string, track 2 its first fret, and so on. */
+const band = (programs: number[], bars = (i: number) => `${i}.3.1`) =>
+  read(programs.map((program, i) => `\\track "T${i + 1}" \\staff {tabs} \\tuning (E4 B3 G3 D3 A2 E2) \\instrument ${program} ${bars(i)}`).join('\n'));
+
+const channelsOf = (file: MidiFile) => file.tracks.map((notes) => [...new Set(notes.map((note) => note.channel))]);
+
+/** The program each track's notes sound with: the last one any track has set on the note's channel by then. */
+function programsHeard(file: MidiFile) {
+  const changes = file.events.flat().filter((event) => event.kind === 0xc0);
+  return file.tracks.map((notes) => [
+    ...new Set(
+      notes.map(
+        (note) =>
+          changes
+            .filter((change) => change.channel === note.channel && change.tick <= note.tick)
+            .sort((a, b) => a.tick - b.tick)
+            .at(-1)?.first,
+      ),
+    ),
+  ]);
+}
+
+test('a MIDI file keeps the fifth track and its bend off the drum channel', () => {
+  const programs = [24, 25, 26, 27, 33];
+  const score = read(
+    programs
+      .map((program, i) => `\\track "T${i + 1}" \\staff {tabs} \\instrument ${program} :2 5.3${i === 4 ? '{b (0 4)}' : ''} 7.3`)
+      .join('\n'),
+  );
+  const file = readMidi(format('midi').write(score));
+
+  expect(file.tracks[4]).toHaveLength(2);
+  expect(programsHeard(file)).toEqual(programs.map((program) => [program]));
+  expect(file.events.flat().filter((event) => event.channel === DRUMS)).toEqual([]);
+  // The bend moves the pitch wheel on the bent note's channel, where no other track plays.
+  const bent = file.tracks[4][0].channel;
+  expect(file.events[4].some((event) => event.kind === 0xe0 && event.channel === bent && event.second !== 0x40)).toBe(true);
+  expect(channelsOf(file).slice(0, 4).flat()).not.toContain(bent);
+});
+
+test.each([8, 9, 10, 15])('a MIDI file of %i tracks gives each its own channel and instrument', (count) => {
+  const programs = Array.from({ length: count }, (_, i) => 20 + i);
+  const file = readMidi(format('midi').write(band(programs)));
+
+  expect(programsHeard(file)).toEqual(programs.map((program) => [program]));
+  const channels = channelsOf(file).flat();
+  expect(channels).toHaveLength(count);
+  expect(new Set(channels).size).toBe(count);
+  expect(channels).not.toContain(DRUMS);
+});
+
+test('a MIDI file of more tracks than channels shares them between tracks with the same instrument', () => {
+  // Fourteen instruments, the first of them on five tracks.
+  const programs = [20, 20, 20, 20, ...Array.from({ length: 14 }, (_, i) => 20 + i)];
+  const file = readMidi(format('midi').write(band(programs)));
+
+  expect(programsHeard(file)).toEqual(programs.map((program) => [program]));
+  expect(new Set(channelsOf(file).flat()).size).toBe(15);
+  expect(channelsOf(file).flat()).not.toContain(DRUMS);
+});
+
+test('tracks that change instrument differently do not share a MIDI channel', () => {
+  // Sixteen tracks start on program 20. The last changes to 40 in its second bar.
+  const programs = Array.from({ length: 16 }, () => 20);
+  const score = band(programs, (i) => `${i}.3.1 | ${i}.3.1${i === 15 ? ' {instrument 40}' : ''}`);
+  const file = readMidi(format('midi').write(score));
+
+  expect(programsHeard(file)).toEqual([...programs.slice(0, 15).map((program) => [program]), [20, 40]]);
+});
+
+test('drums stay on the drum channel of a MIDI file, alone, and the open tab keeps its channels', () => {
+  const pitched = [24, 25, 26, 27, 33, 34];
+  const score = read(
+    [
+      ...pitched.map((program, i) => `\\track "T${i + 1}" \\staff {tabs} \\instrument ${program} 5.3.1`),
+      '\\track "Drums" \\instrument percussion \\articulation defaults "Kick (hit)".4 "Snare (hit)".4 r.2',
+    ].join('\n'),
+  );
+  const channels = () => score.tracks.map(({ playbackInfo }) => [playbackInfo.primaryChannel, playbackInfo.secondaryChannel]);
+  const before = channels();
+  const file = readMidi(format('midi').write(score));
+
+  expect(channels()).toEqual(before);
+  // General MIDI: the acoustic or electric bass drum is 35 or 36, the snares 38 and 40.
+  expect(file.tracks[6]).toHaveLength(2);
+  expect([35, 36]).toContain(file.tracks[6][0].pitch);
+  expect([38, 40]).toContain(file.tracks[6][1].pitch);
+  expect(channelsOf(file)[6]).toEqual([DRUMS]);
+  expect(channelsOf(file).slice(0, 6).flat()).not.toContain(DRUMS);
+  expect(programsHeard(file).slice(0, 6)).toEqual(pitched.map((program) => [program]));
 });

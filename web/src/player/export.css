@@ -10,17 +10,17 @@
 }
 
 .export {
-  position: relative;
   margin-left: auto;
 }
 
 /*
- * The window is measured against the line the tab's name is on, so it is never
- * wider than the open tab. Being measured against makes that line a layer of
- * its own, and the layer is lifted so the window hangs over the display below
- * and over what the display itself has lifted.
+ * The window is measured against the line the tab's name is on and hangs from
+ * its right end, so it never reaches past the open tab. That line is lifted so
+ * the window hangs over the display below and over what the display itself has
+ * lifted.
  */
 .tab-top {
+  position: relative;
   z-index: 2;
   container-type: inline-size;
 }
