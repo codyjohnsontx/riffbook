@@ -67,15 +67,17 @@ type Content = Markup | string | number | false | null | undefined;
 type Attributes = Record<string, string | number | false | undefined>;
 
 const unwritable = '\uFFFD';
+/** The same character as a reference, which tells it apart from one that is in the score itself. */
+const unwritableReference = '&#xFFFD;';
 
 function escapeXml(text: string): string {
   return (
     text
       .replace(/\r\n?/g, '\n')
+      .replaceAll('&', '&amp;')
       // Characters that XML 1.0 does not allow, and halves of characters.
       // eslint-disable-next-line no-control-regex
-      .replace(/[\0-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF\p{Surrogate}]/gu, unwritable)
-      .replaceAll('&', '&amp;')
+      .replace(/[\0-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF\p{Surrogate}]/gu, unwritableReference)
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;')
@@ -305,36 +307,36 @@ const pluckingFingers: Record<model.Fingers, string | null> = {
   4: 'c',
 };
 
-const chordKinds: Record<string, string> = {
-  '': 'major',
-  maj: 'major',
-  M: 'major',
-  m: 'minor',
-  min: 'minor',
-  '-': 'minor',
-  '+': 'augmented',
-  aug: 'augmented',
-  dim: 'diminished',
-  '7': 'dominant',
-  maj7: 'major-seventh',
-  M7: 'major-seventh',
-  m7: 'minor-seventh',
-  min7: 'minor-seventh',
-  dim7: 'diminished-seventh',
-  m7b5: 'half-diminished',
-  '6': 'major-sixth',
-  m6: 'minor-sixth',
-  '9': 'dominant-ninth',
-  maj9: 'major-ninth',
-  m9: 'minor-ninth',
-  '11': 'dominant-11th',
-  m11: 'minor-11th',
-  '13': 'dominant-13th',
-  m13: 'minor-13th',
-  sus2: 'suspended-second',
-  sus4: 'suspended-fourth',
-  '5': 'power',
-};
+const chordKinds = new Map([
+  ['', 'major'],
+  ['maj', 'major'],
+  ['M', 'major'],
+  ['m', 'minor'],
+  ['min', 'minor'],
+  ['-', 'minor'],
+  ['+', 'augmented'],
+  ['aug', 'augmented'],
+  ['dim', 'diminished'],
+  ['7', 'dominant'],
+  ['maj7', 'major-seventh'],
+  ['M7', 'major-seventh'],
+  ['m7', 'minor-seventh'],
+  ['min7', 'minor-seventh'],
+  ['dim7', 'diminished-seventh'],
+  ['m7b5', 'half-diminished'],
+  ['6', 'major-sixth'],
+  ['m6', 'minor-sixth'],
+  ['9', 'dominant-ninth'],
+  ['maj9', 'major-ninth'],
+  ['m9', 'minor-ninth'],
+  ['11', 'dominant-11th'],
+  ['m11', 'minor-11th'],
+  ['13', 'dominant-13th'],
+  ['m13', 'minor-13th'],
+  ['sus2', 'suspended-second'],
+  ['sus4', 'suspended-fourth'],
+  ['5', 'power'],
+]);
 
 /** General MIDI drum sounds: name, and where and how they are usually drawn. */
 const drums: Record<number, [name: string, step: string, octave: number, notehead?: string]> = {
@@ -398,6 +400,8 @@ const beatsLeftOut: [isUsed: (beat: model.Beat) => boolean, message: string][] =
   [(beat) => beat.deadSlapped, 'A slap on the muted strings is written as a rest.'],
   [(beat) => beat.fade !== 0, 'Fades and volume swells are left out.'],
   [(beat) => beat.wahPedal !== 0, 'Wah pedal marks are left out.'],
+  // The number is alphaTab's type for grace notes that a bend starts from.
+  [(beat) => beat.graceType === 3, 'Grace notes for a bend are written as normal grace notes, which changes the rhythm.'],
   [(beat) => beat.isBarre, 'Barre marks above the staff are left out.'],
   [
     (beat) => beat.tremoloPicking?.style === 1 && beat.tremoloPicking.marks !== 0,
@@ -515,6 +519,26 @@ function beatLength(beat: model.Beat): { length: Fraction; isAsWritten: boolean 
 const isWritten = (voice: model.Voice) =>
   voice.bar.simileMark === 0 && (voice.index === 0 || (voice.beats.length > 0 && !voice.isEmpty));
 
+/** The bar whose notes are heard in a bar: its own, or those of the bar it repeats. Null if there is none to repeat. */
+function heardBar(bar: model.Bar): model.Bar | null {
+  if (bar.simileMark === 0) return bar;
+  const repeated = bar.staff.bars[bar.index - (bar.simileMark === 1 ? 1 : 2)];
+  return repeated ? heardBar(repeated) : null;
+}
+
+/** The notes of a bar with their places, to compare two bars. */
+const notesText = ({ voices }: model.Bar) =>
+  voices
+    .flatMap(({ index, beats }) =>
+      beats
+        .filter(({ notes }) => notes.length > 0)
+        .map(({ displayStart, displayDuration, notes }) => {
+          const places = notes.map(({ realValue, string }) => `${realValue}.${string}`).sort();
+          return `${index} ${displayStart} ${displayDuration} ${places.join(' ')}`;
+        }),
+    )
+    .join('\n');
+
 /** Whether a beat directly follows another one. Grace notes in between do not count, unless it starts at one. */
 function isNextBeat(first: model.Beat, second: model.Beat): boolean {
   let previous = second.previousBeat;
@@ -571,8 +595,9 @@ const sharpOrder = 'FCGDAEB';
 
 const forcedAlters: Record<model.NoteAccidentalMode, number | null> = { 0: null, 1: null, 2: 0, 3: 1, 4: 2, 5: -1, 6: -2 };
 
-/** Spells a MIDI pitch: as asked for, else as in the key, else with the accidentals the key leans to. */
-function spell(pitch: number, fifths: number, mode: model.NoteAccidentalMode = 0) {
+/** Spells a MIDI pitch, rounded to a semitone: as asked for, else as in the key, else with the accidentals the key leans to. */
+function spell(exactPitch: number, fifths: number, mode: model.NoteAccidentalMode = 0) {
+  const pitch = Math.round(exactPitch);
   const candidate = (alter: number) => {
     const natural = naturals.find(([, tone]) => tone === (((pitch - alter) % 12) + 12) % 12);
     return natural && { step: natural[0], alter, octave: Math.floor((pitch - alter) / 12) - 1 };
@@ -624,7 +649,7 @@ class ScoreWriter {
     if (score.backingTrack || score.masterBars.some((bar) => bar.syncPoints?.length)) {
       this.report('playback', 'The backing track and its sync points are left out.', null);
     }
-    if (document.includes(unwritable)) {
+    if (document.includes(unwritableReference)) {
       this.report('text', `Characters that XML does not allow are written as ${unwritable}.`, null);
     }
     return {
@@ -683,16 +708,8 @@ class ScoreWriter {
 
   private identification() {
     const { score } = this;
-    // MusicXML has no field for a performer that programs agree on, and alphaTab reads the composer as the artist.
-    const isArtistComposer = score.music.trim() === '' || score.music === score.artist;
-    if (isArtistComposer && score.artist.trim() !== '' && score.music.trim() === '') {
-      this.report('text', 'The artist is written as the composer, the closest field that programs read.', null);
-    }
     if (score.music.trim() !== '') {
-      this.report('text', 'The composer is written, but Riffbook reads it back as the artist.', null);
-    }
-    if (!isArtistComposer && score.artist.trim() !== '') {
-      this.report('text', 'The artist is written next to the composer, but Riffbook does not read it.', null);
+      this.report('text', 'The composer is written, but Riffbook does not read it as the composer.', null);
     }
     const others = [
       textElement('miscellaneous-field', score.album, { name: 'album' }),
@@ -701,8 +718,10 @@ class ScoreWriter {
     return element(
       'identification',
       {},
-      textElement('creator', isArtistComposer ? score.artist : score.music, { type: 'composer' }),
-      !isArtistComposer && textElement('creator', score.artist, { type: 'artist' }),
+      textElement('creator', score.music, { type: 'composer' }),
+      // MusicXML has no agreed type for performers. alphaTab reads the last composer or creator without a type as
+      // the artist, so the artist comes after the composer.
+      score.artist !== score.music && textElement('creator', score.artist),
       textElement('creator', score.words, { type: 'lyricist' }),
       textElement('rights', score.copyright),
       element(
@@ -739,7 +758,12 @@ class PartWriter {
   };
   /** Open wedges and octave shifts, by kind and voice. */
   private readonly spans = new Map<string, number>();
-  private readonly beatsWithDynamics = new Set<model.Beat>();
+  /** Beats with a dynamics mark, by the index of the bar they are written in. */
+  private readonly beatsWithDynamics = new Map<number, Set<model.Beat>>();
+  /** Index of the bar being written. */
+  private barIndex = 0;
+  /** Whether it is written with the notes of an earlier bar, which it repeats. */
+  private isRepeating = false;
   /** Numbers of the lyrics lines written so far. */
   private readonly lyricsLines = new Set<number>();
   /** MIDI numbers of the drums used, with the key where each comes first. */
@@ -761,6 +785,8 @@ class PartWriter {
   }
 
   private report(kind: MusicXmlIssueKind, message: string, bar: number | null = null) {
+    // What happens in a repeated bar is listed for the bar that it is in.
+    if (this.isRepeating) return;
     this.reportIssue(kind, message, this.track.index, bar);
   }
 
@@ -776,6 +802,16 @@ class PartWriter {
         for (const voice of staff.bars[index]?.voices ?? []) if (isWritten(voice)) yield* voice.beats;
       }
     }
+  }
+
+  /** The bar with the notes to write in a bar of a staff, or undefined if there are none. */
+  private contentOf(staff: model.Staff, index: number): model.Bar | undefined {
+    const own = staff.bars[index];
+    const heard = own && heardBar(own);
+    if (!heard) return undefined;
+    // Notes of a longer or shorter bar would not fit.
+    const [[a, b], [c, d]] = [index, heard.index].map((bar) => this.barLength(this.bars[bar]));
+    return a * d === b * c ? heard : undefined;
   }
 
   private collectNotes() {
@@ -921,8 +957,10 @@ class PartWriter {
     const inEffect = new Map<model.Staff, model.DynamicValue | null>();
     for (const { index } of this.bars) {
       const beatsAt = new Map<number, model.Beat[]>();
+      const marked = new Set<model.Beat>();
+      this.beatsWithDynamics.set(index, marked);
       for (const staff of this.staves) {
-        for (const voice of staff.bars[index]?.voices ?? []) {
+        for (const voice of this.contentOf(staff, index)?.voices ?? []) {
           if (!isWritten(voice)) continue;
           for (const { beat, start } of this.timedBeats(voice)) {
             if (!beat.notes.some((note) => this.order.has(note))) continue;
@@ -933,12 +971,20 @@ class PartWriter {
       for (const [, beats] of [...beatsAt].sort(([a], [b]) => a - b)) {
         if (this.track.score.stylesheet.hideDynamics) {
           for (const beat of beats) {
-            if (beat.dynamics !== defaultDynamics) this.reportBeat('playback', 'Hidden dynamics are left out.', beat);
+            if (beat.dynamics !== defaultDynamics && beat.voice.bar.index === index) this.reportBeat('playback', 'Hidden dynamics are left out.', beat);
           }
           continue;
         }
-        if (beats.every((beat) => inEffect.get(beat.voice.bar.staff) === beat.dynamics)) continue;
-        for (const beat of beats) this.beatsWithDynamics.add(beat);
+        if (beats.every((beat) => inEffect.get(beat.voice.bar.staff) === beat.dynamics)) {
+          // Marks that only repeat what is in effect. A bar that repeats another one shows none.
+          const shown = beats.filter((beat) => beat.showDynamics && beat.voice.bar.index === index);
+          // Such a mark also applies to the other staves, so it can only stand alone if they have the same dynamics.
+          if (this.staves.every((staff) => shown.every((beat) => inEffect.get(staff) === beat.dynamics))) {
+            for (const beat of shown) marked.add(beat);
+            continue;
+          }
+        }
+        for (const beat of beats) marked.add(beat);
         const isOneValue = beats.every((beat) => beat.dynamics === beats[0].dynamics);
         for (const staff of this.staves) {
           const last = beats.findLast((beat) => beat.voice.bar.staff === staff) ?? beats[beats.length - 1];
@@ -1049,6 +1095,10 @@ class PartWriter {
         this.reportIssue('layout', 'Hidden tempo marks are read back as visible ones.', null, bar.index);
       }
     }
+    // The first 8 endings.
+    if ((bar.alternateEndings & ~0xff) !== 0) {
+      this.reportIssue('playback', 'Alternate endings above 8 are written, but Riffbook does not read them.', null, bar.index);
+    }
     if (bar.section?.text.trim()) {
       this.reportIssue('text', 'The marker and the name of a section are read back as one marker.', null, bar.index);
     }
@@ -1113,7 +1163,7 @@ class PartWriter {
   }
 
   private ending(endings: number, type: string) {
-    const numbers = range(8).flatMap((bit) => (endings & (1 << bit) ? [bit + 1] : []));
+    const numbers = range(32).flatMap((bit) => (endings & (1 << bit) ? [bit + 1] : []));
     return element('ending', { number: numbers.join(','), type }, type === 'start' && `${numbers.join('., ')}.`);
   }
 
@@ -1320,6 +1370,7 @@ class PartWriter {
 
   private voices(bar: model.MasterBar): Content[] {
     const parts: Content[] = [];
+    this.barIndex = bar.index;
     const barLength = this.toDivisions(this.barLength(bar));
     const toTicks = (duration: number) => (duration * quarterTicks) / this.divisions;
     let position = 0;
@@ -1329,12 +1380,24 @@ class PartWriter {
     let isEmpty = true;
     for (const staff of this.staves) {
       const own = staff.bars[bar.index];
-      if (own && own.simileMark !== 0 && own.voices.some((voice) => voice.beats.some((beat) => beat.notes.length > 0))) {
-        this.report('note', 'Notes in a bar that is shown as a repeat of the bars before it are left out.', bar.index);
+      const content = this.contentOf(staff, bar.index);
+      if (own && own.simileMark !== 0) {
+        const ownNotes = notesText(own);
+        if (ownNotes !== '' && !(content && ownNotes === notesText(content))) {
+          this.report('note', 'Notes in a bar that is shown as a repeat of the bars before it are left out.', bar.index);
+        }
+        if (ownNotes === '' && content && notesText(content) !== '') {
+          this.report('layout', 'Riffbook reads the notes of a repeated bar back too, and shows them along with the repeat sign.', bar.index);
+        }
+        if (!content) {
+          this.report('note', 'The sign for a repeated bar is written without notes where no bar of the same length can be repeated.', bar.index);
+        }
+        for (const voice of own.voices) this.reportUnwrittenBeats(voice);
       }
-      const isSilent = own?.isEmpty;
+      const isSilent = content?.isEmpty;
       if (own && own.sustainPedals.length > 0) this.report('playback', 'Sustain pedal marks are left out.', bar.index);
-      for (const voice of own?.voices ?? []) {
+      this.isRepeating = content !== own;
+      for (const voice of content?.voices ?? []) {
         if (!isWritten(voice) || voice.isEmpty) this.reportUnwrittenBeats(voice);
         if (!isWritten(voice)) continue;
         if (position > 0) parts.push(element('backup', {}, element('duration', {}, position)));
@@ -1352,6 +1415,7 @@ class PartWriter {
         }
         isEmpty = false;
       }
+      this.isRepeating = false;
       voicesBefore += Math.max(1, ...staff.bars.map(({ voices }) => voices.length));
     }
     if (isEmpty) parts.push(element('forward', {}, element('duration', {}, barLength)));
@@ -1399,6 +1463,8 @@ class PartWriter {
     const staff = this.staffElement(voice.bar.staff);
     let position = 0;
     for (const { beat, start, end } of this.timedBeats(voice)) {
+      // alphaTab fills tiny gaps in MusicXML files with empty beats. Notes and rests cannot have a length of 0.
+      if (beat.isEmpty && beat.graceType === 0 && end === start) continue;
       parts.push(...this.beatDirections(beat, number, staff));
       parts.push(...this.beat(beat, number, staff, end - start));
       parts.push(...this.spanEnds(beat, number, staff));
@@ -1437,10 +1503,12 @@ class PartWriter {
       const attributes = { type: octaves > 0 ? 'down' : 'up', size: Math.abs(octaves) === 2 ? 15 : 8 };
       parts.push(this.startSpan('octave-shift', beat, voice, staff, attributes, octaves > 0 ? 'above' : 'below'));
     }
-    if (this.beatsWithDynamics.has(beat)) {
+    if (this.beatsWithDynamics.get(this.barIndex)?.has(beat)) {
       const mark = element('dynamics', {}, element(dynamics[beat.dynamics]));
       parts.push(this.direction([mark], { placement: 'below', voice, staff }));
     }
+    // Text, chords and lyrics belong to the bar they are in, not to the bars that repeat it.
+    if (this.isRepeating) return parts;
     if (beat.text?.trim()) {
       parts.push(this.direction([element('words', {}, beat.text)], { placement: 'above', voice, staff }));
     }
@@ -1467,6 +1535,22 @@ class PartWriter {
     if (hasSoundChange(beat)) {
       this.reportBeat('playback', 'Changes of sound, volume or balance during the track are left out.', beat);
     }
+  }
+
+  /** Whether a mark between two notes can be written: in a repeated bar, only if both are in it. */
+  private isMarkKept(from: model.Note, to: model.Note) {
+    if (!this.isRepeating || from.beat.voice.bar === to.beat.voice.bar) return true;
+    this.reportCutMark();
+    return false;
+  }
+
+  private reportCutMark() {
+    this.reportIssue(
+      'note',
+      'Ties, slurs and other marks over a bar line are cut off there in the bars that repeat it.',
+      this.track.index,
+      this.barIndex,
+    );
   }
 
   private spanValue(kind: 'wedge' | 'octave-shift', beat: model.Beat) {
@@ -1496,12 +1580,17 @@ class PartWriter {
   /** Ends the wedge and octave shift that the next beat of the voice is not part of. */
   private spanEnds(beat: model.Beat, voice: number, staff: Content) {
     const next = beat.nextBeat;
+    // In a repeated bar, the next beat is not the one that is written next.
+    const isBarEnd = this.isRepeating && next?.voice.bar !== beat.voice.bar;
     const isNextWritten =
       next !== null && isWritten(next.voice) && next.voice.bar.index <= beat.voice.bar.index + 1;
     return (['wedge', 'octave-shift'] as const).map((kind) => {
       const number = this.spans.get(`${kind} ${voice}`);
       if (number === undefined) return null;
-      if (isNextWritten && this.spanValue(kind, next) === this.spanValue(kind, beat)) return null;
+      if (isNextWritten && this.spanValue(kind, next) === this.spanValue(kind, beat)) {
+        if (!isBarEnd) return null;
+        this.reportCutMark();
+      }
       this.spans.delete(`${kind} ${voice}`);
       this.numbers[kind].free(number);
       const size = kind === 'octave-shift' && (Math.abs(ottavas[beat.ottava]) === 2 ? 15 : 8);
@@ -1543,7 +1632,7 @@ class PartWriter {
         element('root-step', {}, step),
         alter !== null && element('root-alter', {}, alter),
       ),
-      element('kind', { text: kind || undefined }, chordKinds[kind] ?? 'other'),
+      element('kind', { text: kind || undefined }, chordKinds.get(kind) ?? 'other'),
       bassStep !== undefined &&
         element(
           'bass',
@@ -1609,7 +1698,7 @@ class PartWriter {
         ),
     ];
     const grace = isGrace && element('grace', { slash: beat.graceType === 2 && 'yes' });
-    const lyrics = (beat.lyrics ?? []).map((text, line) => {
+    const lyrics = (this.isRepeating ? [] : (beat.lyrics ?? [])).map((text, line) => {
       if (text.trim() === '') return null;
       const isNewLine = !this.lyricsLines.has(line);
       this.lyricsLines.add(line);
@@ -1639,8 +1728,9 @@ class PartWriter {
     }
     this.reportSharedOrnaments(notes);
     return notes.map((note, index) => {
-      const isTieStart = note.tieDestination !== null && this.tied.has(note.tieDestination);
-      const isTieStop = this.tied.has(note);
+      const isTieStart =
+        note.tieDestination !== null && this.tied.has(note.tieDestination) && this.isMarkKept(note, note.tieDestination);
+      const isTieStop = this.tied.has(note) && note.tieOrigin !== null && this.isMarkKept(note.tieOrigin, note);
       this.reportNoteIssues(note);
       return element(
         'note',
@@ -1701,6 +1791,9 @@ class PartWriter {
     if (written < 12 || written > 131) {
       this.reportBeat('note', 'A pitch outside of the range of MusicXML is moved by octaves.', note.beat);
       written = (written < 12 ? 12 : 120) + (((written % 12) + 12) % 12);
+    }
+    if (!Number.isInteger(written)) {
+      this.reportBeat('note', 'Pitches between two semitones are rounded to a semitone.', note.beat);
     }
     const { step, alter, octave } = spell(written, bar.keySignature, note.accidentalMode);
     return element(
@@ -1763,13 +1856,14 @@ class PartWriter {
     if (isFirst) parts.push(...this.beatNotations(beat));
 
     const technical: Markup[] = [];
-    for (const { kind, number } of this.linksTo.get(note) ?? []) {
-      if (number === undefined) continue;
+    for (const { kind, number, from } of this.linksTo.get(note) ?? []) {
+      if (number === undefined || !this.isMarkKept(from, note)) continue;
       this.numbers[kind].free(number);
       const isTechnical = kind === 'hammer-on' || kind === 'pull-off';
       (isTechnical ? technical : parts).push(element(kind, { type: 'stop', number }));
     }
     for (const link of this.linksFrom.get(note) ?? []) {
+      if (!this.isMarkKept(note, link.to)) continue;
       const { kind } = link;
       const number = this.numbers[kind].take();
       if (number === undefined) {

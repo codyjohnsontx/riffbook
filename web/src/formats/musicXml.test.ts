@@ -226,6 +226,67 @@ describe('notes and bars', () => {
     expect(musicXml).toContain('<words>D.S. al Coda</words>');
   });
 
+  const written = (musicXml: string) =>
+    musicXml
+      .split('</measure>')
+      .slice(0, -1)
+      .map((bar) => [...bar.matchAll(/<fret>(\d+)</g)].map(([, fret]) => Number(fret)));
+  const cutMarks = 'Ties, slurs and other marks over a bar line are cut off there in the bars that repeat it.';
+  const shownNotes = 'Riffbook reads the notes of a repeated bar back too, and shows them along with the repeat sign.';
+
+  test('writes the notes of repeated bars next to the sign', async () => {
+    const { musicXml, issues, after } = await expectSameMusic(`
+      0.6.4 { txt "once" lyrics "la" } 2.5 { h }.4 4.5.4 -.5.4 | \\simile simple r.1 | \\simile simple r.1 |
+      \\simile none 5.1.1 | 7.1.1 | \\simile firstofdouble r.1 | \\simile secondofdouble r.1 | \\simile none 1.1.1`);
+    const first = [0, 2, 4, 4];
+    expect(written(musicXml)).toEqual([first, first, first, [5], [7], [5], [7], [1]]);
+    expect(count(musicXml, '<measure-repeat type="start"')).toBe(2);
+    expect(musicXml).not.toContain('<forward>');
+    expect([count(musicXml, '>once<'), count(musicXml, '>la<')]).toEqual([1, 1]);
+    for (const mark of ['tied', 'slur', 'hammer-on']) {
+      expect([count(musicXml, `<${mark} type="start"`), count(musicXml, `<${mark} type="stop"`)]).toEqual([3, 3]);
+    }
+    expect(besidesLayout(issues)).toEqual([shownNotes]);
+    // The notes are now in the repeated bars themselves, and are the ones that are written.
+    const again = await expectSameMusic(after);
+    expect(written(again.musicXml)).toEqual(written(musicXml));
+    expect(again.issues).toEqual([]);
+  });
+
+  test('cuts off and reports marks that go out of a repeated bar', async () => {
+    const { musicXml, issues } = await expectSameMusic(`
+      3.3.2 { cre } 5.3.2 { cre } | -.3.2 { cre } 7.3 { slur a }.2 | \\simile firstofdouble r.1 |
+      \\simile secondofdouble r.1 | \\simile none 8.3 { slur a }.1`);
+    expect(written(musicXml)).toEqual([[3, 5], [5, 7], [3, 5], [5, 7], [8]]);
+    for (const mark of ['<tied', '<slur']) {
+      expect([count(musicXml, `${mark} type="start"`), count(musicXml, `${mark} type="stop"`)]).toEqual([1, 1]);
+    }
+    expect(count(musicXml, '<wedge type="crescendo"')).toBe(count(musicXml, '<wedge type="stop"'));
+    expect(issues.filter(({ message }) => message === cutMarks)).toMatchObject([{ kind: 'note', track: 0, bar: 3 }]);
+  });
+
+  test('gives the notes of a repeated bar their own dynamics', async () => {
+    const { after } = await expectSameMusic('3.3.2 { dy p } 3.3.2 { dy ff } | \\simile simple r.1');
+    const { P, FF } = model.DynamicValue;
+    expect(notesOf(after).map(({ beat }) => beat.dynamics)).toEqual([P, FF, P, FF]);
+  });
+
+  test.each([
+    ['the first bar', '\\simile simple r.1 | \\simile none 3.3.1', 1],
+    ['a bar after one of another length', '3.3.1 | \\ts 3 4 \\simile simple r.2 { d }', 2],
+  ])('reports a repeat sign without notes in %s', async (_name, alphaTex, bar) => {
+    const { issues } = await expectSameMusic(alphaTex);
+    expect(issues.filter(({ kind }) => kind === 'note')).toMatchObject([
+      { message: 'The sign for a repeated bar is written without notes where no bar of the same length can be repeated.', bar, count: 1 },
+    ]);
+  });
+
+  test('reports notes in a repeated bar that are not the ones it repeats', async () => {
+    const { musicXml, issues } = await roundTrip('3.3.1 | \\simile simple 5.3.1');
+    expect(written(musicXml)).toEqual([[3], [3]]);
+    expect(issues.filter(({ kind }) => kind === 'note')).toMatchObject([{ bar: 2, count: 1 }]);
+  });
+
   const { Direction } = model;
   test.each([
     [Direction.TargetSegnoSegno, 'A second segno', Direction.TargetSegno, 'the first segno'],
@@ -498,6 +559,23 @@ describe('techniques', () => {
     expect(loudness(after)).toEqual(expected);
   });
 
+  test('writes dynamics again where the score shows them again', async () => {
+    const score = fromAlphaTex('3.3.4 { dy p } 3.3.4 { dy p } 3.3.4 { dy p } 3.3.4 { dy p }');
+    beatsOf(score).forEach((beat, index) => (beat.showDynamics = index !== 1));
+    const { after, musicXml } = await roundTrip(score);
+    expect(count(musicXml, '<dynamics>')).toBe(3);
+    expect(beatsOf(after).map(({ showDynamics }) => showDynamics)).toEqual([true, false, true, true]);
+  });
+
+  test('keeps the loudness of the other hand where dynamics are shown again', async () => {
+    const score = fromAlphaTex(`\\track "Piano" \\instrument 0
+      \\staff {score} \\tuning piano \\clef g2 c5.1 { dy p } | c5.1 { dy p }
+      \\staff {score} \\tuning piano \\clef f4 c3.1 { dy f } | r.2 c3.2 { dy f }`);
+    beatsOf(score)[1].showDynamics = true;
+    const { after } = await roundTrip(score);
+    expect(loudness(after)).toEqual([[[[P]], [[P]]], [[[F]], [[F]]]]);
+  });
+
   test('reports hidden dynamics once, unless they are what a reader assumes', async () => {
     const score = fromAlphaTex('3.3.1 { dy f } | 3.3.2 { dy p } 3.3.2 { dy ff } | 3.3.1 { dy f }');
     score.stylesheet.hideDynamics = true;
@@ -574,6 +652,58 @@ describe('text and issues', () => {
     expect(after.masterBars[0].section?.marker).toBe(nasty);
     expect(beatsOf(after)[0]).toMatchObject({ text: nasty, lyrics: [nasty] });
     expect(beatsOf(after)[0].chord?.name).toBe(`C${nasty}`);
+  });
+
+  test('names no composer when only the artist is known, and keeps the artist', async () => {
+    const { after, musicXml, issues } = await roundTrip('\\artist "Band" 3.3.1');
+    expect(musicXml).not.toContain('type="composer"');
+    expect(musicXml).toContain('<creator>Band</creator>');
+    expect([after.artist, after.music]).toEqual(['Band', '']);
+    expect(besidesLayout(issues)).toEqual([]);
+  });
+
+  test('names the composer when one is known, next to the artist', async () => {
+    const { musicXml } = await roundTrip('\\artist "Band" \\music "Composer" 3.3.1');
+    expect(musicXml).toContain('<creator type="composer">Composer</creator>\n<creator>Band</creator>');
+  });
+
+  test('does not report a replacement character that is in the score itself', async () => {
+    const { after, issues } = await roundTrip('\\title "A\uFFFDB" 3.3.1');
+    expect(after.title).toBe('A\uFFFDB');
+    expect(besidesLayout(issues)).toEqual([]);
+  });
+
+  test.each(['constructor', 'toString', '__proto__'])('writes a chord named C%s as another kind', async (kind) => {
+    const { musicXml } = await roundTrip(`3.3.1 { ch "C${kind}" }`);
+    expect(musicXml).toContain(`<kind text="${kind}">other</kind>`);
+  });
+
+  test('rounds and reports pitches between two semitones', async () => {
+    const { before, after, issues } = await roundTrip('\\staff {tabs} \\displaytranspose (1.5) 3.3.1');
+    expect(notesOf(after).map(describeNote)).toEqual(notesOf(before).map(describeNote));
+    expect(issues).toMatchObject([
+      { kind: 'note', message: 'Pitches between two semitones are rounded to a semitone.', track: 0, bar: 1, count: 1 },
+    ]);
+  });
+
+  test('reports grace notes for a bend', async () => {
+    const { issues } = await roundTrip('\\staff {tabs} 3.3 { b (0 4) }.4 { gr b } -.3.4');
+    expect(issues).toMatchObject([{ kind: 'technique', bar: 1, count: 1 }]);
+    expect(issues[0].message).toMatch(/^Grace notes for a bend/);
+  });
+
+  test('writes and reports alternate endings above 8', async () => {
+    const { musicXml, issues } = await roundTrip('\\ro 0.1.1 | \\ae (8 9 31) \\rc 9 1.1.1');
+    expect(musicXml).toContain('<ending number="8,9,31" type="start">8., 9., 31.</ending>');
+    expect(besidesLayout(issues)).toEqual(['Alternate endings above 8 are written, but Riffbook does not read them.']);
+  });
+
+  test('gives a score that was read back no notes without a length', async () => {
+    const { after } = await roundTrip(`\\voice 0.1.1 | ${septuplets('0.1')} \\voice 0.6.1 | 0.6.1`);
+    // This also checks the schema, which does not allow a length of 0.
+    const { musicXml, after: again } = await roundTrip(after);
+    expect(musicXml).not.toContain('<duration>0<');
+    expect(notesOf(again).map(describeNote)).toEqual(notesOf(after).map(describeNote));
   });
 
   test('replaces and reports characters that XML does not allow', async () => {
@@ -671,17 +801,17 @@ describe('text and issues', () => {
       bar: null,
       read: ({ artist, music }) => [artist, music],
       before: ['Band', 'Composer'],
-      after: ['Composer', ''],
+      after: ['Band', ''],
     },
-    'the artist next to a composer': {
+    'a composer without an artist': {
       from: '3.3.1',
-      change: (score) => Object.assign(score, { artist: 'Band', music: 'Composer' }),
-      message: 'The artist is written next to the composer',
+      change: (score) => Object.assign(score, { music: 'Composer' }),
+      message: 'The composer is written, but',
       track: null,
       bar: null,
-      read: ({ artist }) => artist,
-      before: 'Band',
-      after: 'Composer',
+      read: ({ artist, music }) => [artist, music],
+      before: ['', 'Composer'],
+      after: ['Composer', ''],
     },
     'a composer who is also the artist': {
       from: '3.3.1',
