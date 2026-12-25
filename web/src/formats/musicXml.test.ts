@@ -312,6 +312,22 @@ describe('notes and bars', () => {
     expect(await own(bar, bar)).toEqual([]);
   });
 
+  test.each([
+    ['a tie into it', '-.3.1 | \\simile none 5.3.1'],
+    ['a shift slide out of it', '3.3 { ss }.1 | \\simile none 5.3.1'],
+    ['a legato slide out of it', '3.3 { sl }.1 | \\simile none 5.3.1'],
+    ['a hammer-on out of it', '3.3 { h }.1 | \\simile none 5.3.1'],
+    ['a pull-off out of it', '3.3 { h }.1 | \\simile none 2.3.1'],
+    ['a slur out of it', '3.3 { slur a }.1 | \\simile none 5.3 { slur a }.1'],
+    ['a slur over whole beats out of it', '3.3.1 { legatoOrigin } | \\simile none 5.3.1'],
+  ])('reports the notes of a repeated bar with %s', async (_name, bars) => {
+    const { after, issues } = await roundTrip(`3.3.1 | \\simile simple ${bars}`);
+    expect(issues.filter(({ message }) => message === ownNotes)).toEqual([
+      { kind: 'note', message: ownNotes, track: 0, bar: 2, count: 1 },
+    ]);
+    expect(writeMusicXml(after).issues.filter(({ message }) => message === ownNotes)).toEqual([]);
+  });
+
   test('lists no notes as left out when a repeated bar with many marks was read back', async () => {
     const { after } = await roundTrip(`
       3.3.4 { dy p } 5.3 { h }.4 7.3 { sl }.4 9.3 { b (0 4) }.4 |

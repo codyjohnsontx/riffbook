@@ -585,6 +585,28 @@ function notesText(bar: model.Bar): string {
     .join('\n');
 }
 
+/** Whether a tie, slide, hammer-on, pull-off or slur connects a note of a bar with another bar. */
+const hasLinkOverBarLine = (bar: model.Bar) =>
+  bar.voices.some(({ beats }) =>
+    beats.some(
+      (beat) =>
+        (beat.isLegatoOrigin && beat.nextBeat && beat.nextBeat.voice.bar !== bar) ||
+        (beat.isLegatoDestination && beat.previousBeat && beat.previousBeat.voice.bar !== bar) ||
+        beat.notes.some((note) =>
+          [
+            note.tieOrigin,
+            note.tieDestination,
+            note.slideOrigin,
+            note.slideTarget,
+            note.hammerPullOrigin,
+            note.hammerPullDestination,
+            note.slurOrigin,
+            note.slurDestination,
+          ].some((other) => other && other.beat.voice.bar !== bar),
+        ),
+    ),
+  );
+
 /** Whether a beat directly follows another one. Grace notes in between do not count, unless it starts at one. */
 function isNextBeat(first: model.Beat, second: model.Beat): boolean {
   let previous = second.previousBeat;
@@ -1434,7 +1456,7 @@ class PartWriter {
       const content = this.contentOf(staff, bar.index);
       if (own && own.simileMark !== 0) {
         const ownNotes = notesText(own);
-        if (ownNotes !== '' && !(content && ownNotes === notesText(content))) {
+        if (ownNotes !== '' && (!content || ownNotes !== notesText(content) || hasLinkOverBarLine(own))) {
           this.report('note', 'Notes in a bar that is shown as a repeat of the bars before it are left out.', bar.index);
         }
         if (ownNotes === '' && content && notesText(content) !== '') {
