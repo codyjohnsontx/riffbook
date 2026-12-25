@@ -52,18 +52,17 @@ People sign in with Google. The API reads these environment variables; keep the 
 | `OwnerEmail` | Added to the allow list at the next sign-in attempt in `AllowList` mode. |
 | `SignUpMode` | `AllowList` (default) admits only Google accounts whose verified email is in the `AllowedUser` table. `Open` admits anyone. |
 | `SessionKeyCertificate` | The certificate that encrypts the session keys. Required outside development; see [Session keys](#session-keys). |
-| `SessionKeyOldCertificates` | Earlier certificates, separated by spaces, while keys encrypted with them are still in use. |
 | `PublicHost` | The host name people open Riffbook at, without `https://`. Needed when the API runs behind the Worker; see [Deploying](#deploying). |
 
 The callback path to register with Google is `/api/auth/signin-google`. State-changing requests must carry an `X-Riffbook` header.
 
-In `AllowList` mode the API checks the list on every signed-in request. To end someone's access, delete their row from `AllowedUser`: their next request answers `401` and clears their cookie. Compare in lower case, because the list ignores case:
+In `AllowList` mode the API checks the list on every signed-in request. To end someone's access, delete their row from `AllowedUser`: their next request answers `401` and clears their cookie. Their old sessions stay ended if you add them again later, so they have to sign in again. Compare in lower case, because the list ignores case:
 
 ```sql
 DELETE FROM "AllowedUser" WHERE lower("Email") = lower('someone@example.com');
 ```
 
-The email in `OwnerEmail` is added again at the next sign-in attempt, so change that setting before removing the owner. If the database cannot be reached, signed-in requests fail and people keep their sessions.
+The email in `OwnerEmail` is added again at the next sign-in attempt, so change that setting before removing the owner. A session made in `Open` mode by someone who was not on the list ends when the mode changes to `AllowList`, even if they have been added since. If the database cannot be reached, signed-in requests fail and people keep their sessions.
 
 ### Session keys
 
@@ -82,17 +81,9 @@ Keep the line in a password manager, apart from the database and its backups, an
 openssl base64 -d -A -in ~/riffbook-session-key-certificate.txt | openssl x509 -noout -enddate
 ```
 
-With a certificate set, the API ignores keys stored without encryption and makes a new one, so sessions made with them end. With `MigrateOnStart` it also deletes them, and it does not start if a stored key that has not expired needs a certificate it was not given.
+With a certificate set, the API ignores keys stored without encryption and makes a new one, so sessions made with them end. With `MigrateOnStart` it also deletes them.
 
-**To replace the certificate**, make a new one, move the current value to `SessionKeyOldCertificates` and put the new value in `SessionKeyCertificate`. Everyone stays signed in. The current key stays in use until it expires, at most 90 days after it was made, and a session can last 14 days longer, so remove the old value after four months.
-
-**If the certificate is lost**, the stored keys cannot be read and the API does not start with a new one. No tabs or accounts are lost. Set the new certificate, delete the keys and restart the API. Everyone has to sign in again:
-
-```sql
-DELETE FROM "DataProtectionKey";
-```
-
-**If the certificate may have leaked**, do the same with a new certificate, and leave `SessionKeyOldCertificates` empty.
+**If the certificate is due to expire, is lost or may have leaked**, make a new one, put it in `SessionKeyCertificate` and restart the API. It cannot read the keys encrypted with the old certificate, so it makes a new one, and everyone has to sign in again. No tabs or accounts are lost.
 
 ### Library
 

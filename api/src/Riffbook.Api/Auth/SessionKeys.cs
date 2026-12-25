@@ -21,9 +21,6 @@ public static class SessionKeys
     /// <summary>An RSA certificate and its private key as PEM text, in base64. README.md has the command.</summary>
     public const string CertificateSetting = "SessionKeyCertificate";
 
-    /// <summary>Earlier certificates in the same form, separated by spaces. They only read keys, so they may have expired.</summary>
-    public const string OldCertificatesSetting = "SessionKeyOldCertificates";
-
     public static void AddSessionKeys(this WebApplicationBuilder builder)
     {
         // The fixed name keeps protected data readable if the app later runs from a different path.
@@ -43,26 +40,19 @@ public static class SessionKeys
                 $"{CertificateSetting} is not set. Outside development the API needs a certificate to encrypt its session keys; see README.md.");
         }
 
-        var certificate = Read(CertificateSetting, setting);
+        var certificate = Read(setting);
         if (certificate.NotAfter <= DateTime.Now)
         {
             throw new InvalidOperationException(
                 $"The certificate in {CertificateSetting} expired on {certificate.NotAfter:yyyy-MM-dd}. Replace it; see README.md.");
         }
 
-        var oldCertificates = (builder.Configuration[OldCertificatesSetting] ?? "")
-            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .Select(old => Read(OldCertificatesSetting, old));
-
-        protection.ProtectKeysWithCertificate(certificate).UnprotectKeysWithAnyCertificate([.. oldCertificates]);
+        protection.ProtectKeysWithCertificate(certificate);
         builder.Services.PostConfigure<KeyManagementOptions>(options =>
             options.XmlRepository = new EncryptedKeysOnly(options.XmlRepository!));
     }
 
-    /// <summary>
-    /// Deletes keys stored without encryption, and stops the start-up if a key still in use needs a
-    /// certificate the API was not given. Without that check everyone would silently be signed out.
-    /// </summary>
+    /// <summary>Deletes keys stored without encryption, once there is a certificate to encrypt new ones with.</summary>
     public static async Task UpdateSessionKeysAsync(this WebApplication app, DatabaseFacade database)
     {
         if (app.Services.GetRequiredService<IOptions<KeyManagementOptions>>().Value.XmlEncryptor is null)
@@ -72,28 +62,9 @@ public static class SessionKeys
 
         await database.ExecuteSqlAsync(
             $"""DELETE FROM "DataProtectionKey" WHERE "Xml" LIKE '<key %' AND "Xml" NOT LIKE '%<encryptedSecret %'""");
-
-        foreach (var key in app.Services.GetRequiredService<IKeyManager>().GetAllKeys())
-        {
-            if (key.IsRevoked || key.ExpirationDate <= DateTimeOffset.UtcNow)
-            {
-                continue;
-            }
-
-            try
-            {
-                _ = key.Descriptor; // Decrypts the key.
-            }
-            catch (CryptographicException error)
-            {
-                throw new InvalidOperationException(
-                    $"The stored session key {key.KeyId} was encrypted with a certificate that is in neither " +
-                    $"{CertificateSetting} nor {OldCertificatesSetting}. If that certificate is lost, see README.md.", error);
-            }
-        }
     }
 
-    private static X509Certificate2 Read(string setting, string value)
+    private static X509Certificate2 Read(string value)
     {
         try
         {
@@ -105,7 +76,7 @@ public static class SessionKeys
         catch (Exception error) when (error is FormatException or ArgumentException or CryptographicException)
         {
             throw new InvalidOperationException(
-                $"{setting} does not hold a readable RSA certificate with its private key; see README.md.", error);
+                $"{CertificateSetting} does not hold a readable RSA certificate with its private key; see README.md.", error);
         }
     }
 

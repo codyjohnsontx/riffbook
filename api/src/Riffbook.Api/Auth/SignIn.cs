@@ -11,6 +11,7 @@ namespace Riffbook.Api.Auth;
 public static class SignIn
 {
     private const string EmailVerifiedClaim = "email_verified";
+    private const string AllowedUserClaim = "allowed_user";
 
     public static void AddSignIn(this WebApplicationBuilder builder)
     {
@@ -147,8 +148,9 @@ public static class SignIn
                 $"""INSERT INTO "AllowedUser" ("Email") VALUES ({ownerEmail}) ON CONFLICT DO NOTHING""", cancel);
         }
 
+        var allowedId = await AllowedIds(db, google).Order().Select(id => (Guid?)id).FirstOrDefaultAsync(cancel);
         if (string.IsNullOrEmpty(subject) || string.IsNullOrEmpty(email)
-            || !await IsAdmittedAsync(db, configuration, google, cancel))
+            || (allowedId is null && !IsOpen(configuration)))
         {
             context.Response.Redirect("/sign-in?error=not-allowed");
             context.HandleResponse();
@@ -165,25 +167,38 @@ public static class SignIn
             """).ToListAsync(cancel);
 
         // The session holds Riffbook's own user id, not Google's claims.
-        context.Principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [
-                new Claim(ClaimTypes.NameIdentifier, ids.Single().ToString()),
-                new Claim(ClaimTypes.Email, email),
-                new Claim(EmailVerifiedClaim, google.FindFirstValue(EmailVerifiedClaim) ?? "false"),
-            ],
-            CookieAuthenticationDefaults.AuthenticationScheme));
+        List<Claim> claims =
+        [
+            new(ClaimTypes.NameIdentifier, ids.Single().ToString()),
+            new(ClaimTypes.Email, email),
+            new(EmailVerifiedClaim, google.FindFirstValue(EmailVerifiedClaim) ?? "false"),
+        ];
+        if (allowedId is not null)
+        {
+            claims.Add(new(AllowedUserClaim, allowedId.Value.ToString()));
+        }
+
+        context.Principal = new ClaimsPrincipal(new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme));
     }
 
     /// <summary>
-    /// Runs on every request that carries a session. If the database cannot be reached this throws,
-    /// so the request fails but the person keeps the cookie.
+    /// Runs on every request that carries a session. With the allow list on, the session needs the row it
+    /// was made with: someone removed and added again has a new row. If the database cannot be reached this
+    /// throws, so the request fails but the person keeps the cookie.
     /// </summary>
     private static async Task EndSessionIfRemovedAsync(CookieValidatePrincipalContext context)
     {
         var http = context.HttpContext;
         var db = http.RequestServices.GetRequiredService<RiffbookDbContext>();
         var configuration = http.RequestServices.GetRequiredService<IConfiguration>();
-        if (!await IsAdmittedAsync(db, configuration, context.Principal!, http.RequestAborted))
+        if (IsOpen(configuration))
+        {
+            return;
+        }
+
+        var person = context.Principal!;
+        if (!Guid.TryParse(person.FindFirstValue(AllowedUserClaim), out var allowedId)
+            || !await AllowedIds(db, person).ContainsAsync(allowedId, http.RequestAborted))
         {
             context.RejectPrincipal();
             await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -194,17 +209,13 @@ public static class SignIn
     private static bool IsOpen(IConfiguration configuration) =>
         string.Equals(configuration["SignUpMode"], "Open", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The one rule for signing in and for staying signed in.</summary>
-    private static async Task<bool> IsAdmittedAsync(
-        RiffbookDbContext db, IConfiguration configuration, ClaimsPrincipal person, CancellationToken cancel)
+    /// <summary>The allow list rows for the person's verified email. The list can hold it in more than one case.</summary>
+    private static IQueryable<Guid> AllowedIds(RiffbookDbContext db, ClaimsPrincipal person)
     {
-        if (IsOpen(configuration))
-        {
-            return true;
-        }
-
         var lowerEmail = person.FindFirstValue(ClaimTypes.Email)?.ToLowerInvariant();
         var verified = bool.TryParse(person.FindFirstValue(EmailVerifiedClaim), out var value) && value;
-        return verified && await db.AllowedUsers.AnyAsync(allowed => allowed.Email.ToLower() == lowerEmail, cancel);
+        return db.AllowedUsers
+            .Where(allowed => verified && allowed.Email.ToLower() == lowerEmail)
+            .Select(allowed => allowed.Id);
     }
 }

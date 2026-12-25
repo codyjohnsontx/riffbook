@@ -73,29 +73,18 @@ public sealed class SessionKeyTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Replacing_the_certificate_keeps_sessions_while_the_old_one_is_listed()
+    public async Task Different_certificate_starts_and_ends_old_sessions()
     {
-        // An old certificate only reads, so it may have expired.
-        var expires = DateTimeOffset.Now.AddSeconds(15);
-        var expiring = NewCertificate(expires);
-        var session = await SignInAsync(expiring);
+        var old = await SignInAsync(NewCertificate());
+        var oldKey = Assert.Single(await StoredKeysAsync());
+
         var certificate = NewCertificate();
-        await Task.Delay(expires - DateTimeOffset.Now, Cancel);
+        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(old, certificate));
+        var session = await SignInAsync(certificate);
 
-        Assert.Equal(HttpStatusCode.OK, await MeAsync(session, certificate, $"{NewCertificate()} {expiring}"));
-    }
-
-    [Fact]
-    public async Task Wrong_certificate_stops_the_start_and_leaves_the_keys()
-    {
-        var right = NewCertificate();
-        var session = await SignInAsync(right);
-        var stored = await StoredKeysAsync();
-
-        await AssertDoesNotStartAsync("is in neither SessionKeyCertificate nor SessionKeyOldCertificates", NewCertificate());
-
-        Assert.Equal(stored, await StoredKeysAsync());
-        Assert.Equal(HttpStatusCode.OK, await MeAsync(session, right));
+        Assert.Equal(HttpStatusCode.OK, await MeAsync(session, certificate));
+        Assert.Equal(HttpStatusCode.Unauthorized, await MeAsync(old, certificate));
+        Assert.Contains("<encryptedSecret ", Assert.Single(await StoredKeysAsync(), key => key != oldKey));
     }
 
     [Fact]
@@ -114,8 +103,6 @@ public sealed class SessionKeyTests : IAsyncLifetime
         await AssertDoesNotStartAsync(Unreadable, withoutKey);
         await AssertDoesNotStartAsync(Unreadable, notRsa);
         await AssertDoesNotStartAsync("expired on", NewCertificate(expires: DateTimeOffset.Now.AddSeconds(-1)));
-        await AssertDoesNotStartAsync(
-            "SessionKeyOldCertificates does not hold a readable RSA certificate", NewCertificate(), "bm90aGluZw==");
 
         // Refused before the database is touched, so nothing was stored without encryption.
         await using var db = database.CreateContext();
@@ -123,19 +110,17 @@ public sealed class SessionKeyTests : IAsyncLifetime
     }
 
     /// <summary>Without a certificate the app runs in development, the only place where that is allowed.</summary>
-    private WebApplicationFactory<Program> CreateApp(
-        string? certificate, string oldCertificates = "", bool updateOnStart = true) =>
+    private WebApplicationFactory<Program> CreateApp(string? certificate, bool updateOnStart = true) =>
         google.CreateApp(
             database.ConnectionString,
             ("SignUpMode", "Open"),
             ("MigrateOnStart", updateOnStart.ToString()),
-            ("SessionKeyCertificate", certificate ?? ""),
-            ("SessionKeyOldCertificates", oldCertificates))
+            ("SessionKeyCertificate", certificate ?? ""))
             .WithWebHostBuilder(host => host.UseEnvironment(certificate is null ? "Development" : "Production"));
 
-    private async Task AssertDoesNotStartAsync(string message, string certificate, string oldCertificates = "")
+    private async Task AssertDoesNotStartAsync(string message, string certificate)
     {
-        await using var app = CreateApp(certificate, oldCertificates);
+        await using var app = CreateApp(certificate);
         var error = Assert.ThrowsAny<Exception>(() => app.Services);
         Assert.Contains(message, error.ToString());
     }
@@ -154,10 +139,9 @@ public sealed class SessionKeyTests : IAsyncLifetime
             .Single(cookie => cookie.StartsWith("Riffbook=", StringComparison.Ordinal)).Split(';')[0];
     }
 
-    private async Task<HttpStatusCode> MeAsync(
-        string session, string? certificate, string oldCertificates = "", bool updateOnStart = true)
+    private async Task<HttpStatusCode> MeAsync(string session, string? certificate, bool updateOnStart = true)
     {
-        await using var app = CreateApp(certificate, oldCertificates, updateOnStart);
+        await using var app = CreateApp(certificate, updateOnStart);
         return await MeAsync(session, app);
     }
 
