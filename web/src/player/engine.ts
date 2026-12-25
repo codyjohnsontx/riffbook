@@ -244,6 +244,11 @@ export function createSheet(
     return bars?.findLast((bar) => bar.start <= tick) ?? bars?.[0] ?? null;
   }
 
+  /** The start of the tune is where its opening grace note is, if it has one. Every other bar starts at 0. */
+  function lowestOffset(bar: alphaTab.midi.MasterBarTickLookup) {
+    return bar === api.tickCache?.masterBars[0] ? -api.midiTickShift : 0;
+  }
+
   function sendTo(bar: alphaTab.midi.MasterBarTickLookup, offset: number) {
     current = bar;
     sought = { start: bar.start, until: Date.now() + JUMP_WAIT_MS };
@@ -266,8 +271,7 @@ export function createSheet(
     const after = times.find((bar) => bar.start > from);
     const target = barIndex > (current?.masterBar.index ?? 0) ? (after ?? before) : (before ?? after);
     if (target) {
-      // The start of the tune is where its opening grace note is, if it has one.
-      sendTo(target, target === cache.masterBars[0] ? -api.midiTickShift : 0);
+      sendTo(target, lowestOffset(target));
     }
   }
 
@@ -283,8 +287,9 @@ export function createSheet(
       return;
     }
     const offset = api.tickPosition - api.tickCache.getMasterBarStart(current.masterBar);
-    const inBar = sought === null && offset >= 0 && offset < current.end - current.start;
-    sendTo(current, inBar ? offset : 0);
+    const lowest = lowestOffset(current);
+    const inBar = sought === null && offset >= lowest && offset < current.end - current.start;
+    sendTo(current, inBar ? offset : lowest);
   }
 
   // The context alphaTab plays through. It is not part of alphaTab's public types, so it may be missing.

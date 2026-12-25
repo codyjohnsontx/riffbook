@@ -304,6 +304,30 @@ test('Restart and the way back to the first bar start at the grace note a tune o
   expect(alphaTabApi.made.tickPosition).toBe(-lead);
 });
 
+test('a pause at the start of a tune that opens with a grace note stays at the grace note', () => {
+  open('5.1{gr} 3.3.4 5.3 7.3 8.3 | 7.3.1');
+  playerIsReady();
+  const lead = alphaTabApi.made.midiTickShift;
+
+  // Where alphaTab says the player is once it has loaded the notes.
+  playerAt(1 - lead, true);
+  changeState(alphaTab.synth.PlayerState.Playing);
+  changeState(alphaTab.synth.PlayerState.Paused);
+  expect([-lead, 1 - lead]).toContain(alphaTabApi.made.tickPosition);
+});
+
+test('a pause right after Restart stays at the grace note a tune opens with', () => {
+  open('5.1{gr} 3.3.4 5.3 7.3 8.3 | 7.3.1');
+  playerIsReady();
+  const lead = alphaTabApi.made.midiTickShift;
+  changeState(alphaTab.synth.PlayerState.Playing);
+  playerAt(BAR + 100);
+
+  sheet.restart();
+  changeState(alphaTab.synth.PlayerState.Paused);
+  expect(alphaTabApi.made.tickPosition).toBe(-lead);
+});
+
 test('the next and previous bars are the ones played next to the current one, and Restart goes to the start', () => {
   open(REPEAT);
   playerIsReady();
