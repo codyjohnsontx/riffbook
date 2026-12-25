@@ -87,6 +87,25 @@ test('a toggle key says whether it is on', () => {
   expect(screen.getByRole('button', { name: 'Notes', pressed: false })).toBeDefined();
 });
 
+test('a key that opens something says whether it is open and what it opens', () => {
+  const { rerender } = render(
+    <LitButton expanded={false} controls="formats" onClick={() => {}}>
+      Export
+    </LitButton>,
+  );
+  const key = screen.getByRole('button', { name: 'Export', expanded: false });
+  expect(key.getAttribute('aria-controls')).toBe('formats');
+  // It is not a toggle, so it does not say it is pressed.
+  expect(key.getAttribute('aria-pressed')).toBeNull();
+
+  rerender(
+    <LitButton expanded={true} controls="formats" onClick={() => {}}>
+      Export
+    </LitButton>,
+  );
+  expect(screen.getByRole('button', { name: 'Export', expanded: true })).toBeDefined();
+});
+
 test('a selector is a named list that shows its choice and reports a new one', () => {
   const onChange = vi.fn();
   const options = [
@@ -165,6 +184,19 @@ test('a soft key is a button, with a fuller name when given', () => {
 
   expect(key.type).toBe('button');
   expect(onClick).toHaveBeenCalledTimes(1);
+});
+
+test('a soft key can point at words that say more about it', () => {
+  render(
+    <>
+      <SoftKey describedBy="about-midi" onClick={() => {}}>
+        MIDI
+      </SoftKey>
+      <p id="about-midi">Sound only.</p>
+    </>,
+  );
+
+  expect(screen.getByRole('button', { name: 'MIDI', description: 'Sound only.' })).toBeDefined();
 });
 
 test('a soft key without onClick sends the form it is in', () => {

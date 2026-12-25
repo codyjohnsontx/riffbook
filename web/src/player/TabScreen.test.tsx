@@ -141,6 +141,7 @@ test('nothing that plays or does nothing is shown', async () => {
 
   const tabScreen = within(screen.getByRole('main'));
   expect(tabScreen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+    'Export',
     'Prev bar',
     'Next bar',
     'Notes',

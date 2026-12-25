@@ -39,7 +39,7 @@ The app calls the API on its own origin. `npm run dev` and `npm run preview` for
 - With the API running, `GET /api/me` answers 404 and the message shows at once.
 - Without it, the proxy answers 502, and the app shows "Waking the server" and retries for 90 seconds first.
 
-`npm test` covers the sign-in screen, the signed-in layout, the library, the shared pieces and the playing screen against a mocked API.
+`npm test` covers the sign-in screen, the signed-in layout, the library, the shared pieces, the playing screen and export against a mocked API.
 
 ### The library
 
@@ -73,14 +73,31 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 15 kB | 6 kB |
-| alphaTab | 1,250 kB | 307 kB |
+| The playing screen (`TabView`), code and styles | 20 kB | 8 kB |
+| alphaTab, with the exporters | 1,307 kB | 321 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
 
 alphaTab's worker and audio worklet are two more files of about 1 kB each that reuse the alphaTab file. The first page load, before any tab opens, is 285 kB of code (89 kB compressed).
 
 To see the screen without an API or a sign-in, run `npm run dev` and open `/player.html`. It opens the self-written test files in `web/src/player/fixtures/` (several tracks, four to eight strings, a 180-bar file, a Guitar Pro file and a damaged file) in the same frame the app uses. Like `/pieces.html`, it is for development and is not part of `npm run build`.
+
+### Export
+
+The Export key in the open tab's header opens a list of formats. Choosing one makes the file in the browser, from the score alphaTab has read, and downloads it. Nothing is sent to the server.
+
+| Format | File | What the file holds |
+| --- | --- | --- |
+| Guitar Pro 7 | `.gp` | The whole tab, for Guitar Pro 7 and later. |
+| alphaTex | `.alphatex` | The whole tab, as text. |
+| MIDI | `.mid` | Sound only, one MIDI track for each track of the tab. Strings, frets and tab marks are lost, and repeats are written out. |
+
+- The menu says what a format loses, so the MIDI entry carries that note.
+- The file is named after the tab's title. What a file name cannot hold is taken out or replaced: slashes, colons, line breaks, a name Windows keeps for a device, and anything past 180 bytes. A title with nothing left becomes `tab`.
+- The key opens and closes the list. Tab moves through the formats, Escape closes the list, and so does a press or a move of the keyboard to anywhere else. At phone width the list takes a line of its own under the tab's name.
+- The formats are the `EXPORT_FORMATS` list in `web/src/player/exporters.ts`. MusicXML is not in it yet: its exporter is a separate change, and adding it is one more entry in that list.
+
+`npm test` exports each test file, reads the result again and compares: notes, strings, frets and note lengths for Guitar Pro 7 and alphaTex, read back by alphaTab, and pitches and times for MIDI, read back by a small MIDI reader in the test.
 
 ## License
 

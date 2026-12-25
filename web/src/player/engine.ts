@@ -1,6 +1,7 @@
-// The only file that runs alphaTab. Nothing on the first page load imports
-// it: the tab screen asks for it when a tab opens, so alphaTab, its music
-// font and the SoundFont are downloaded then and not before.
+// This file and exporters.ts are the only ones that run alphaTab. Nothing on
+// the first page load imports them: the tab screen asks for them when a tab
+// opens, so alphaTab, its music font and the SoundFont are downloaded then and
+// not before.
 //
 // alphaTab draws a "alphaTab.net" credit above the first line of a longer
 // score. Its authors ask that it stays visible, so nothing here hides, covers

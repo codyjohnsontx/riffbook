@@ -7,6 +7,7 @@ import { GlassDisplay } from '../look/GlassDisplay.tsx';
 import { LitButton } from '../look/LitButton.tsx';
 import { Selector } from '../look/Selector.tsx';
 import { readScore } from './engine.ts';
+import { ExportMenu } from './ExportMenu.tsx';
 import { barMoments, trackInfos } from './notes.ts';
 import type { Score } from './notes.ts';
 import { NotesDisplay } from './NotesDisplay.tsx';
@@ -108,6 +109,7 @@ export function TabView({ title, artist, instruments, tunings, file }: TabViewPr
     <header className="tab-head">
       <h2 className="tab-title">{title}</h2>
       {artist && <p>{artist}</p>}
+      {score && <ExportMenu score={score} title={title} />}
     </header>
   );
 
