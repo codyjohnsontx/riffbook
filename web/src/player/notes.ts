@@ -1,9 +1,15 @@
 // What the notes display shows, worked out from a file alphaTab has read.
 // Only alphaTab's types are used here, so this stays out of the first page
 // load and can be tested without drawing anything.
-import type { model } from '@coderline/alphatab';
+import type { midi, model } from '@coderline/alphatab';
 
 export type Score = model.Score;
+
+/**
+ * When alphaTab plays each beat, which it works out with the sounds. In a tune
+ * with swing that is not when the beat is written.
+ */
+export type PlayedTimes = Pick<midi.MidiTickLookup, 'getRelativeBeatPlaybackRange'>;
 
 export type StringInfo = {
   /** 1 is the highest string, as players count them and as tab is written. */
@@ -31,8 +37,10 @@ export type NoteMark = {
 
 /** Everything that starts at one moment of a bar. `notes` is empty for a rest. */
 export type Moment = {
-  /** When it starts, in alphaTab's ticks from the start of the bar. Below 0 for a grace note before the first beat. */
+  /** Where it is written, in alphaTab's ticks from the start of the bar. Below 0 for a grace note before the first beat. */
   start: number;
+  /** When it is played, counted the same way. Later than `start` for the off-beat notes of a tune with swing. */
+  played: number;
   /** How long until the next moment, in alphaTab's ticks. Sets how wide the moment is drawn. */
   length: number;
   notes: NoteMark[];
@@ -64,9 +72,10 @@ export function trackInfos(score: Score): TrackInfo[] {
 /**
  * The notes of one bar of one track, in the order they are played. Notes of
  * every voice that start together share a moment, so a chord is one moment.
- * A bar the file does not have gives no moments.
+ * A bar the file does not have gives no moments. Until `times` is known, each
+ * moment counts as played where it is written.
  */
-export function barMoments(score: Score, trackIndex: number, barIndex: number): Moment[] {
+export function barMoments(score: Score, trackIndex: number, barIndex: number, times?: PlayedTimes | null): Moment[] {
   const track = score.tracks[trackIndex];
   const staff = track && frettedStaff(track);
   const bar = staff?.bars[barIndex];
@@ -77,6 +86,7 @@ export function barMoments(score: Score, trackIndex: number, barIndex: number): 
 
   const stringCount = staff.tuning.length;
   const byStart = new Map<number, NoteMark[]>();
+  const playedAt = new Map<number, number>();
   for (const voice of bar.voices) {
     for (const beat of voice.beats) {
       if (beat.isEmpty) {
@@ -86,6 +96,8 @@ export function barMoments(score: Score, trackIndex: number, barIndex: number): 
       const start = beat.playbackStart;
       const notes = byStart.get(start) ?? [];
       byStart.set(start, notes);
+      const played = times?.getRelativeBeatPlaybackRange(beat)?.startTick ?? start;
+      playedAt.set(start, Math.min(played, playedAt.get(start) ?? played));
       for (const note of beat.notes) {
         // A note that is on no string has no place in the display.
         if (!(note.string >= 1 && note.string <= stringCount)) {
@@ -106,17 +118,18 @@ export function barMoments(score: Score, trackIndex: number, barIndex: number): 
   const end = Math.max(masterBar.calculateDuration(), (starts.at(-1) ?? 0) + 1);
   return starts.map((start, i) => ({
     start,
+    played: playedAt.get(start)!,
     length: (starts[i + 1] ?? end) - start,
     notes: byStart.get(start)!.sort((a, b) => a.string - b.string),
   }));
 }
 
 /**
- * Which moment is sounding `tick` ticks into the bar: the last one that has
- * started. Before the first one starts it is the first, and -1 in a bar with none.
+ * Which moment is sounding when the player is `tick` ticks into the bar: the
+ * last one it has played. Before the first one it is the first, and -1 in a bar with none.
  */
 export function momentAt(moments: Moment[], tick: number) {
-  return Math.max(moments.length > 0 ? 0 : -1, moments.findLastIndex((moment) => moment.start <= tick));
+  return Math.max(moments.length > 0 ? 0 : -1, moments.findLastIndex((moment) => moment.played <= tick));
 }
 
 /** One moment in words, for a screen reader: "string 6 fret 0, string 5 fret 2". */

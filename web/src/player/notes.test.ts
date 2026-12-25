@@ -143,6 +143,7 @@ test('a moment is put into words for a screen reader', () => {
   expect(
     momentInWords({
       start: 0,
+      played: 0,
       length: 480,
       notes: [
         { string: 4, fret: 2, dead: false, tied: false },
@@ -174,6 +175,29 @@ test('before a grace note that leads into a bar, the moment being played is that
   expect(moments[0].start).toBeLessThan(0);
   expect(momentAt(moments, moments[0].start - 10)).toBe(0);
   expect(momentAt(moments, 0)).toBe(1);
+});
+
+test('with swing, a moment is played when alphaTab plays it, which is later than it is written', () => {
+  // Eighth notes with a triplet feel: the second of each pair is played a third of a beat late.
+  const score = readScore(text('\\tf triplet-8th 3.3.8 5.3 7.3 8.3 3.3 5.3 7.3 8.3 |'), 'alphatex');
+  const generator = new alphaTab.midi.MidiFileGenerator(
+    score,
+    new alphaTab.Settings(),
+    new alphaTab.midi.AlphaSynthMidiFileHandler(new alphaTab.midi.MidiFile()),
+  );
+  generator.generate();
+
+  const written = barMoments(score, 0, 0);
+  expect(written.map((moment) => moment.played)).toEqual([0, 480, 960, 1440, 1920, 2400, 2880, 3360]);
+
+  const moments = barMoments(score, 0, 0, generator.tickLookup);
+  expect(moments.map((moment) => moment.played)).toEqual([0, 640, 960, 1600, 1920, 2560, 2880, 3520]);
+  // Each is still drawn where it is written.
+  expect(moments.map((moment) => [moment.start, moment.length])).toEqual(written.map((moment) => [moment.start, moment.length]));
+
+  // At tick 500 the first note still sounds, although the second is written at 480.
+  expect(momentAt(moments, 500)).toBe(0);
+  expect(momentAt(moments, 640)).toBe(1);
 });
 
 test('a bar the file does not have has no moment being played', () => {

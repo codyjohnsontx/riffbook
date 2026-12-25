@@ -8,7 +8,7 @@
 import * as alphaTab from '@coderline/alphatab';
 import musicFontUrl from '@coderline/alphatab/font/Bravura.woff2?url';
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url';
-import type { Score } from './notes.ts';
+import type { PlayedTimes, Score } from './notes.ts';
 
 /** The file could not be read as a tab. */
 export class TabFileError extends Error {
@@ -60,14 +60,22 @@ export type SheetEvents = {
   onError: () => void;
   onSound: (sound: Sound) => void;
   onPlaying: (playing: boolean) => void;
-  /** Where the player is: the bar, counted from 0, and how many of alphaTab's ticks into it. */
-  onPosition: (bar: number, tick: number) => void;
+  /**
+   * Where the player is: the bar, counted from 0, and how many of alphaTab's ticks into it.
+   * `jumped` says it was sent there. Otherwise it got there by playing, so sound came out.
+   */
+  onPosition: (bar: number, tick: number, jumped: boolean) => void;
+  /** When each beat is played, once the player has worked it out. */
+  onTimes: (times: PlayedTimes) => void;
   /** Play was pressed, but the browser gives no sound until the page has been clicked or a key pressed. */
   onHeld: () => void;
 };
 
 /** How long the browser gets to start the sound after Play before the screen says it is held back. */
 export const HELD_AFTER_MS = 600;
+
+/** How long the player gets to start moving after Play before the sounds count as not loaded. */
+export const STALLED_AFTER_MS = 5000;
 
 /** How long positions from before a jump are dropped while the player has not reported the jump. */
 export const JUMP_WAIT_MS = 1000;
@@ -222,10 +230,18 @@ export function createSheet(
   /** The bar the player is at or was last sent to, and which time of playing it. */
   let current: alphaTab.midi.MasterBarTickLookup | null = null;
   let heldTimer: ReturnType<typeof setTimeout> | undefined;
+  let stalledTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function stopWaitingForSound() {
+    clearTimeout(heldTimer);
+    clearTimeout(stalledTimer);
+  }
 
   // With repeats a bar is played more than once, so the bar is looked up by the tick being played.
+  // A tune that opens with a grace note starts a little before tick 0, and that is still its first bar.
   function barAtTick(tick: number) {
-    return api.tickCache?.masterBars.findLast((bar) => bar.start <= tick) ?? null;
+    const bars = api.tickCache?.masterBars;
+    return bars?.findLast((bar) => bar.start <= tick) ?? bars?.[0] ?? null;
   }
 
   function sendTo(bar: alphaTab.midi.MasterBarTickLookup, offset: number) {
@@ -250,7 +266,8 @@ export function createSheet(
     const after = times.find((bar) => bar.start > from);
     const target = barIndex > (current?.masterBar.index ?? 0) ? (after ?? before) : (before ?? after);
     if (target) {
-      sendTo(target, 0);
+      // The start of the tune is where its opening grace note is, if it has one.
+      sendTo(target, target === cache.masterBars[0] ? -api.midiTickShift : 0);
     }
   }
 
@@ -290,13 +307,16 @@ export function createSheet(
   api.player?.midiLoadFailed.on(() => events.onSound({ status: 'failed' }));
   api.playerReady.on(() => {
     events.onSound({ status: 'ready' });
+    if (api.tickCache) {
+      events.onTimes(api.tickCache);
+    }
     if (waitingBar !== null) {
       seekBar(waitingBar);
     }
   });
   api.playerStateChanged.on((change) => {
     if (change.state !== alphaTab.synth.PlayerState.Playing) {
-      clearTimeout(heldTimer);
+      stopWaitingForSound();
       if (!change.stopped) {
         stayInRepeat();
       }
@@ -304,6 +324,9 @@ export function createSheet(
     events.onPlaying(change.state === alphaTab.synth.PlayerState.Playing);
   });
   api.playerPositionChanged.on((position) => {
+    if (!position.isSeek) {
+      clearTimeout(stalledTimer);
+    }
     if (waitingBar !== null) {
       return;
     }
@@ -319,7 +342,7 @@ export function createSheet(
       sought = null;
     }
     current = bar;
-    events.onPosition(bar.masterBar.index, position.currentTick - bar.start);
+    events.onPosition(bar.masterBar.index, position.currentTick - bar.start, position.isSeek);
   });
 
   api.renderScore(score, [trackIndex]);
@@ -338,15 +361,22 @@ export function createSheet(
       // alphaTab counts itself as playing at once. A browser that has not been clicked yet keeps the
       // sound back all the same, and then nothing moves. It gets a moment, then the screen is told.
       const context = audioContext();
-      clearTimeout(heldTimer);
+      stopWaitingForSound();
       if (context && context.state !== 'running') {
         heldTimer = setTimeout(() => {
           if (context.state !== 'running') {
+            stopWaitingForSound();
             api.pause();
             events.onHeld();
           }
         }, HELD_AFTER_MS);
       }
+      // alphaTab fetches the code that makes the sound at the first Play. When that fails it says
+      // nothing and still counts itself as playing, so a player that never moves is taken for it.
+      stalledTimer = setTimeout(() => {
+        api.pause();
+        events.onSound({ status: 'failed' });
+      }, STALLED_AFTER_MS);
     },
     pause() {
       api.pause();
@@ -365,7 +395,7 @@ export function createSheet(
       return masterBars().find((bar) => contains(bar.realBounds, x, y))?.index ?? null;
     },
     destroy() {
-      clearTimeout(heldTimer);
+      stopWaitingForSound();
       api.destroy();
     },
   };

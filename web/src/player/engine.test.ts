@@ -1,6 +1,6 @@
 import * as alphaTab from '@coderline/alphatab';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createSheet, HELD_AFTER_MS, JUMP_WAIT_MS, readScore } from './engine.ts';
+import { createSheet, HELD_AFTER_MS, JUMP_WAIT_MS, readScore, STALLED_AFTER_MS } from './engine.ts';
 import type { Sheet, SheetEvents, SheetLook } from './engine.ts';
 import type { Score } from './notes.ts';
 
@@ -33,6 +33,8 @@ const alphaTabApi = vi.hoisted(() => {
       output: { context: this.context },
     };
     tickCache: alphaTab.midi.MidiTickLookup | null = null;
+    /** How far before tick 0 the tune starts: the length of a grace note it opens with. */
+    midiTickShift = 0;
     isReadyForPlayback = false;
     /** Every tick the player was sent to, in order. */
     sought: number[] = [];
@@ -90,6 +92,7 @@ const events = {
   onSound: vi.fn<SheetEvents['onSound']>(),
   onPlaying: vi.fn<SheetEvents['onPlaying']>(),
   onPosition: vi.fn<SheetEvents['onPosition']>(),
+  onTimes: vi.fn<SheetEvents['onTimes']>(),
   onHeld: vi.fn<SheetEvents['onHeld']>(),
 };
 const onError = events.onError;
@@ -106,13 +109,11 @@ function open(alphaTex: string) {
 
 /** The player has the sounds and the notes to play: alphaTab's own table of which bar is played at which tick. */
 function playerIsReady() {
-  const generator = new alphaTab.midi.MidiFileGenerator(
-    score,
-    new alphaTab.Settings(),
-    new alphaTab.midi.AlphaSynthMidiFileHandler(new alphaTab.midi.MidiFile()),
-  );
+  const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(new alphaTab.midi.MidiFile());
+  const generator = new alphaTab.midi.MidiFileGenerator(score, new alphaTab.Settings(), handler);
   generator.generate();
   alphaTabApi.made.tickCache = generator.tickLookup;
+  alphaTabApi.made.midiTickShift = handler.tickShift;
   alphaTabApi.made.isReadyForPlayback = true;
   alphaTabApi.made.playerReady.trigger();
 }
@@ -184,13 +185,28 @@ test('the tick being played is reported as a bar and how far into it', () => {
   playerIsReady();
 
   playerAt(0);
-  expect(events.onPosition).toHaveBeenLastCalledWith(0, 0);
+  expect(events.onPosition).toHaveBeenLastCalledWith(0, 0, false);
   playerAt(BAR - 1);
-  expect(events.onPosition).toHaveBeenLastCalledWith(0, BAR - 1);
+  expect(events.onPosition).toHaveBeenLastCalledWith(0, BAR - 1, false);
   playerAt(2 * BAR + 960);
-  expect(events.onPosition).toHaveBeenLastCalledWith(2, 960);
+  expect(events.onPosition).toHaveBeenLastCalledWith(2, 960, false);
   playerAt(5 * BAR - 1);
-  expect(events.onPosition).toHaveBeenLastCalledWith(4, BAR - 1);
+  expect(events.onPosition).toHaveBeenLastCalledWith(4, BAR - 1, false);
+});
+
+test('once the player is ready, the screen is given when each beat is played', () => {
+  expect(events.onTimes).not.toHaveBeenCalled();
+  playerIsReady();
+  expect(events.onTimes).toHaveBeenCalledExactlyOnceWith(alphaTabApi.made.tickCache);
+});
+
+test('a position the player was sent to is told apart from one it played to', () => {
+  playerIsReady();
+
+  playerAt(BAR, true);
+  expect(events.onPosition).toHaveBeenLastCalledWith(1, 0, true);
+  playerAt(BAR + 30);
+  expect(events.onPosition).toHaveBeenLastCalledWith(1, 30, false);
 });
 
 test('a position that arrives before the notes are loaded is not reported', () => {
@@ -208,11 +224,11 @@ test('a repeated bar is reported again the second time it is played', () => {
     return events.onPosition.mock.lastCall;
   });
   expect(played).toEqual([
-    [0, 100],
-    [1, 100],
-    [0, 100],
-    [1, 100],
-    [2, 100],
+    [0, 100, false],
+    [1, 100, false],
+    [0, 100, false],
+    [1, 100, false],
+    [2, 100, false],
   ]);
 });
 
@@ -234,7 +250,7 @@ test('a pause in the second time through a repeat stays there, at the start of t
   playerAt(BAR + 960, true);
   expect(events.onPosition).not.toHaveBeenCalled();
   playerAt(3 * BAR + 960, true);
-  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(1, 960);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(1, 960, true);
 });
 
 test('a pause right after a jump stays at the bar that was jumped to', () => {
@@ -252,6 +268,40 @@ test('the end of the tune leaves the player where alphaTab puts it', () => {
   playerAt(5 * BAR - 1);
   changeState(alphaTab.synth.PlayerState.Paused, true);
   expect(alphaTabApi.made.sought).toEqual([]);
+});
+
+test('a tune that opens with a grace note starts in its first bar, and goes back there at the end', () => {
+  open('5.1{gr} 3.3.4 5.3 7.3 8.3 | 7.3.1');
+  playerIsReady();
+  // The grace note takes its time from before the first beat, so the tune starts below tick 0.
+  const lead = alphaTabApi.made.midiTickShift;
+  expect(lead).toBeGreaterThan(0);
+
+  playerAt(-lead);
+  expect(events.onPosition).toHaveBeenLastCalledWith(0, -lead, false);
+  playerAt(2 * BAR - 1);
+  expect(events.onPosition).toHaveBeenLastCalledWith(1, BAR - 1, false);
+  // At the end alphaTab stops and goes back to the start.
+  changeState(alphaTab.synth.PlayerState.Paused, true);
+  playerAt(1 - lead, true);
+  expect(events.onPosition).toHaveBeenLastCalledWith(0, 1 - lead, true);
+});
+
+test('Restart and the way back to the first bar start at the grace note a tune opens with', () => {
+  open('5.1{gr} 3.3.4 5.3 7.3 8.3 | 7.3.1');
+  playerIsReady();
+  const lead = alphaTabApi.made.midiTickShift;
+
+  sheet.seekBar(1);
+  sheet.restart();
+  expect(alphaTabApi.made.tickPosition).toBe(-lead);
+  playerAt(-lead, true);
+  expect(events.onPosition).toHaveBeenLastCalledWith(0, -lead, true);
+
+  sheet.seekBar(1);
+  expect(alphaTabApi.made.tickPosition).toBe(BAR);
+  sheet.seekBar(0);
+  expect(alphaTabApi.made.tickPosition).toBe(-lead);
 });
 
 test('the next and previous bars are the ones played next to the current one, and Restart goes to the start', () => {
@@ -305,7 +355,7 @@ test('a bar chosen before the player is ready is not lost when the notes finish 
   alphaTabApi.made.isReadyForPlayback = true;
   alphaTabApi.made.playerReady.trigger();
   playerAt(2 * BAR, true);
-  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(2, 0);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(2, 0, true);
 });
 
 test('positions from before a jump are dropped until the player reports the jump', () => {
@@ -320,9 +370,9 @@ test('positions from before a jump are dropped until the player reports the jump
   expect(events.onPosition).not.toHaveBeenCalled();
 
   playerAt(3 * BAR, true);
-  expect(events.onPosition).toHaveBeenLastCalledWith(3, 0);
+  expect(events.onPosition).toHaveBeenLastCalledWith(3, 0, true);
   playerAt(3 * BAR + 50);
-  expect(events.onPosition).toHaveBeenLastCalledWith(3, 50);
+  expect(events.onPosition).toHaveBeenLastCalledWith(3, 50, false);
 });
 
 test('of two jumps made one after the other, only the later one is reported', () => {
@@ -333,7 +383,7 @@ test('of two jumps made one after the other, only the later one is reported', ()
   playerAt(BAR, true);
   expect(events.onPosition).not.toHaveBeenCalled();
   playerAt(4 * BAR, true);
-  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(4, 0);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(4, 0, true);
 });
 
 test('a jump the player never reports does not stop positions for long', () => {
@@ -346,7 +396,7 @@ test('a jump the player never reports does not stop positions for long', () => {
 
   vi.advanceTimersByTime(JUMP_WAIT_MS);
   playerAt(300);
-  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(0, 300);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(0, 300, false);
 });
 
 test('when the browser holds the sound back, the player is paused again and the screen is told', () => {
@@ -391,6 +441,54 @@ test('pausing or leaving before the wait is over ends the wait', () => {
   vi.advanceTimersByTime(HELD_AFTER_MS * 2);
   expect(events.onHeld).not.toHaveBeenCalled();
   expect(alphaTabApi.made.destroy).toHaveBeenCalledTimes(1);
+});
+
+test('a player that does not move after Play is paused, and the sounds are reported as failed', () => {
+  vi.useFakeTimers();
+  playerIsReady();
+
+  // alphaTab counts itself as playing although the code that makes the sound never arrived.
+  sheet.play();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  // Being sent to a bar is not moving.
+  sheet.seekBar(2);
+  playerAt(2 * BAR, true);
+  vi.advanceTimersByTime(STALLED_AFTER_MS - 1);
+  expect(alphaTabApi.made.pause).not.toHaveBeenCalled();
+
+  vi.advanceTimersByTime(1);
+  expect(alphaTabApi.made.pause).toHaveBeenCalledTimes(1);
+  expect(events.onSound).toHaveBeenLastCalledWith({ status: 'failed' });
+  expect(events.onHeld).not.toHaveBeenCalled();
+});
+
+test('a player that moves after Play, or is paused first, is left alone', () => {
+  vi.useFakeTimers();
+  playerIsReady();
+
+  sheet.play();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  playerAt(30);
+  vi.advanceTimersByTime(STALLED_AFTER_MS * 2);
+
+  sheet.play();
+  changeState(alphaTab.synth.PlayerState.Paused);
+  vi.advanceTimersByTime(STALLED_AFTER_MS * 2);
+
+  expect(alphaTabApi.made.pause).not.toHaveBeenCalled();
+  expect(events.onSound).toHaveBeenLastCalledWith({ status: 'ready' });
+});
+
+test('a browser that holds the sound back is not also reported as sounds that failed', () => {
+  vi.useFakeTimers();
+  playerIsReady();
+  alphaTabApi.made.context.state = 'suspended';
+
+  sheet.play();
+  vi.advanceTimersByTime(HELD_AFTER_MS + STALLED_AFTER_MS);
+  expect(events.onHeld).toHaveBeenCalledTimes(1);
+  expect(alphaTabApi.made.pause).toHaveBeenCalledTimes(1);
+  expect(events.onSound).toHaveBeenLastCalledWith({ status: 'ready' });
 });
 
 test('playing works when alphaTab gives no audio context to look at', () => {

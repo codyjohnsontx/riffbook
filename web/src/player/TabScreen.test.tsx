@@ -102,7 +102,7 @@ function soundsReady() {
 function playerPlays(bar = 0, tick = 0) {
   act(() => {
     player().onPlaying(true);
-    player().onPosition(bar, tick);
+    player().onPosition(bar, tick, false);
   });
 }
 
@@ -618,7 +618,7 @@ test('while playing, the bar counter, the notes and the mark on the sheet follow
   await waitFor(() => expect(mark().dataset.bar).toBe('1'));
 
   playerPlays(0, 0);
-  act(() => player().onPosition(2, 0));
+  act(() => player().onPosition(2, 0, false));
   expect(screen.getByText('Bar 3 of 8')).toBeDefined();
   expect(notesRead()[2]).toBe('string 5 muted');
   expect(mark().dataset.bar).toBe('3');
@@ -626,7 +626,7 @@ test('while playing, the bar counter, the notes and the mark on the sheet follow
   // When the tune ends alphaTab stops and goes back to the start.
   act(() => {
     player().onPlaying(false);
-    player().onPosition(0, 0);
+    player().onPosition(0, 0, false);
   });
   expect(screen.getByText('Bar 1 of 8')).toBeDefined();
   expect(key('Play')).toBeDefined();
@@ -642,12 +642,59 @@ test('a line in the notes display marks the moment being played', async () => {
   // Bar 1 of the guitar is eight eighth notes, 480 ticks each.
   playerPlays(0, 100);
   expect(column()).toBe('2');
-  act(() => player().onPosition(0, 480));
+  act(() => player().onPosition(0, 480, false));
   expect(column()).toBe('3');
-  act(() => player().onPosition(0, 3700));
+  act(() => player().onPosition(0, 3700, false));
   expect(column()).toBe('9');
 
-  act(() => player().onPosition(1, 0));
+  act(() => player().onPosition(1, 0, false));
+  expect(column()).toBe('2');
+});
+
+test('in a tune with swing the line waits for the note to be played, not for where it is written', async () => {
+  // Eighth notes with a triplet feel: the second of each pair is played at tick 640, not at 480 where it is written.
+  const swing = '\\tf triplet-8th 3.3.8 5.3 7.3 8.3 3.3 5.3 7.3 8.3 |';
+  answers[TAB] = json({ ...porchTab, title: 'Swing Study' });
+  answers[CONTENT] = file(text(swing), 'alphatex');
+  openTab();
+  await screen.findByRole('heading', { name: 'Swing Study' });
+  soundsReady();
+  const column = () => screen.getByRole('region', { name: 'Notes' }).querySelector<HTMLElement>('.notes-now')!.style.gridColumnStart;
+
+  // The player works out when each beat is played, and gives that to the screen once it is ready.
+  const played = [0, 640, 960, 1600, 1920, 2560, 2880, 3520];
+  act(() =>
+    player().onTimes({
+      getRelativeBeatPlaybackRange: (beat) => ({ startTick: played[beat.index], endTick: played[beat.index] + 320 }),
+    }),
+  );
+
+  playerPlays(0, 500);
+  expect(column()).toBe('2');
+  act(() => player().onPosition(0, 640, false));
+  expect(column()).toBe('3');
+});
+
+test('after a pause on a track with no tab, the line is at the note the player stopped on when a track with tab is chosen', async () => {
+  await openPorchSteps();
+  soundsReady();
+  const picker = screen.getByRole('combobox', { name: 'Track' });
+  const column = () => screen.getByRole('region', { name: 'Notes' }).querySelector<HTMLElement>('.notes-now')!.style.gridColumnStart;
+
+  // The keys have no tab, so there is no line to move while they are shown.
+  fireEvent.change(picker, { target: { value: '2' } });
+  playerPlays(0, 0);
+  act(() => player().onPosition(0, 1500, false));
+  act(() => player().onPlaying(false));
+
+  // Bar 1 of the guitar is eight eighth notes, 480 ticks each: tick 1500 is in the fourth.
+  fireEvent.change(picker, { target: { value: '0' } });
+  expect(column()).toBe('5');
+
+  // A bar chosen by hand starts at its first note on any track.
+  fireEvent.change(picker, { target: { value: '2' } });
+  fireEvent.click(key('Next bar'));
+  fireEvent.change(picker, { target: { value: '0' } });
   expect(column()).toBe('2');
 });
 
@@ -709,20 +756,20 @@ test('with auto-scroll off the sheet moves only for a bar chosen by hand', async
   // The stand-in sheet has four bars to a line, so bar 5 is on the second line, out of view.
   playerPlays(0, 0);
   scrollTo.mockClear();
-  act(() => player().onPosition(4, 0));
+  act(() => player().onPosition(4, 0, false));
   expect(scrollTo).toHaveBeenCalledTimes(1);
 
   fireEvent.click(key('Auto-scroll'));
   expect(key('Auto-scroll').getAttribute('aria-pressed')).toBe('false');
   scrollTo.mockClear();
-  act(() => player().onPosition(0, 0));
-  act(() => player().onPosition(4, 0));
+  act(() => player().onPosition(0, 0, false));
+  act(() => player().onPosition(4, 0, false));
   expect(scrollTo).not.toHaveBeenCalled();
 
   // Stopping is not choosing a bar, and neither is going back to the start when the tune ends.
   act(() => player().onPlaying(false));
   expect(scrollTo).not.toHaveBeenCalled();
-  act(() => player().onPosition(0, 0));
+  act(() => player().onPosition(0, 0, false));
   expect(scrollTo).not.toHaveBeenCalled();
 
   fireEvent.click(view.querySelector('.sheet-page')!, { clientX: 50, clientY: 100 });
@@ -825,6 +872,30 @@ test('a browser that holds the sound back is said, until Play is pressed again',
   expect(sheet.play).toHaveBeenCalledTimes(2);
 });
 
+test('a bar chosen while the browser holds the sound back does not count as heard', async () => {
+  answers[LAST_PLAYED] = status(204);
+  await openPorchSteps();
+  soundsReady();
+
+  // The player counts itself as playing for a moment before it finds that no sound comes out.
+  fireEvent.click(key('Play'));
+  act(() => player().onPlaying(true));
+  fireEvent.click(key('Next bar'));
+  act(() => player().onPosition(1, 0, true));
+  act(() => {
+    player().onHeld();
+    player().onPlaying(false);
+  });
+  expect(screen.getByRole('alert').textContent).toBe('The browser is holding the sound back. Press Play again.');
+  expect(posts()).toEqual([]);
+
+  // Pressed again, it plays on from that bar, and that is heard.
+  fireEvent.click(key('Play'));
+  act(() => player().onPlaying(true));
+  act(() => player().onPosition(1, 30, false));
+  expect(posts()).toEqual([LAST_PLAYED]);
+});
+
 test('last played is saved once for each time the tab is opened, when it is first heard', async () => {
   answers['/api/tabs'] = json([porchTab]);
   answers[LAST_PLAYED] = status(204);
@@ -835,12 +906,12 @@ test('last played is saved once for each time the tab is opened, when it is firs
 
   // Looking through the bars is not playing.
   fireEvent.click(key('Next bar'));
-  act(() => player().onPosition(1, 0));
+  act(() => player().onPosition(1, 0, false));
   fireEvent.click(key('Play'));
   act(() => player().onPlaying(true));
   expect(posts()).toEqual([]);
 
-  act(() => player().onPosition(1, 30));
+  act(() => player().onPosition(1, 30, false));
   expect(posts()).toEqual([LAST_PLAYED]);
   const [, sent] = fetchMock.mock.calls.find(([input]) => String(input) === LAST_PLAYED)!;
   expect(new Headers(sent!.headers).get('X-Riffbook')).toBe('1');
@@ -850,7 +921,7 @@ test('last played is saved once for each time the tab is opened, when it is firs
 
   act(() => player().onPlaying(false));
   playerPlays(2, 0);
-  act(() => player().onPosition(3, 0));
+  act(() => player().onPosition(3, 0, false));
   expect(posts()).toEqual([LAST_PLAYED]);
 
   // Closed and opened again, it is saved again.
@@ -872,7 +943,7 @@ test('a failure to save last played shows nothing and does not stop the playing'
 
   playerPlays(0, 0);
   await waitFor(() => expect(posts()).toEqual([LAST_PLAYED]));
-  act(() => player().onPosition(1, 0));
+  act(() => player().onPosition(1, 0, false));
   expect(screen.getByText('Bar 2 of 8')).toBeDefined();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(key('Pause')).toBeDefined();
@@ -888,7 +959,7 @@ test('reports from a sheet that has been put away are dropped', async () => {
   expect(sheet.destroy).toHaveBeenCalledTimes(1);
   act(() => {
     old.onPlaying(true);
-    old.onPosition(3, 0);
+    old.onPosition(3, 0, false);
     old.onHeld();
   });
   expect(screen.getByRole('main').textContent).toBe('No tab open.');
