@@ -176,8 +176,11 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
     transport.current?.restart();
   }
 
-  // The player goes to the first bar of a new loop by itself.
+  // The player goes to the first bar of a new loop by itself, but not when it is given the loop it has.
   function setLoop(next: Loop) {
+    if (played.loop?.from === next.from && played.loop.to === next.to) {
+      transport.current?.restart();
+    }
     setChoosing(null);
     changePractice((was) => ({ ...was, loop: next }));
     showChosen(next.from);

@@ -287,6 +287,22 @@ test('a click with Shift held loops from the chosen bar to the clicked one, in e
   expect(asked().loop).toEqual({ from: 4, to: 5 });
 });
 
+test('a click with Shift held that gives the loop there already is sends the player to its first bar', async () => {
+  await openTab();
+  clickBar(2);
+  clickBar(4, true);
+  // The player goes to the start of a new loop by itself.
+  expect(sheet.restart).not.toHaveBeenCalled();
+  fireEvent.click(key('Next bar'));
+  fireEvent.click(key('Next bar'));
+  expect(barCount()).toBe('Bar 4 of 8');
+
+  clickBar(2, true);
+  expect(loop()).toBe('Loop: bars 2 to 4');
+  expect(barCount()).toBe('Bar 2 of 8');
+  expect(sheet.restart).toHaveBeenCalledTimes(1);
+});
+
 test('with a loop the bar keys, Restart and a click stay inside it', async () => {
   await openTab();
   fireEvent.click(key('Set loop'));

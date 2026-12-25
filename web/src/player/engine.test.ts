@@ -1084,3 +1084,30 @@ test('the report that the notes were loaded again does not end a count-in begun 
   expect(events.onCountIn).toHaveBeenCalledExactlyOnceWith(1);
   expect(alphaTabApi.made.loadMidiForScore).toHaveBeenCalledTimes(1);
 });
+
+test('Restart in a loop replaces a bar that waits for the sounds or for the end of the count-in', () => {
+  const looped = { loop: { from: 1, to: 3 } };
+  sheet.setPractice(practice(looped));
+  sheet.seekBar(3);
+  sheet.restart();
+  playerIsReady();
+  expect(alphaTabApi.made.tickPosition).toBe(BAR);
+
+  countInAt(2, looped);
+  sheet.seekBar(3);
+  sheet.restart();
+  countEnds(2 * BAR);
+  expect(alphaTabApi.made.sought).toEqual([BAR]);
+  expect(alphaTabApi.made.sentWhileCountingIn).toEqual([]);
+});
+
+test('Restart in a loop over a repeat goes to the first time its first bar is played', () => {
+  open(REPEAT);
+  playerIsReady();
+  sheet.setPractice(practice({ loop: { from: 0, to: 1 } }));
+  playerAt(0, true);
+  playerAt(3 * BAR + 100);
+
+  sheet.restart();
+  expect(alphaTabApi.made.tickPosition).toBe(0);
+});
