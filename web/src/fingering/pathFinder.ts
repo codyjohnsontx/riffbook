@@ -30,6 +30,8 @@ const costs = {
   perString: 0.3,
   finger: 0.25,
   barre: 0.5,
+  // High enough that an index finger barre that stops short is only used when nothing else can be held.
+  shortBarre: 100,
   openAwayFromNut: 1,
   handPerFret: 0.02,
 };
@@ -50,18 +52,28 @@ function fingerCost(positions: readonly Position[], lowestFret: number): number 
   }
   // Each fret can have a barre. The barring finger comes from the side of string 1. It would stop any
   // open string it crosses, and no other finger can reach a lower fret underneath it. On the lowest
-  // fret it is the index finger, which has to take every note there.
+  // fret it is the index finger, which takes every note there. When it cannot, it may stop short and
+  // leave the rest to other fingers, as a last resort.
   let fingers = 0;
+  let savedByShortBarre = 0;
   for (const barreFret of new Set(fretted.map(({ fret }) => fret))) {
     const strings = fretted.filter(({ fret }) => fret === barreFret).map(({ string }) => string);
     const from = Math.min(...strings);
-    const ends = (barreFret === lowestFret ? [Math.max(...strings)] : strings).filter(
+    const ends = strings.filter(
       (to) => !positions.some(({ string, fret }) => fret < barreFret && string < to && (fret > 0 || string > from)),
     );
-    const barred = ends.map((to) => strings.filter((string) => string <= to).length);
-    fingers += 1 + strings.length - Math.max(1, ...barred);
+    const barred = Math.max(1, ...ends.map((to) => strings.filter((string) => string <= to).length));
+    fingers += 1 + strings.length - barred;
+    if (barreFret === lowestFret && barred < strings.length) {
+      fingers += barred - 1;
+      savedByShortBarre = barred - 1;
+    }
   }
-  return fingers > maxFingers ? undefined : fingers * costs.finger + costs.barre;
+  if (fingers <= maxFingers) {
+    return fingers * costs.finger + costs.barre;
+  }
+  fingers -= savedByShortBarre;
+  return fingers > maxFingers ? undefined : fingers * costs.finger + costs.barre + costs.shortBarre;
 }
 
 /** The hand placements that can hold these positions. Empty when none can. */
@@ -142,9 +154,14 @@ export function findFingering(beats: readonly Beat[], tuning: Tuning, capo = 0):
       return position.fret <= highestFret && pitchAt(tuning, position, capo) === note ? [position] : [];
     });
 
+  // Voicings that cost the same are settled by the order of the notes, so every beat is searched from
+  // high to low, whatever order it is given in. On the ukulele that settles B7 as the usual 2 3 2 2.
+  const orders = beats.map((beat) => [...beat.keys()].sort((a, b) => beat[b] - beat[a]));
+
   // Music repeats itself, so each different beat is worked out once.
   const known = new Map<string, { inRange: boolean[]; holds: Hold[] }>();
-  const options = beats.map((beat) => {
+  const options = orders.map((order, index) => {
+    const beat = order.map((note) => beats[index][note]);
     const key = beat.join();
     let found = known.get(key);
     if (!found) {
@@ -186,10 +203,14 @@ export function findFingering(beats: readonly Beat[], tuning: Tuning, capo = 0):
   }
 
   let step = 0;
-  return options.map(({ inRange, holds }) => {
-    if (holds.length === 0) return inRange.map(() => undefined);
+  return options.map(({ inRange, holds }, index) => {
+    const fingering: (Position | undefined)[] = inRange.map(() => undefined);
+    if (holds.length === 0) return fingering;
     const { positions } = path[step++];
     let next = 0;
-    return inRange.map((playable) => (playable ? positions[next++] : undefined));
+    orders[index].forEach((note, sorted) => {
+      if (inRange[sorted]) fingering[note] = positions[next++];
+    });
+    return fingering;
   });
 }

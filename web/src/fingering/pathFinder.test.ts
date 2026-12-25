@@ -24,6 +24,12 @@ function line(fingerings: Fingering[]) {
   return fingerings.map(([position]) => (position ? `${position.string}:${position.fret}` : 'marked')).join(' ');
 }
 
+/** The notes in every order. */
+function orders(notes: number[]): number[][] {
+  if (notes.length < 2) return [notes];
+  return notes.flatMap((note, index) => orders(notes.toSpliced(index, 1)).map((rest) => [note, ...rest]));
+}
+
 const melody = (...notes: number[]): Beat[] => notes.map((note) => [note]);
 
 /** Every fingered note sounds its pitch, on the neck, and no string plays two notes at once. */
@@ -59,6 +65,9 @@ describe('chords', () => {
     ['G13 with an index and a little finger barre', [43, 50, 53, 59, 64, 69], '3 5 3 4 5 5'],
     ['F13 with an index and a little finger barre', [41, 48, 51, 57, 62, 67], '1 3 1 2 3 3'],
     ['C6/9 with an index and a ring finger barre', [48, 52, 57, 62, 67], 'x 3 2 2 3 3'],
+    ['an index finger barre that stops short of an open string', [42, 45, 52, 57, 61, 66], '2 0 2 2 2 2'],
+    // 2 5 0 4 2 2 has lower frets, but needs a barre that stops short.
+    ['a shape without a short barre where there is one', [42, 50, 50, 59, 61, 66], '2 5 0 6 0 2'],
   ])('guitar %s', (_, notes, expected) => {
     expect(shape(findFingering([notes], guitar)[0], guitar)).toBe(expected);
   });
@@ -70,6 +79,23 @@ describe('chords', () => {
     ['A minor', [69, 60, 64, 69], '2 0 0 0'],
   ])('ukulele %s', (_, notes, expected) => {
     expect(shape(findFingering([notes], ukulele)[0], ukulele)).toBe(expected);
+  });
+
+  test.each([
+    ['B7', [69, 63, 66, 71], '2 3 2 2'],
+    ['A#7', [68, 62, 65, 70], '1 2 1 1'],
+    ['C', [67, 60, 64, 72], '0 0 0 3'],
+    ['a chord with the same note twice', [69, 60, 65, 69], '2 0 1 0'],
+  ])('ukulele %s has one shape in any order of its notes', (_, notes, expected) => {
+    const beats = orders(notes);
+    const fingerings = beats.map((beat) => findFingering([beat], ukulele)[0]);
+    expect(new Set(fingerings.map((fingering) => shape(fingering, ukulele)))).toEqual(new Set([expected]));
+    expectRightPitches(beats, fingerings, ukulele);
+  });
+
+  test('a chord repeated in another order does not move the hand', () => {
+    const fingerings = findFingering([[63, 66, 69, 71], [71, 69, 66, 63]], ukulele);
+    expect(fingerings.map((fingering) => shape(fingering, ukulele))).toEqual(['2 3 2 2', '2 3 2 2']);
   });
 
   test('positions follow the order of the notes', () => {
