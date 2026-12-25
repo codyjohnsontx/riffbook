@@ -29,7 +29,7 @@ dotnet tool restore
 dotnet ef database update --project api/src/Riffbook.Api
 ```
 
-Or set `MigrateOnStart` to `true`, and the API creates or updates the tables itself before it answers requests. If several copies start at the same time, one applies every pending migration while the others wait. The same update checks the stored [session keys](#session-keys).
+Or set `MigrateOnStart` to `true`, and the API creates or updates the tables itself before it answers requests. If several copies start at the same time, one applies every pending migration while the others wait. The same update can also delete unencrypted keys; see [Session keys](#session-keys).
 
 After changing the model, add a migration with `dotnet ef migrations add <Name> --project api/src/Riffbook.Api --output-dir Data/Migrations`.
 
