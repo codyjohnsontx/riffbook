@@ -84,6 +84,7 @@ function PlayerPage() {
               instruments={example.instruments}
               tunings={example.tunings}
               file={file}
+              tabId={`player-page-${open}`}
             />
           </main>
         </div>

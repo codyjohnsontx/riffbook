@@ -9,6 +9,8 @@ import * as alphaTab from '@coderline/alphatab';
 import musicFontUrl from '@coderline/alphatab/font/Bravura.woff2?url';
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url';
 import type { PlayedTimes, Score } from './notes.ts';
+import { DEFAULT_PRACTICE, loopSpan } from './practice.ts';
+import type { Practice } from './practice.ts';
 
 /** The file could not be read as a tab. */
 export class TabFileError extends Error {
@@ -69,6 +71,10 @@ export type SheetEvents = {
   onTimes: (times: PlayedTimes) => void;
   /** Play was pressed, but the browser gives no sound until the page has been clicked or a key pressed. */
   onHeld: () => void;
+  /** The tab's own tempo where the player is, in beats a minute, each time it changes. The speed chosen is not in it. */
+  onTempo: (bpm: number) => void;
+  /** A beat of the count-in before playing starts, counted from 1, then null once the count is over. */
+  onCountIn: (beat: number | null) => void;
 };
 
 /** How long the browser gets to start the sound after Play before the screen says it is held back. */
@@ -101,10 +107,16 @@ export type Sheet = {
   /**
    * Moves the player to the start of a bar. If it is playing, it plays on from there.
    * A bar that is played more than once is gone to at the nearest time it is played, forward for a later bar and back for an earlier one.
+   * A bar outside the loop is not gone to.
    */
   seekBar(barIndex: number): void;
-  /** Moves the player to the start of the tune. */
+  /** Moves the player to the start of the tune, or of the loop when there is one. */
   restart(): void;
+  /**
+   * Plays the tab the way the practice settings say, from now on. A new loop sends the player to its first bar.
+   * With a loop, the bars outside it cannot be gone to.
+   */
+  setPractice(practice: Practice): void;
   /** Fetches the sounds, and the code that plays them, again after they failed to load. The player stays at its bar. */
   loadSound(): void;
   /**
@@ -236,6 +248,13 @@ export function createSheet(
     clearTimeout(heldTimer);
     clearTimeout(stalledTimer);
   }
+  /** How the screen last asked for the tab to be played, and the loop and the mutes and solos the player has been given. */
+  let practice = DEFAULT_PRACTICE;
+  let loop: { key: string; first: alphaTab.midi.MasterBarTickLookup; end: number } | null = null;
+  let mix = '/';
+  let tempo: number | null = null;
+  /** The count-in before playing is on its way, and how many of its beats were heard. Null while there is none. */
+  let counted: number | null = null;
 
   // With repeats a bar is played more than once, so the bar is looked up by the tick being played.
   // A tune that opens with a grace note starts a little before tick 0, and that is still its first bar.
@@ -266,7 +285,9 @@ export function createSheet(
     }
     waitingBar = null;
     const from = current?.start ?? 0;
-    const times = cache.masterBars.filter((bar) => bar.masterBar.index === barIndex);
+    const times = cache.masterBars.filter(
+      (bar) => bar.masterBar.index === barIndex && (!loop || (bar.start >= loop.first.start && bar.start < loop.end)),
+    );
     const before = times.findLast((bar) => bar.start <= from);
     const after = times.find((bar) => bar.start > from);
     const target = barIndex > (current?.masterBar.index ?? 0) ? (after ?? before) : (before ?? after);
@@ -277,7 +298,71 @@ export function createSheet(
 
   function restart() {
     current = null;
-    seekBar(0);
+    seekBar(practice.loop?.from ?? 0);
+  }
+
+  const loopKey = (range: Practice['loop']) => (range ? `${range.from}-${range.to}` : '');
+
+  // alphaTab plays a range of ticks over and over. Giving it a range also sends the player to its start.
+  function applyLoop() {
+    const cache = api.tickCache;
+    if (!cache || !api.isReadyForPlayback || loopKey(practice.loop) === (loop?.key ?? '')) {
+      return;
+    }
+    const span = practice.loop && loopSpan(cache.masterBars, practice.loop);
+    if (!span) {
+      loop = null;
+      api.isLooping = false;
+      api.playbackRange = null;
+      return;
+    }
+    loop = { key: loopKey(practice.loop), first: span.first, end: span.last.end };
+    current = span.first;
+    sought = { start: span.first.start, until: Date.now() + JUMP_WAIT_MS };
+    const range = new alphaTab.synth.PlaybackRange();
+    range.startTick = span.first.start;
+    range.endTick = span.last.end;
+    api.isLooping = true;
+    api.playbackRange = range;
+  }
+
+  // The player forgets mutes and solos it is given before it is ready, so they wait for it.
+  function applyMix() {
+    const next = `${practice.muted.join()}/${practice.soloed.join()}`;
+    if (!api.isReadyForPlayback || next === mix) {
+      return;
+    }
+    mix = next;
+    const muted = score.tracks.filter((track) => practice.muted.includes(track.index));
+    const soloed = score.tracks.filter((track) => practice.soloed.includes(track.index));
+    api.changeTrackMute(score.tracks, false);
+    api.changeTrackSolo(score.tracks, false);
+    api.changeTrackMute(muted, true);
+    api.changeTrackSolo(soloed, true);
+  }
+
+  function setPractice(next: Practice) {
+    const was = practice;
+    practice = next;
+    // Only what changed is passed on: alphaTab moves the player to set a speed, even the one it has.
+    if (next.speed !== was.speed) {
+      api.playbackSpeed = next.speed / 100;
+    }
+    if (next.metronome !== was.metronome) {
+      api.metronomeVolume = next.metronome ? 1 : 0;
+    }
+    if (next.countIn !== was.countIn) {
+      api.countInVolume = next.countIn ? 1 : 0;
+    }
+    applyMix();
+    applyLoop();
+  }
+
+  function endCountIn() {
+    if (counted !== null) {
+      counted = null;
+      events.onCountIn(null);
+    }
   }
 
   // On a pause alphaTab goes back to the start of the beat, but always to the first time the beat is
@@ -315,6 +400,8 @@ export function createSheet(
     if (api.tickCache) {
       events.onTimes(api.tickCache);
     }
+    applyMix();
+    applyLoop();
     if (waitingBar !== null) {
       seekBar(waitingBar);
     }
@@ -322,15 +409,31 @@ export function createSheet(
   api.playerStateChanged.on((change) => {
     if (change.state !== alphaTab.synth.PlayerState.Playing) {
       stopWaitingForSound();
+      endCountIn();
       if (!change.stopped) {
         stayInRepeat();
       }
     }
     events.onPlaying(change.state === alphaTab.synth.PlayerState.Playing);
   });
+  // The clicks of the metronome are reported as they are heard. Those of the count-in come before the
+  // player moves, and are counted for the screen.
+  api.midiEventsPlayedFilter = [alphaTab.midi.MidiEventType.AlphaTabMetronome];
+  api.midiEventsPlayed.on((played) => {
+    for (const event of played.events) {
+      if (counted !== null && event instanceof alphaTab.midi.AlphaTabMetronomeEvent) {
+        counted += 1;
+        events.onCountIn(event.metronomeNumerator + 1);
+      }
+    }
+  });
   api.playerPositionChanged.on((position) => {
     if (!position.isSeek) {
       clearTimeout(stalledTimer);
+    }
+    // The player stands still during the count-in. Once it moves, or is put where it was after a count, the count is over.
+    if (counted !== null && (!position.isSeek || counted > 0)) {
+      endCountIn();
     }
     if (waitingBar !== null) {
       return;
@@ -348,6 +451,10 @@ export function createSheet(
     }
     current = bar;
     events.onPosition(bar.masterBar.index, position.currentTick - bar.start, position.isSeek);
+    if (position.originalTempo > 0 && position.originalTempo !== tempo) {
+      tempo = position.originalTempo;
+      events.onTempo(tempo);
+    }
   });
 
   api.renderScore(score, [trackIndex]);
@@ -363,6 +470,7 @@ export function createSheet(
         return;
       }
       api.play();
+      counted = practice.countIn ? 0 : null;
       // alphaTab counts itself as playing at once. A browser that has not been clicked yet keeps the
       // sound back all the same, and then nothing moves. It gets a moment, then the screen is told.
       const context = audioContext();
@@ -388,6 +496,7 @@ export function createSheet(
     },
     seekBar,
     restart,
+    setPractice,
     loadSound() {
       events.onSound({ status: 'loading', percent: null });
       // A browser remembers for each audio context that the code for the sound did not load, and does not

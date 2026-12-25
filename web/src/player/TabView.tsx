@@ -13,8 +13,12 @@ import type { Sound } from './engine.ts';
 import { barMoments, momentAt, trackInfos } from './notes.ts';
 import type { PlayedTimes, Score } from './notes.ts';
 import { NotesDisplay } from './NotesDisplay.tsx';
+import { keepInLoop, loopBetween } from './practice.ts';
+import type { Loop } from './practice.ts';
+import { CountIn, PracticeTools } from './PracticeTools.tsx';
 import { SheetDisplay } from './SheetDisplay.tsx';
 import type { Transport } from './SheetDisplay.tsx';
+import { usePractice } from './usePractice.ts';
 import './player.css';
 
 type TabViewProps = {
@@ -24,9 +28,19 @@ type TabViewProps = {
   instruments?: string | null;
   tunings?: string | null;
   file: TabFile;
+  /** The name the device keeps this tab's practice settings under. Without it they last until the tab is closed. */
+  tabId?: string;
   /** Runs once, the first time the tab is heard after it was opened. */
   onPlayed?: () => void;
 };
+
+/**
+ * The practice tools take room from the tab. They start out shown where the screen has enough for both,
+ * and put away on a phone, a tablet or a small laptop, where the Practice key brings them out.
+ */
+function hasRoomForTools() {
+  return typeof matchMedia !== 'function' || matchMedia('(min-width: 1200px) and (min-height: 780px)').matches;
+}
 
 /** Space is left alone where it already does something: it types in a field and presses a key that has the focus. */
 function usesSpace(target: EventTarget | null) {
@@ -67,7 +81,9 @@ function SoundNotice({ sound, held, onLoadAgain }: { sound: Sound; held: boolean
   return null;
 }
 
-function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; head: ReactNode; onPlayed?: () => void }) {
+type PlayerProps = { score: Score; tags: string; head: ReactNode; tabId?: string; onPlayed?: () => void };
+
+function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
   const tracks = useMemo(() => trackInfos(score), [score]);
   const barCount = score.masterBars.length;
   const [trackIndex, setTrackIndex] = useState(0);
@@ -78,6 +94,13 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
   const [playing, setPlaying] = useState(false);
   const [held, setHeld] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
+  const [toolsShown, setToolsShown] = useState(hasRoomForTools);
+  /** The tab's own tempo where the player is. */
+  const [tempo, setTempo] = useState(score.tempo);
+  /** The beat of the count-in being heard, if any. */
+  const [countIn, setCountIn] = useState<number | null>(null);
+  /** Set while the two ends of a loop are being chosen: the first end, once it has been. */
+  const [choosing, setChoosing] = useState<{ first: number | null } | null>(null);
   /** How many times a bar was chosen by hand. */
   const [choices, setChoices] = useState(0);
   const transport = useRef<Transport>(null);
@@ -120,15 +143,56 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
     setChoices((was) => was + 1);
   }
 
+  // What the device kept for this tab arrives a moment after it opens. A loop starts at its first bar.
+  const [practice, changePractice] = usePractice(tabId, tracks.length, barCount, (kept) => {
+    if (kept.loop) {
+      showChosen(kept.loop.from);
+    }
+  });
+  const loop = practice.loop;
+  const firstBar = loop?.from ?? 0;
+  const lastBar = loop?.to ?? barCount - 1;
+
+  // With a loop, the bars outside it are not gone to: the nearest end of the loop is.
   function goToBar(to: number) {
-    const next = Math.min(barCount - 1, Math.max(0, to));
+    const next = keepInLoop(Math.min(barCount - 1, Math.max(0, to)), loop);
     showChosen(next);
     transport.current?.seekBar(next);
   }
 
   function restart() {
-    showChosen(0);
+    showChosen(firstBar);
     transport.current?.restart();
+  }
+
+  // The player goes to the first bar of a new loop by itself.
+  function setLoop(next: Loop) {
+    setChoosing(null);
+    changePractice((was) => ({ ...was, loop: next }));
+    showChosen(next.from);
+  }
+
+  function clearLoop() {
+    setChoosing(null);
+    if (loop) {
+      changePractice((was) => ({ ...was, loop: null }));
+    }
+  }
+
+  // A click on a bar goes to it. With Shift held it loops from the chosen bar to the clicked one, and
+  // after Set loop the next two bars are the ends of the loop, in either order.
+  function pickBar(picked: number, extend: boolean) {
+    if (choosing) {
+      if (choosing.first === null) {
+        setChoosing({ first: picked });
+      } else {
+        setLoop(loopBetween(choosing.first, picked));
+      }
+    } else if (extend) {
+      setLoop(loopBetween(bar, picked));
+    } else {
+      goToBar(picked);
+    }
   }
 
   function playOrPause() {
@@ -188,6 +252,17 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
           <>
             <span className="quiet">{tags}</span>
             <SoundNotice sound={sound} held={held} onLoadAgain={() => transport.current?.loadSound()} />
+            {choosing && (
+              <span className="loop-prompt">
+                <span role="status">
+                  {choosing.first === null
+                    ? 'Loop: choose the first bar'
+                    : `Loop from bar ${choosing.first + 1}: choose the last bar`}
+                </span>
+                {/* The bar keys choose a bar without a click on the sheet. This key takes that bar. */}
+                <SoftKey onClick={() => pickBar(bar, false)}>Use bar {bar + 1}</SoftKey>
+              </span>
+            )}
             {/* Read out when a bar is chosen by hand. While playing it would be read out every bar. */}
             <span className="bar-count" aria-live={playing ? 'off' : 'polite'}>
               Bar {bar + 1} of {barCount}
@@ -210,7 +285,9 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
           bar={bar}
           autoScroll={autoScroll}
           choices={choices}
-          onPickBar={goToBar}
+          onPickBar={pickBar}
+          practice={practice}
+          loop={choosing && choosing.first !== null ? { from: choosing.first, to: choosing.first } : loop}
           events={{
             onSound: setSound,
             onPlaying(now) {
@@ -220,23 +297,26 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
             onPosition: follow,
             onTimes: setTimes,
             onHeld: () => setHeld(true),
+            onTempo: setTempo,
+            onCountIn: setCountIn,
           }}
           hidden={!shown.sheet}
         />
+        {countIn !== null && <CountIn beat={countIn} />}
       </GlassDisplay>
       <div className="player-keys">
         <div className="key-group" role="group" aria-label="Transport">
           <PlayKey playing={playing} disabled={!ready} onClick={playOrPause} />
           <LitButton onClick={restart}>Restart</LitButton>
-          <LitButton disabled={bar === 0} onClick={() => goToBar(bar - 1)}>
+          <LitButton disabled={bar <= firstBar} onClick={() => goToBar(bar - 1)}>
             Prev bar
           </LitButton>
-          <LitButton disabled={bar >= barCount - 1} onClick={() => goToBar(bar + 1)}>
+          <LitButton disabled={bar >= lastBar} onClick={() => goToBar(bar + 1)}>
             Next bar
           </LitButton>
         </div>
-        <LitButton pressed={autoScroll} onClick={() => setAutoScroll(!autoScroll)}>
-          Auto-scroll
+        <LitButton pressed={toolsShown} onClick={() => setToolsShown(!toolsShown)}>
+          Practice
         </LitButton>
         <div className="key-group" role="group" aria-label="Displays">
           <LitButton pressed={shown.notes} onClick={() => toggle('notes')}>
@@ -246,13 +326,26 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
             Sheet
           </LitButton>
         </div>
+        {toolsShown && (
+          <PracticeTools
+            practice={practice}
+            onChange={changePractice}
+            tracks={tracks}
+            tempo={tempo}
+            choosingLoop={choosing !== null}
+            onSetLoop={() => setChoosing(choosing ? null : { first: null })}
+            onClearLoop={clearLoop}
+            autoScroll={autoScroll}
+            onAutoScroll={setAutoScroll}
+          />
+        )}
       </div>
     </>
   );
 }
 
 /** The open tab: its name, the notes and sheet displays and the keys that play it, or a message when the file cannot be read. */
-export function TabView({ title, artist, instruments, tunings, file, onPlayed }: TabViewProps) {
+export function TabView({ title, artist, instruments, tunings, file, tabId, onPlayed }: TabViewProps) {
   const score = useMemo(() => {
     try {
       return readScore(file.bytes, file.format);
@@ -279,5 +372,5 @@ export function TabView({ title, artist, instruments, tunings, file, onPlayed }:
       </>
     );
   }
-  return <Player score={score} tags={tags} head={head} onPlayed={onPlayed} />;
+  return <Player score={score} tags={tags} head={head} tabId={tabId} onPlayed={onPlayed} />;
 }

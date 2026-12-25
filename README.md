@@ -39,7 +39,7 @@ The app calls the API on its own origin. `npm run dev` and `npm run preview` for
 - With the API running, `GET /api/me` answers 404 and the message shows at once.
 - Without it, the proxy answers 502, and the app shows "Waking the server" and retries for 90 seconds first.
 
-`npm test` covers the sign-in screen, the signed-in layout, the library, the shared pieces and the playing screen against a mocked API.
+`npm test` covers the sign-in screen, the signed-in layout, the library, the shared pieces and the playing screen with its practice tools against a mocked API.
 
 ### The library
 
@@ -68,15 +68,22 @@ A file with more than one track gets a track selector. A track the file has no t
 **The transport** is the row of keys under the window. alphaTab's synthesizer plays every track of the file with the Sonivox SoundFont.
 
 - The round key plays and pauses. So does Space, unless the focus is in a field or on a key, where Space types or presses that key as usual.
-- Restart goes back to the first bar. Prev bar and Next bar step through the bars, and a click on a bar of the sheet goes to it. While playing, the tab plays on from the new bar.
+- Restart goes back to the first bar. Prev bar and Next bar step through the bars, and a click on a bar of the sheet goes to it. While playing, the tab plays on from the new bar. With a loop set, all of these stay inside the loop.
 - The window's title line counts the bars ("Bar 3 of 16"). While playing, the notes display, the mark on the sheet and the counter follow the player. A lit line shows the beat: alphaTab's own cursor in the sheet, and a line before the notes of the moment in the notes display.
-- Auto-scroll keeps the bar being played in view in the sheet. Switched off, the sheet stays where it was scrolled to until a bar is chosen by hand.
+- Auto-scroll, a key among the practice tools, keeps the bar being played in view in the sheet. Switched off, the sheet stays where it was scrolled to until a bar is chosen by hand.
 - The sounds are fetched when the tab opens. Until they have arrived the play key is off and the title line says "Loading sounds". If they do not arrive it says so, with a key that fetches them again. The bars can be looked through either way.
 - A browser gives no sound until the page has been clicked or a key pressed. If Play is asked for and the sound does not start, the player is paused again and the title line says "The browser is holding the sound back. Press Play again."
 - alphaTab fetches the code that makes the sound at the first Play. If the player has not moved five seconds after Play, that fetch is taken to have failed: the player is paused and the title line says the sounds did not load, with the key that fetches them again.
 - The first time a tab is heard after it was opened, the app sends `POST /api/tabs/{id}/last-played`, and the tab's row in the library says "Played today". It is sent once for each time the tab is opened. If it fails, nothing is shown.
 
-Speed, loop, metronome, count-in, mute and solo are not here yet.
+**The practice tools** are under the transport. The Practice key puts them away and brings them back. They start out shown on a screen at least 1200 pixels wide and 780 high, and put away on a smaller one, where they would leave the tab little room. The code is in `web/src/player/`: `practice.ts` (the settings), `practiceStore.ts` (keeping them on the device), `PracticeTools.tsx` (the keys) and `engine.ts` (alphaTab).
+
+- **Speed.** The knob goes from 25 to 150 percent in steps of 5. The -10% and +10% keys move it by ten, and 100% puts it back. The small window beside them shows the tempo that is heard, in beats a minute: the tab's own tempo where the player is, at the speed chosen, so it follows a change of tempo in the tab. The pitch is the same at every speed. A speed changed while playing leaves the player where it is.
+- **Loop.** Press Set loop, then click two bars of the sheet, in either order: those bars and the ones between are played over and over. A click with Shift held does the same from the chosen bar to the clicked one. Without a mouse, press Set loop, go to a bar with the bar keys and press "Use bar 3" in the window's title line, then do the same for the other end. The loop is drawn in the sheet and its bars are shown beside the keys. A new loop sends the player to its first bar, playing or not. Clear ends the loop, and the tab plays on past it.
+- A repeat inside a loop is played with its repeats. A loop that starts or ends part way into a repeat uses the time through that keeps to the loop's own bars, so it never plays a bar outside them.
+- **Metronome** clicks on every beat. **Count-in** clicks one bar before playing starts, each time Play is pressed, and shows the beat numbers in large digits over the tab. It does not count again each time a loop comes round.
+- **Mute and Solo** for each track. While any track is soloed, only the soloed tracks are heard. A muted track is silent even when it is soloed. The metronome is heard either way. Tracks that the file puts on the same MIDI channel are muted and soloed together.
+- The speed, the loop, the metronome, the count-in, the mutes and the solos are kept for each tab on the device, in IndexedDB (the database `riffbook-practice`), and are there when the tab is opened again. They are not sent to the API. A kept setting that no longer fits the tab (a loop that reaches past the last bar, a mute of a track the tab no longer has) goes back to how a tab starts out, and the rest are used. Where the browser gives no storage, the tools still work and the settings last until the tab is closed. Deleting a tab does not yet remove what was kept for it.
 
 alphaTab draws a "alphaTab.net" credit above the first line of a score of more than ten bars. Its authors ask that it stays visible, so do not hide, cover or crop it (https://alphatab.net/docs/attribution).
 
@@ -84,14 +91,14 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 22 kB | 8 kB |
+| The playing screen (`TabView`), code and styles | 34 kB | 12 kB |
 | alphaTab | 1,250 kB | 307 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
 
 alphaTab's worker and audio worklet are two more files of about 1 kB each that reuse the alphaTab file. The first page load, before any tab opens, is 285 kB of code (89 kB compressed).
 
-To see and hear the screen without an API or a sign-in, run `npm run dev` and open `/player.html`. It opens the self-written test files in `web/src/player/fixtures/` (several tracks, four to eight strings, a 180-bar file, a Guitar Pro file and a damaged file) in the same frame the app uses. At phone width it shows the tab alone, as the app does; add `#0` to `#4` to the address to pick the file there. Like `/pieces.html`, it is for development and is not part of `npm run build`.
+To see and hear the screen without an API or a sign-in, run `npm run dev` and open `/player.html`. It opens the self-written test files in `web/src/player/fixtures/` (several tracks, four to eight strings, a 180-bar file, a Guitar Pro file and a damaged file) in the same frame the app uses. At phone width it shows the tab alone, as the app does; add `#0` to `#4` to the address to pick the file there. Each test file keeps its practice settings like a tab of its own. Like `/pieces.html`, it is for development and is not part of `npm run build`.
 
 ## License
 

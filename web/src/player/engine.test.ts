@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createSheet, HELD_AFTER_MS, JUMP_WAIT_MS, readScore, STALLED_AFTER_MS } from './engine.ts';
 import type { Sheet, SheetEvents, SheetLook } from './engine.ts';
 import type { Score } from './notes.ts';
+import { DEFAULT_PRACTICE } from './practice.ts';
 
 // AlphaTabApi only runs in a browser. This stand-in has the events and calls
 // the engine uses, and sends errors the way alphaTab 1.9.0 does: api.error
@@ -24,7 +25,17 @@ const alphaTabApi = vi.hoisted(() => {
     soundFontLoad = emitter<{ loaded: number; total: number }>();
     playerReady = emitter();
     playerStateChanged = emitter<{ state: number; stopped: boolean }>();
-    playerPositionChanged = emitter<{ currentTick: number; isSeek: boolean }>();
+    playerPositionChanged = emitter<{ currentTick: number; isSeek: boolean; originalTempo?: number }>();
+    midiEventsPlayed = emitter<{ events: unknown[] }>();
+    midiEventsPlayedFilter: number[] = [];
+    /** Every speed and every range of ticks the player was given, in order. A range also sends alphaTab's player to its start. */
+    speeds: number[] = [];
+    ranges: ({ startTick: number; endTick: number } | null)[] = [];
+    metronomeVolume = 0;
+    countInVolume = 0;
+    isLooping = false;
+    changeTrackMute = vi.fn<(tracks: { index: number }[], mute: boolean) => void>();
+    changeTrackSolo = vi.fn<(tracks: { index: number }[], solo: boolean) => void>();
     /** The audio context alphaTab plays through. Chrome makes it suspended until the page has been clicked. */
     context = { state: 'running' };
     player = {
@@ -61,6 +72,12 @@ const alphaTabApi = vi.hoisted(() => {
     }
     set tickPosition(tick: number) {
       this.sought.push(tick);
+    }
+    set playbackSpeed(speed: number) {
+      this.speeds.push(speed);
+    }
+    set playbackRange(range: { startTick: number; endTick: number } | null) {
+      this.ranges.push(range && { startTick: range.startTick, endTick: range.endTick });
     }
     renderScore() {}
     /** alphaTab makes a new player, with a new audio context, only when the player's mode has changed. */
@@ -108,6 +125,8 @@ const events = {
   onPosition: vi.fn<SheetEvents['onPosition']>(),
   onTimes: vi.fn<SheetEvents['onTimes']>(),
   onHeld: vi.fn<SheetEvents['onHeld']>(),
+  onTempo: vi.fn<SheetEvents['onTempo']>(),
+  onCountIn: vi.fn<SheetEvents['onCountIn']>(),
 };
 const onError = events.onError;
 let score: Score;
@@ -132,8 +151,8 @@ function playerIsReady() {
   alphaTabApi.made.playerReady.trigger();
 }
 
-const playerAt = (currentTick: number, isSeek = false) =>
-  alphaTabApi.made.playerPositionChanged.trigger({ currentTick, isSeek });
+const playerAt = (currentTick: number, isSeek = false, originalTempo?: number) =>
+  alphaTabApi.made.playerPositionChanged.trigger({ currentTick, isSeek, originalTempo });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -594,4 +613,288 @@ test('bars of rest drawn one by one each have their own place', () => {
   layOut();
   const places = [0, 1, 2, 3, 4].map((bar) => sheet.barRect(bar)!.x);
   expect(new Set(places).size).toBe(5);
+});
+
+// ---- Practice: speed, loop, metronome, count-in, mute and solo.
+
+const practice = (changes: Partial<typeof DEFAULT_PRACTICE>) => ({ ...DEFAULT_PRACTICE, ...changes });
+
+test('the speed is given to the player as a share of the tempo, and only when it changes', () => {
+  playerIsReady();
+
+  sheet.setPractice(practice({ speed: 50 }));
+  sheet.setPractice(practice({ speed: 50, metronome: true }));
+  sheet.setPractice(practice({ speed: 125, metronome: true }));
+  // alphaTab moves the player each time it is given a speed, so the one it has is not given again.
+  expect(alphaTabApi.made.speeds).toEqual([0.5, 1.25]);
+});
+
+test('the metronome and the count-in are switched on and off in the player', () => {
+  sheet.setPractice(practice({ metronome: true }));
+  expect([alphaTabApi.made.metronomeVolume, alphaTabApi.made.countInVolume]).toEqual([1, 0]);
+
+  sheet.setPractice(practice({ metronome: true, countIn: true }));
+  expect([alphaTabApi.made.metronomeVolume, alphaTabApi.made.countInVolume]).toEqual([1, 1]);
+
+  sheet.setPractice(practice({}));
+  expect([alphaTabApi.made.metronomeVolume, alphaTabApi.made.countInVolume]).toEqual([0, 0]);
+});
+
+test('a loop is given to the player as the ticks of its bars, to be played over and over', () => {
+  playerIsReady();
+
+  sheet.setPractice(practice({ loop: { from: 1, to: 2 } }));
+  expect(alphaTabApi.made.ranges).toEqual([{ startTick: BAR, endTick: 3 * BAR }]);
+  expect(alphaTabApi.made.isLooping).toBe(true);
+
+  // Another setting changes: the loop is not given again, which would send the player back to its start.
+  sheet.setPractice(practice({ loop: { from: 1, to: 2 }, speed: 80 }));
+  expect(alphaTabApi.made.ranges).toHaveLength(1);
+
+  sheet.setPractice(practice({ speed: 80 }));
+  expect(alphaTabApi.made.ranges).toEqual([{ startTick: BAR, endTick: 3 * BAR }, null]);
+  expect(alphaTabApi.made.isLooping).toBe(false);
+});
+
+test('a loop set before the player is ready is given to it once it is', () => {
+  sheet.setPractice(practice({ loop: { from: 3, to: 4 } }));
+  expect(alphaTabApi.made.ranges).toEqual([]);
+
+  playerIsReady();
+  expect(alphaTabApi.made.ranges).toEqual([{ startTick: 3 * BAR, endTick: 5 * BAR }]);
+  // alphaTab's player goes to the start of the loop by itself, and reports it.
+  playerAt(3 * BAR, true);
+  expect(events.onPosition).toHaveBeenCalledExactlyOnceWith(3, 0);
+
+  // The sounds are fetched again after a failure: the loop is still the player's, and is not given again.
+  alphaTabApi.made.playerReady.trigger();
+  expect(alphaTabApi.made.ranges).toHaveLength(1);
+});
+
+test('a repeat inside a loop is played with its repeats', () => {
+  open(REPEAT);
+  playerIsReady();
+
+  // Bars 1 and 2 are played twice, then bar 3. A loop of both plays all four times through.
+  sheet.setPractice(practice({ loop: { from: 0, to: 1 } }));
+  expect(alphaTabApi.made.ranges.at(-1)).toEqual({ startTick: 0, endTick: 4 * BAR });
+
+  // A loop of bars 2 and 3 starts the second time bar 2 is played, so it never goes back to bar 1.
+  sheet.setPractice(practice({ loop: { from: 1, to: 2 } }));
+  expect(alphaTabApi.made.ranges.at(-1)).toEqual({ startTick: 3 * BAR, endTick: 5 * BAR });
+});
+
+test('a loop changed while playing plays on from the first bar of the new loop', () => {
+  playerIsReady();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  sheet.setPractice(practice({ loop: { from: 0, to: 1 } }));
+  playerAt(0, true);
+  playerAt(BAR + 100);
+  events.onPosition.mockClear();
+
+  sheet.setPractice(practice({ loop: { from: 3, to: 4 } }));
+  expect(alphaTabApi.made.ranges.at(-1)).toEqual({ startTick: 3 * BAR, endTick: 5 * BAR });
+  // Still on its way from the old loop when the new one was set.
+  playerAt(BAR + 200);
+  expect(events.onPosition).not.toHaveBeenCalled();
+
+  playerAt(3 * BAR, true);
+  playerAt(3 * BAR + 50);
+  expect(events.onPosition.mock.calls).toEqual([
+    [3, 0],
+    [3, 50],
+  ]);
+});
+
+test('at the end of a loop the player is reported back at its first bar', () => {
+  playerIsReady();
+  sheet.setPractice(practice({ loop: { from: 1, to: 2 } }));
+  playerAt(BAR, true);
+  playerAt(3 * BAR - 10);
+  expect(events.onPosition).toHaveBeenLastCalledWith(2, BAR - 10);
+
+  // alphaTab jumps back by itself.
+  playerAt(BAR, true);
+  expect(events.onPosition).toHaveBeenLastCalledWith(1, 0);
+});
+
+test('a speed changed while playing leaves the player where it is', () => {
+  playerIsReady();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  playerAt(2 * BAR + 100);
+
+  sheet.setPractice(practice({ speed: 60 }));
+  expect(alphaTabApi.made.speeds).toEqual([0.6]);
+  expect(alphaTabApi.made.sought).toEqual([]);
+  // alphaTab reports the same place again, as a jump.
+  playerAt(2 * BAR + 100, true);
+  expect(events.onPosition).toHaveBeenLastCalledWith(2, 100);
+});
+
+test('with a loop, Restart goes to its first bar and bars outside it are not gone to', () => {
+  playerIsReady();
+  sheet.setPractice(practice({ loop: { from: 1, to: 3 } }));
+
+  sheet.seekBar(2);
+  expect(alphaTabApi.made.sought).toEqual([2 * BAR]);
+  sheet.seekBar(0);
+  sheet.seekBar(4);
+  expect(alphaTabApi.made.sought).toEqual([2 * BAR]);
+
+  sheet.restart();
+  expect(alphaTabApi.made.sought).toEqual([2 * BAR, BAR]);
+});
+
+test('in a loop over a repeat, a bar is gone to at a time it is played inside the loop', () => {
+  open(REPEAT);
+  playerIsReady();
+  // Bars 2 and 3: the second time bar 2 is played, then bar 3.
+  sheet.setPractice(practice({ loop: { from: 1, to: 2 } }));
+
+  sheet.seekBar(2);
+  sheet.seekBar(1);
+  expect(alphaTabApi.made.sought).toEqual([4 * BAR, 3 * BAR]);
+  sheet.restart();
+  expect(alphaTabApi.made.tickPosition).toBe(3 * BAR);
+});
+
+/** Which tracks are muted or soloed after everything the player was told. */
+function switchedOn(calls: [{ index: number }[], boolean][]) {
+  const on = new Set<number>();
+  for (const [tracks, yes] of calls) {
+    for (const track of tracks) {
+      if (yes) {
+        on.add(track.index);
+      } else {
+        on.delete(track.index);
+      }
+    }
+  }
+  return [...on].sort();
+}
+const mutedNow = () => switchedOn(alphaTabApi.made.changeTrackMute.mock.calls);
+const soloedNow = () => switchedOn(alphaTabApi.made.changeTrackSolo.mock.calls);
+
+const THREE_TRACKS = '\\track "One" 3.3.1 | 3.3.1 \\track "Two" 5.3.1 | 5.3.1 \\track "Three" 7.3.1 | 7.3.1';
+
+test('tracks are muted and soloed together, and changed one at a time', () => {
+  open(THREE_TRACKS);
+  playerIsReady();
+
+  sheet.setPractice(practice({ muted: [1], soloed: [0, 2] }));
+  expect(mutedNow()).toEqual([1]);
+  expect(soloedNow()).toEqual([0, 2]);
+
+  // A track can be both: alphaTab keeps a muted track silent whether it is soloed or not.
+  sheet.setPractice(practice({ muted: [1, 2], soloed: [0, 2] }));
+  expect(mutedNow()).toEqual([1, 2]);
+  expect(soloedNow()).toEqual([0, 2]);
+
+  sheet.setPractice(practice({ muted: [2], soloed: [] }));
+  expect(mutedNow()).toEqual([2]);
+  expect(soloedNow()).toEqual([]);
+});
+
+test('mutes and solos set before the player is ready are given to it once it is', () => {
+  open(THREE_TRACKS);
+  sheet.setPractice(practice({ muted: [0], soloed: [2] }));
+  // The player would forget them.
+  expect(alphaTabApi.made.changeTrackMute).not.toHaveBeenCalled();
+  expect(alphaTabApi.made.changeTrackSolo).not.toHaveBeenCalled();
+
+  playerIsReady();
+  expect(mutedNow()).toEqual([0]);
+  expect(soloedNow()).toEqual([2]);
+});
+
+test('a setting that leaves the mutes and solos as they are tells the player nothing about them', () => {
+  open(THREE_TRACKS);
+  playerIsReady();
+  sheet.setPractice(practice({ muted: [1] }));
+  const told = alphaTabApi.made.changeTrackMute.mock.calls.length;
+
+  sheet.setPractice(practice({ muted: [1], speed: 70 }));
+  expect(alphaTabApi.made.changeTrackMute).toHaveBeenCalledTimes(told);
+});
+
+test("the tab's tempo where the player is gets reported each time it changes", () => {
+  playerIsReady();
+
+  playerAt(0, true, 96);
+  playerAt(100, false, 96);
+  expect(events.onTempo).toHaveBeenCalledExactlyOnceWith(96);
+
+  // A change of tempo in the tab.
+  playerAt(2 * BAR, false, 132);
+  expect(events.onTempo).toHaveBeenLastCalledWith(132);
+  // Back in the slower part, by a jump.
+  playerAt(0, true, 96);
+  expect(events.onTempo).toHaveBeenLastCalledWith(96);
+  expect(events.onTempo).toHaveBeenCalledTimes(3);
+});
+
+const click = (beat: number) => new alphaTab.midi.AlphaTabMetronomeEvent(0, beat * 960, beat, 960, 500);
+const clicksHeard = (...beats: number[]) => alphaTabApi.made.midiEventsPlayed.trigger({ events: beats.map(click) });
+
+test('the beats of the count-in are reported as they are heard, until the player moves', () => {
+  playerIsReady();
+  sheet.setPractice(practice({ countIn: true }));
+  expect(alphaTabApi.made.midiEventsPlayedFilter).toEqual([alphaTab.midi.MidiEventType.AlphaTabMetronome]);
+
+  sheet.play();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  clicksHeard(0);
+  clicksHeard(1);
+  clicksHeard(2, 3);
+  expect(events.onCountIn.mock.calls).toEqual([[1], [2], [3], [4]]);
+
+  // The count is over: alphaTab puts the player where it was and plays.
+  playerAt(0, true);
+  expect(events.onCountIn).toHaveBeenLastCalledWith(null);
+  expect(events.onCountIn).toHaveBeenCalledTimes(5);
+});
+
+test('clicks of the metronome while playing are not counted', () => {
+  playerIsReady();
+  sheet.setPractice(practice({ countIn: true, metronome: true }));
+  sheet.play();
+  clicksHeard(0);
+  playerAt(10);
+  events.onCountIn.mockClear();
+
+  clicksHeard(1);
+  clicksHeard(2);
+  expect(events.onCountIn).not.toHaveBeenCalled();
+});
+
+test('without a count-in the clicks of the metronome are not counted', () => {
+  playerIsReady();
+  sheet.setPractice(practice({ metronome: true }));
+  sheet.play();
+  clicksHeard(0);
+  expect(events.onCountIn).not.toHaveBeenCalled();
+});
+
+test('a jump reported late, after Play, does not end a count-in that has not begun', () => {
+  playerIsReady();
+  sheet.setPractice(practice({ countIn: true }));
+  sheet.seekBar(2);
+  sheet.play();
+  // The jump made just before Play is reported now.
+  playerAt(2 * BAR, true);
+  clicksHeard(0);
+  expect(events.onCountIn.mock.calls).toEqual([[1]]);
+});
+
+test('a pause during the count-in ends it', () => {
+  playerIsReady();
+  sheet.setPractice(practice({ countIn: true }));
+  sheet.play();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  clicksHeard(0);
+
+  changeState(alphaTab.synth.PlayerState.Paused);
+  expect(events.onCountIn).toHaveBeenLastCalledWith(null);
+  clicksHeard(1);
+  expect(events.onCountIn).toHaveBeenCalledTimes(2);
 });

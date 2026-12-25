@@ -48,6 +48,11 @@
   --bar-mark-edge: inset 0 0 0 1px rgba(255, 233, 184, 0.5);
   /* The line that marks where the player is in the notes display. */
   --now-glow: 0 0 8px var(--lamp);
+  /* The bars of a loop in the sheet, and the count-in over the tab. */
+  --loop-mark: rgba(124, 200, 245, 0.09);
+  --loop-edge: #7cc8f5;
+  --count-in-veil: rgba(5, 6, 7, 0.6);
+  --count-in-glow: 0 0 24px rgba(255, 233, 184, 0.7);
 
   /*
    * One colour for each string, counted from the highest. Fret numbers take the
@@ -101,8 +106,11 @@
   /* Sheet lettering: fret numbers on the tab staff, then every other word and number. */
   --type-sheet-fret: 15px;
   --type-sheet: 14px;
+  /* The beat numbers of the count-in. */
+  --type-count-in: clamp(96px, 24vmin, 200px);
   --track-legend: 0.1em;
   --line-legend: 1.5;
+  --line-tight: 1.2;
 
   /* Measures. */
   --cabinet-margin: 16px;
@@ -112,6 +120,7 @@
   --screw-inset: 8px;
   --gap: 16px;
   --gap-small: 10px;
+  --gap-wide: 28px;
   --glass-radius: 5px;
   --glass-pad-side: 18px;
   --glass-pad: 14px var(--glass-pad-side);
@@ -146,6 +155,9 @@
   --note-pad: 10px;
   --note-gap: 0.3em;
   --now-line: 2px;
+  --loop-line: 2px;
+  /* The greatest height of the practice tools beside the library, so the tab keeps some of the screen. */
+  --tools-tall: 35dvh;
   /* The least height of the playing window on a phone. */
   --window-tall: 460px;
   --focus-width: 3px;

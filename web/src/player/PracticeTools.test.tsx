@@ -1,0 +1,540 @@
+import * as alphaTab from '@coderline/alphatab';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { IDBFactory } from 'fake-indexeddb';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { TabFile } from '../app/api.ts';
+import type { Sheet, SheetEvents } from './engine.ts';
+import porchSteps from './fixtures/porch-steps.alphatex?raw';
+import { DEFAULT_PRACTICE } from './practice.ts';
+import type { Practice } from './practice.ts';
+import { loadPractice, savePractice } from './practiceStore.ts';
+import { TabView } from './TabView.tsx';
+
+alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
+
+// alphaTab cannot draw or play in the test environment, so the sheet is a
+// stand-in that records what it was asked for. Reading the file is alphaTab's own.
+const sheet = {
+  showTrack: vi.fn<Sheet['showTrack']>(),
+  // Every bar is 100 wide and 80 high, four to a line.
+  barRect: vi.fn<Sheet['barRect']>((bar) => ({ x: (bar % 4) * 100, y: Math.floor(bar / 4) * 80, width: 100, height: 80 })),
+  barAt: vi.fn<Sheet['barAt']>((x, y) => Math.floor(y / 80) * 4 + Math.floor(x / 100)),
+  play: vi.fn<Sheet['play']>(),
+  pause: vi.fn<Sheet['pause']>(),
+  seekBar: vi.fn<Sheet['seekBar']>(),
+  restart: vi.fn<Sheet['restart']>(),
+  setPractice: vi.fn<Sheet['setPractice']>(),
+  loadSound: vi.fn<Sheet['loadSound']>(),
+  destroy: vi.fn<Sheet['destroy']>(),
+};
+const createSheet = vi.hoisted(() => vi.fn());
+vi.mock('./engine.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./engine.ts')>()),
+  createSheet,
+}));
+
+// Porch Steps: three tracks (Guitar, Bass, Keys), eight bars, 96 beats a minute.
+const file: TabFile = { bytes: new TextEncoder().encode(porchSteps), format: 'alphatex' };
+
+/** Opens a tab on the playing screen, with the sheet drawn. Each `tabId` has its own practice settings. */
+async function openTab(tabId?: string) {
+  const opened = render(<TabView title="Porch Steps" file={file} tabId={tabId} />);
+  await waitFor(() => expect(document.querySelector('.sheet-mark')).not.toBeNull());
+  return opened;
+}
+
+const key = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+const lit = (name: string) => key(name).getAttribute('aria-pressed') === 'true';
+const speed = () => (screen.getByRole('slider', { name: 'Speed %' }) as HTMLInputElement).value;
+const tempo = () => screen.getByText(/BPM/).closest('p')!.textContent;
+const loop = () => screen.getByRole('group', { name: 'Loop' }).querySelector('[aria-live] .unseen')!.textContent;
+const barCount = () => document.querySelector('.bar-count')!.textContent;
+/** The bar at a place of the stand-in sheet, counted from 1: four to a line. */
+function clickBar(bar: number, shiftKey = false) {
+  const page = document.querySelector('.sheet-page')!;
+  fireEvent.click(page, { clientX: ((bar - 1) % 4) * 100 + 50, clientY: Math.floor((bar - 1) / 4) * 80 + 40, shiftKey });
+}
+
+/** What the screen gave the sheet to report to, and how it last asked for the tab to be played. */
+const player = () => createSheet.mock.calls.at(-1)![4] as SheetEvents;
+const asked = () => sheet.setPractice.mock.lastCall![0];
+
+beforeEach(() => {
+  createSheet.mockImplementation((...args: unknown[]) => {
+    queueMicrotask((args[4] as SheetEvents).onDrawn);
+    return sheet;
+  });
+  Element.prototype.scrollTo = vi.fn();
+  // The test environment has no IndexedDB of its own. Each test gets an empty one.
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  // A screen with room for the tools, so they start out shown.
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('min-width'), media: query }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+test('a tab starts at full speed, with no loop, no clicks and every track heard', async () => {
+  await openTab('tab-a');
+
+  expect(speed()).toBe('100');
+  expect(tempo()).toBe('96 BPMpitch kept');
+  expect(loop()).toBe('No loop');
+  expect(key('Clear').disabled).toBe(true);
+  for (const name of ['Set loop', 'Metronome', 'Count-in', 'Mute Guitar', 'Solo Guitar', 'Mute Bass', 'Solo Bass', 'Mute Keys', 'Solo Keys']) {
+    expect(lit(name)).toBe(false);
+  }
+  expect(lit('Auto-scroll')).toBe(true);
+  expect(asked()).toEqual(DEFAULT_PRACTICE);
+});
+
+test('the speed keys and the knob set the speed, and the tempo heard is shown', async () => {
+  await openTab();
+
+  fireEvent.click(key('-10%'));
+  fireEvent.click(key('-10%'));
+  expect(speed()).toBe('80');
+  expect(tempo()).toBe('77 BPMpitch kept');
+  expect(asked().speed).toBe(80);
+
+  fireEvent.change(screen.getByRole('slider', { name: 'Speed %' }), { target: { value: '135' } });
+  expect(tempo()).toBe('130 BPMpitch kept');
+  fireEvent.click(key('+10%'));
+  fireEvent.click(key('+10%'));
+  // The fastest the player goes.
+  expect(speed()).toBe('150');
+  expect(key('+10%').disabled).toBe(true);
+  expect(asked().speed).toBe(150);
+
+  fireEvent.click(key('100%'));
+  expect(speed()).toBe('100');
+  expect(key('100%').disabled).toBe(true);
+
+  fireEvent.change(screen.getByRole('slider', { name: 'Speed %' }), { target: { value: '30' } });
+  fireEvent.click(key('-10%'));
+  expect(speed()).toBe('25');
+  expect(key('-10%').disabled).toBe(true);
+  expect(tempo()).toBe('24 BPMpitch kept');
+});
+
+test('two presses of a speed key before the screen is drawn again both count', async () => {
+  await openTab();
+
+  act(() => {
+    key('-10%').click();
+    key('-10%').click();
+  });
+  expect(speed()).toBe('80');
+});
+
+test('a change of tempo in the tab changes the tempo shown, at the speed chosen', async () => {
+  await openTab();
+  fireEvent.click(key('-10%'));
+  expect(tempo()).toBe('86 BPMpitch kept');
+
+  // The player reaches a faster part of the tab.
+  act(() => player().onTempo(132));
+  expect(tempo()).toBe('119 BPMpitch kept');
+  fireEvent.click(key('100%'));
+  expect(tempo()).toBe('132 BPMpitch kept');
+
+  act(() => player().onTempo(96));
+  expect(tempo()).toBe('96 BPMpitch kept');
+});
+
+test('Set loop, then two bars of the sheet, loops them, and Clear ends the loop', async () => {
+  await openTab();
+
+  fireEvent.click(key('Set loop'));
+  expect(lit('Set loop')).toBe(true);
+  expect(screen.getByText('Loop: choose the first bar')).toBeDefined();
+  clickBar(3);
+  expect(screen.getByText('Loop from bar 3: choose the last bar')).toBeDefined();
+  // Choosing the ends does not move the player.
+  expect(sheet.seekBar).not.toHaveBeenCalled();
+  expect(barCount()).toBe('Bar 1 of 8');
+  expect(asked().loop).toBeNull();
+
+  clickBar(6);
+  expect(loop()).toBe('Loop: bars 3 to 6');
+  expect(asked().loop).toEqual({ from: 2, to: 5 });
+  expect(lit('Set loop')).toBe(false);
+  expect(screen.queryByText(/choose the/)).toBeNull();
+  // The screen shows the first bar of the loop. The player goes there by itself.
+  expect(barCount()).toBe('Bar 3 of 8');
+
+  fireEvent.click(key('Clear'));
+  expect(loop()).toBe('No loop');
+  expect(asked().loop).toBeNull();
+  expect(key('Clear').disabled).toBe(true);
+  expect(barCount()).toBe('Bar 3 of 8');
+});
+
+test('a loop set backwards is the same loop', async () => {
+  await openTab();
+
+  fireEvent.click(key('Set loop'));
+  clickBar(6);
+  clickBar(2);
+  expect(loop()).toBe('Loop: bars 2 to 6');
+  expect(asked().loop).toEqual({ from: 1, to: 5 });
+  expect(barCount()).toBe('Bar 2 of 8');
+});
+
+test('the same bar chosen twice loops that one bar', async () => {
+  await openTab();
+
+  fireEvent.click(key('Set loop'));
+  clickBar(4);
+  clickBar(4);
+  expect(loop()).toBe('Loop: bar 4');
+  expect(asked().loop).toEqual({ from: 3, to: 3 });
+});
+
+test('the ends of a loop can be chosen with the bar keys, without a click on the sheet', async () => {
+  await openTab();
+
+  fireEvent.click(key('Set loop'));
+  fireEvent.click(key('Next bar'));
+  fireEvent.click(key('Use bar 2'));
+  expect(screen.getByText('Loop from bar 2: choose the last bar')).toBeDefined();
+  fireEvent.click(key('Next bar'));
+  fireEvent.click(key('Next bar'));
+  fireEvent.click(key('Use bar 4'));
+
+  expect(loop()).toBe('Loop: bars 2 to 4');
+  expect(asked().loop).toEqual({ from: 1, to: 3 });
+});
+
+test('Set loop pressed again, or Clear, gives up choosing and keeps the loop there was', async () => {
+  await openTab();
+  fireEvent.click(key('Set loop'));
+  clickBar(2);
+  clickBar(3);
+
+  fireEvent.click(key('Set loop'));
+  clickBar(7);
+  fireEvent.click(key('Set loop'));
+  expect(lit('Set loop')).toBe(false);
+  expect(screen.queryByText(/choose the/)).toBeNull();
+  expect(loop()).toBe('Loop: bars 2 to 3');
+
+  // With nothing chosen yet, Clear gives up choosing and ends the loop as well.
+  fireEvent.click(key('Set loop'));
+  fireEvent.click(key('Clear'));
+  expect(lit('Set loop')).toBe(false);
+  expect(loop()).toBe('No loop');
+});
+
+test('a click with Shift held loops from the chosen bar to the clicked one, in either direction', async () => {
+  await openTab();
+
+  clickBar(5);
+  expect(barCount()).toBe('Bar 5 of 8');
+  clickBar(7, true);
+  expect(loop()).toBe('Loop: bars 5 to 7');
+  expect(barCount()).toBe('Bar 5 of 8');
+
+  clickBar(6);
+  clickBar(5, true);
+  expect(loop()).toBe('Loop: bars 5 to 6');
+  expect(asked().loop).toEqual({ from: 4, to: 5 });
+});
+
+test('with a loop the bar keys, Restart and a click stay inside it', async () => {
+  await openTab();
+  fireEvent.click(key('Set loop'));
+  clickBar(3);
+  clickBar(5);
+  expect(barCount()).toBe('Bar 3 of 8');
+  expect(key('Prev bar').disabled).toBe(true);
+
+  fireEvent.click(key('Next bar'));
+  fireEvent.click(key('Next bar'));
+  expect(barCount()).toBe('Bar 5 of 8');
+  expect(key('Next bar').disabled).toBe(true);
+  expect(sheet.seekBar).toHaveBeenLastCalledWith(4);
+
+  // A bar after the loop gives its last bar, and one before it its first.
+  clickBar(8);
+  expect(barCount()).toBe('Bar 5 of 8');
+  clickBar(1);
+  expect(barCount()).toBe('Bar 3 of 8');
+  expect(sheet.seekBar).toHaveBeenLastCalledWith(2);
+
+  fireEvent.click(key('Next bar'));
+  fireEvent.click(key('Restart'));
+  expect(barCount()).toBe('Bar 3 of 8');
+  expect(sheet.restart).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(key('Clear'));
+  expect(key('Prev bar').disabled).toBe(false);
+  clickBar(8);
+  expect(barCount()).toBe('Bar 8 of 8');
+});
+
+test('a loop set while playing is followed as the player reports it', async () => {
+  await openTab();
+  act(() => {
+    player().onSound({ status: 'ready' });
+    player().onPlaying(true);
+    player().onPosition(6, 100);
+  });
+  expect(barCount()).toBe('Bar 7 of 8');
+
+  fireEvent.click(key('Set loop'));
+  clickBar(2);
+  clickBar(3);
+  expect(barCount()).toBe('Bar 2 of 8');
+  // The player is not paused or sent anywhere by the screen: the loop itself moves it.
+  expect(sheet.pause).not.toHaveBeenCalled();
+  expect(sheet.seekBar).not.toHaveBeenCalled();
+
+  act(() => player().onPosition(2, 0));
+  expect(barCount()).toBe('Bar 3 of 8');
+  act(() => player().onPosition(1, 0));
+  expect(barCount()).toBe('Bar 2 of 8');
+});
+
+test('the bars of a loop are drawn in the sheet, one band for each line it is on', async () => {
+  await openTab();
+  const bands = () =>
+    [...document.querySelectorAll<HTMLElement>('.sheet-loop')].map((band) => [band.className, band.style.left, band.style.top, band.style.width]);
+  expect(bands()).toEqual([]);
+
+  fireEvent.click(key('Set loop'));
+  clickBar(3);
+  // The first end shows while the second is chosen.
+  expect(bands()).toEqual([['sheet-loop starts ends', '200px', '0px', '100px']]);
+
+  clickBar(6);
+  // The stand-in sheet has four bars to a line: bars 3 and 4 on the first, 5 and 6 on the second.
+  expect(bands()).toEqual([
+    ['sheet-loop starts', '200px', '0px', '200px'],
+    ['sheet-loop ends', '0px', '80px', '200px'],
+  ]);
+
+  fireEvent.click(key('Clear'));
+  expect(bands()).toEqual([]);
+});
+
+test('Metronome and Count-in each switch their own click', async () => {
+  await openTab();
+
+  fireEvent.click(key('Metronome'));
+  expect(lit('Metronome')).toBe(true);
+  expect(asked()).toEqual({ ...DEFAULT_PRACTICE, metronome: true });
+
+  fireEvent.click(key('Count-in'));
+  expect(lit('Count-in')).toBe(true);
+  expect(asked()).toEqual({ ...DEFAULT_PRACTICE, metronome: true, countIn: true });
+
+  fireEvent.click(key('Metronome'));
+  expect(lit('Metronome')).toBe(false);
+  expect(asked()).toEqual({ ...DEFAULT_PRACTICE, countIn: true });
+});
+
+test('the beats of the count-in show in large digits over the tab, and go when playing starts', async () => {
+  await openTab();
+  expect(screen.queryByRole('timer')).toBeNull();
+
+  act(() => player().onCountIn(1));
+  expect(screen.getByRole('timer', { name: 'Count-in' }).textContent).toBe('1');
+  expect(screen.getByRole('timer').closest('.player-window')).not.toBeNull();
+  act(() => player().onCountIn(2));
+  act(() => player().onCountIn(3));
+  expect(screen.getByRole('timer').textContent).toBe('3');
+
+  act(() => player().onCountIn(null));
+  expect(screen.queryByRole('timer')).toBeNull();
+});
+
+test('each track has its own Mute and Solo, and a track can be both', async () => {
+  await openTab();
+  const tracks = within(screen.getByRole('list', { name: 'Tracks' })).getAllByRole('listitem');
+  expect(tracks.map((track) => track.querySelector('.practice-track')!.textContent)).toEqual(['Guitar', 'Bass', 'Keys']);
+
+  fireEvent.click(key('Mute Bass'));
+  fireEvent.click(key('Solo Guitar'));
+  fireEvent.click(key('Solo Keys'));
+  expect(asked()).toEqual({ ...DEFAULT_PRACTICE, muted: [1], soloed: [0, 2] });
+  expect(['Mute Bass', 'Solo Guitar', 'Solo Keys'].map(lit)).toEqual([true, true, true]);
+  expect(['Mute Guitar', 'Solo Bass', 'Mute Keys'].map(lit)).toEqual([false, false, false]);
+
+  fireEvent.click(key('Mute Keys'));
+  expect(asked()).toEqual({ ...DEFAULT_PRACTICE, muted: [1, 2], soloed: [0, 2] });
+  expect([lit('Mute Keys'), lit('Solo Keys')]).toEqual([true, true]);
+
+  fireEvent.click(key('Solo Guitar'));
+  fireEvent.click(key('Mute Bass'));
+  expect(asked()).toEqual({ ...DEFAULT_PRACTICE, muted: [2], soloed: [2] });
+});
+
+test('Auto-scroll is switched among the tools and is the same when they are put away and brought back', async () => {
+  await openTab();
+
+  fireEvent.click(key('Auto-scroll'));
+  expect(lit('Auto-scroll')).toBe(false);
+  fireEvent.click(key('Practice'));
+  expect(screen.queryByRole('group', { name: 'Practice tools' })).toBeNull();
+  fireEvent.click(key('Practice'));
+  expect(lit('Auto-scroll')).toBe(false);
+});
+
+test('on a screen without room for them the tools start out put away, and the Practice key brings them out', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query }));
+  await openTab();
+
+  expect(lit('Practice')).toBe(false);
+  expect(screen.queryByRole('group', { name: 'Practice tools' })).toBeNull();
+  expect(screen.queryByRole('slider')).toBeNull();
+
+  fireEvent.click(key('Practice'));
+  expect(lit('Practice')).toBe(true);
+  expect(speed()).toBe('100');
+  expect(key('Set loop')).toBeDefined();
+});
+
+test('settings put away with the tools still play the tab the same way', async () => {
+  await openTab();
+  fireEvent.click(key('-10%'));
+  fireEvent.click(key('Mute Bass'));
+
+  fireEvent.click(key('Practice'));
+  expect(asked()).toEqual({ ...DEFAULT_PRACTICE, speed: 90, muted: [1] });
+  fireEvent.click(key('Practice'));
+  expect(speed()).toBe('90');
+  expect(lit('Mute Bass')).toBe(true);
+});
+
+const changed: Practice = { speed: 70, loop: { from: 2, to: 4 }, metronome: true, countIn: true, muted: [1], soloed: [0] };
+
+/** Changes every setting by hand, to what `changed` says. */
+function changeEverything() {
+  for (let presses = 0; presses < 3; presses += 1) {
+    fireEvent.click(key('-10%'));
+  }
+  fireEvent.click(key('Set loop'));
+  clickBar(3);
+  clickBar(5);
+  fireEvent.click(key('Metronome'));
+  fireEvent.click(key('Count-in'));
+  fireEvent.click(key('Mute Bass'));
+  fireEvent.click(key('Solo Guitar'));
+}
+
+test('the settings of a tab are kept on the device and are there when it is opened again', async () => {
+  const first = await openTab('tab-a');
+  changeEverything();
+  expect(asked()).toEqual(changed);
+  first.unmount();
+
+  await openTab('tab-a');
+  await waitFor(() => expect(speed()).toBe('70'));
+  expect(tempo()).toBe('67 BPMpitch kept');
+  expect(loop()).toBe('Loop: bars 3 to 5');
+  expect(['Metronome', 'Count-in', 'Mute Bass', 'Solo Guitar'].map(lit)).toEqual([true, true, true, true]);
+  expect(['Mute Guitar', 'Solo Bass', 'Mute Keys', 'Solo Keys'].map(lit)).toEqual([false, false, false, false]);
+  // The player is told, and the screen is at the first bar of the loop.
+  expect(asked()).toEqual(changed);
+  expect(barCount()).toBe('Bar 3 of 8');
+  expect(key('Prev bar').disabled).toBe(true);
+});
+
+test('switching to another tab and back gives each tab its own settings', async () => {
+  const first = await openTab('tab-a');
+  changeEverything();
+  first.unmount();
+
+  // Another tab starts as any tab does, whatever the first one was left at.
+  const second = await openTab('tab-b');
+  await act(async () => {
+    await loadPractice('tab-b');
+  });
+  expect(speed()).toBe('100');
+  expect(loop()).toBe('No loop');
+  expect(asked()).toEqual(DEFAULT_PRACTICE);
+  fireEvent.click(key('+10%'));
+  fireEvent.click(key('Solo Keys'));
+  second.unmount();
+
+  const again = await openTab('tab-a');
+  await waitFor(() => expect(asked()).toEqual(changed));
+  again.unmount();
+
+  await openTab('tab-b');
+  await waitFor(() => expect(asked()).toEqual({ ...DEFAULT_PRACTICE, speed: 110, soloed: [2] }));
+  expect(speed()).toBe('110');
+  expect(lit('Solo Keys')).toBe(true);
+});
+
+test('kept settings that no longer fit the tab go back to how a tab starts, and the rest are used', async () => {
+  // Kept when the tab had more bars and more tracks than the eight bars and three tracks it has now.
+  await savePractice('tab-a', { ...changed, loop: { from: 6, to: 11 }, muted: [1, 5], soloed: [3] });
+  await openTab('tab-a');
+
+  await waitFor(() => expect(speed()).toBe('70'));
+  expect(loop()).toBe('No loop');
+  expect(barCount()).toBe('Bar 1 of 8');
+  expect(asked()).toEqual({ ...changed, loop: null, muted: [1], soloed: [] });
+  expect(lit('Mute Bass')).toBe(true);
+});
+
+test('something on the device that is not a setting at all is not used', async () => {
+  await savePractice('tab-a', 'fast' as unknown as Practice);
+  await openTab('tab-a');
+  await act(async () => {
+    await loadPractice('tab-a');
+  });
+
+  expect(asked()).toEqual(DEFAULT_PRACTICE);
+  expect(speed()).toBe('100');
+});
+
+test('a setting changed before the kept ones arrive is not undone by them', async () => {
+  await savePractice('tab-a', changed);
+  render(<TabView title="Porch Steps" file={file} tabId="tab-a" />);
+  // Straight away, before the device has answered.
+  fireEvent.click(key('+10%'));
+  await act(async () => {
+    await loadPractice('tab-a');
+  });
+
+  expect(speed()).toBe('110');
+  expect(loop()).toBe('No loop');
+  expect(await loadPractice('tab-a')).toEqual({ ...DEFAULT_PRACTICE, speed: 110 });
+});
+
+test('the tools work when the device gives no storage, and the settings last until the tab is closed', async () => {
+  vi.stubGlobal('indexedDB', undefined);
+  const first = await openTab('tab-a');
+  changeEverything();
+
+  expect(asked()).toEqual(changed);
+  expect(speed()).toBe('70');
+  expect(loop()).toBe('Loop: bars 3 to 5');
+  act(() => {
+    player().onSound({ status: 'ready' });
+  });
+  fireEvent.click(key('Play'));
+  expect(sheet.play).toHaveBeenCalledTimes(1);
+  first.unmount();
+
+  await openTab('tab-a');
+  await act(async () => {
+    await loadPractice('tab-a');
+  });
+  expect(asked()).toEqual(DEFAULT_PRACTICE);
+});
+
+test('a tab without a name on the device keeps nothing', async () => {
+  const first = await openTab();
+  fireEvent.click(key('-10%'));
+  first.unmount();
+
+  await openTab();
+  expect(speed()).toBe('100');
+  expect(await indexedDB.databases()).toEqual([]);
+});
