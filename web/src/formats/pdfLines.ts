@@ -73,9 +73,12 @@ export function layOutPages(pages: PdfPage[], maxLength: number): PdfText | null
       report(`Left out: ${slanted} characters on page ${number} that do not run from left to right.`);
     }
 
-    const { parts, hasColumns } = splitColumns(toRows(glyphs));
+    const { parts, hasColumns, isUnclear } = splitColumns(toRows(glyphs));
     if (hasColumns) {
       report(`Page ${number} looks like it has two columns. The left one was read first.`);
+    }
+    if (isUnclear) {
+      report(`Page ${number} may have two tabs side by side. They were read as one, so notes may be in the wrong place.`);
     }
     if (parts.length === 0) {
       add('');
@@ -116,12 +119,12 @@ function toRows(glyphs: PdfGlyph[]): Row[] {
 }
 
 /** Splits a page with two tabs side by side into parts, in reading order. */
-function splitColumns(rows: Row[]): { parts: Row[][]; hasColumns: boolean } {
+function splitColumns(rows: Row[]): { parts: Row[][]; hasColumns: boolean; isUnclear: boolean } {
   const ownStarts = rows.map(secondStringStart);
-  const starts = ownStarts.filter((x) => x !== null);
-  const middle =
-    starts.length < minColumnRows ? interleavedStart(rows) : starts.sort((a, b) => a - b)[starts.length >> 1];
-  if (middle === null) return { parts: rows.length ? [rows] : [], hasColumns: false };
+  const starts = ownStarts.filter((x) => x !== null).sort((a, b) => a - b);
+  const { middle, isUnclear } =
+    starts.length < minColumnRows ? unevenStart(rows) : { middle: starts[starts.length >> 1], isUnclear: false };
+  if (middle === null) return { parts: rows.length ? [rows] : [], hasColumns: false, isUnclear };
 
   const parts: Row[][] = [];
   let left: Row[] = [];
@@ -134,63 +137,117 @@ function splitColumns(rows: Row[]): { parts: Row[][]; hasColumns: boolean } {
     across = [];
   };
   for (const [i, row] of rows.entries()) {
-    const visible = row.filter(isVisible);
-    const cut = (ownStarts[i] ?? middle) - visible[0].size / 2;
-    const before = visible.filter(({ x }) => x < cut);
-    const after = visible.filter(({ x }) => x >= cut);
-    const last = before.at(-1);
-    if (last && last.x + last.width > cut - (after.length ? last.size / 2 : 0)) {
+    const sides = cutRow(row, ownStarts[i] ?? middle);
+    if (!sides) {
       // A heading or a wide tab that runs across both columns.
       if (left.length > 0 || right.length > 0) closeBand();
       across.push(row);
       continue;
     }
     if (across.length > 0) closeBand();
-    if (before.length) left.push(row.filter(({ x }) => x < cut));
-    if (after.length) right.push(row.filter(({ x }) => x >= cut));
+    if (sides.before.length) left.push(sides.before);
+    if (sides.after.length) right.push(sides.after);
   }
   closeBand();
-  return { parts, hasColumns: true };
+  return { parts, hasColumns: true, isUnclear: false };
+}
+
+/** The parts of a row before and after the start of the right column, or null when it runs across both. */
+function cutRow(row: Row, middle: number): { before: Row; after: Row } | null {
+  const visible = row.filter(isVisible);
+  const cut = middle - visible[0].size / 2;
+  const last = visible.findLast(({ x }) => x < cut);
+  const hasAfter = visible[visible.length - 1].x >= cut;
+  if (last && last.x + last.width > cut - (hasAfter ? last.size / 2 : 0)) return null;
+  return {
+    before: last ? row.filter(({ x }) => x < cut) : [],
+    after: hasAfter ? row.filter(({ x }) => x >= cut) : [],
+  };
 }
 
 /**
- * Where the right one of two tabs starts that stand side by side at different heights, or null. Their strings are
- * in rows of their own, with a string of one tab between two of the other.
+ * Where the right one of two tabs starts that stand side by side at different heights, or null. Rows with a string of
+ * both also look like one tab with a wide gap, so each tab needs a string that stands alone. When only one of them has
+ * such a string, it is unclear whether there are two.
  */
-function interleavedStart(rows: Row[]): number | null {
-  const strings = rows
-    .map((row) => row.filter(isVisible))
-    // Leaves out headings such as "---- Chorus ----".
-    .filter(
-      (row) =>
-        looksLikeString(row) &&
-        row.slice(row.findIndex(isStringSign)).every((glyph) => isStringSign(glyph) || isMark(glyph)),
-    )
-    .map((row) => ({ start: row[0].x, end: row[row.length - 1].x + row[row.length - 1].width, size: row[0].size }));
-  for (const { start: middle } of [...strings].sort((a, b) => a.start - b.start)) {
-    const sides = strings.map(({ start, end, size }) =>
-      start >= middle ? 'right' : end <= middle - size / 2 ? 'left' : 'across',
-    );
-    const isInterleaved = sides.some(
-      (side, i) => i > 1 && side === sides[i - 2] && side !== sides[i - 1] && !sides.slice(i - 2, i).includes('across'),
-    );
-    const count = (wanted: string) => sides.filter((side) => side === wanted).length;
-    if (isInterleaved && count('left') >= minColumnRows && count('right') >= minColumnRows) return middle;
+function unevenStart(rows: Row[]): { middle: number | null; isUnclear: boolean } {
+  const starts = rows.flatMap((row) => {
+    const visible = row.filter(isVisible);
+    return visible
+      .filter(
+        (glyph, i) => (i === 0 || gapBetween(visible[i - 1], glyph) >= gutter) && startsLikeString(visible.slice(i)),
+      )
+      .map(({ x, size }) => ({ x, size }));
+  });
+  let isUnclear = false;
+  let tried = -Infinity;
+  for (const { x: middle, size } of starts.sort((a, b) => a.x - b.x)) {
+    // Strings of one tab can start a little apart.
+    if (middle - tried < size / 2) continue;
+    tried = middle;
+    const sides = rows.map((row) => cutRow(row, middle));
+    const before = sides.map((side) => side?.before.filter(isVisible) ?? []);
+    const after = sides.map((side) => side?.after.filter(isVisible) ?? []);
+    const rightTabs = findTabs(after, middle);
+    if (rightTabs.length === 0) continue;
+    for (const left of findTabs(before)) {
+      for (const right of rightTabs) {
+        if (left[0] > right[right.length - 1] || right[0] > left[left.length - 1]) continue;
+        const leftAlone = left.some((i) => !looksLikeString(after[i]));
+        const rightAlone = right.some((i) => !looksLikeString(before[i]));
+        if (leftAlone && rightAlone) return { middle, isUnclear: false };
+        if (leftAlone || rightAlone) isUnclear = true;
+      }
+    }
   }
-  return null;
+  return { middle: null, isUnclear };
+}
+
+/**
+ * The tabs in one column, each as the indexes of its strings. All strings of a tab start at about the same place and are
+ * about as long, unlike a "|-3-|" above them.
+ */
+function findTabs(column: Row[], start?: number): number[][] {
+  const indexes = new Map(column.map((row, i) => [row, i]));
+  return toBlocks(column.filter((row) => row.length > 0))
+    .map((block) => {
+      const edge = start ?? block.map(([{ x }]) => x).sort((a, b) => a - b)[block.length >> 1];
+      const widths = block.map((row) => row[row.length - 1].x - row[0].x);
+      const widest = widths.reduce((most, width) => Math.max(most, width), 0);
+      return block
+        .filter(
+          (row, i) =>
+            startsLikeString(row) && Math.abs(row[0].x - edge) <= row[0].size && widths[i] >= widest / 2,
+        )
+        .map((row) => indexes.get(row)!);
+    })
+    .filter((strings) => strings.length >= minColumnRows);
+}
+
+/** Leaves out rows such as "PM----|" and "---- Chorus ----". */
+function startsLikeString(row: Row): boolean {
+  const text = row.filter(isVisible).map((glyph) => glyph.text).join('');
+  return (
+    looksLikeString(row) &&
+    /^(?:[A-G][#♯b♭]?)?(?:[\d:.)]{0,2}\|[-|‐-―−\dhpbrx/\\~()<>:*]{2}|[-|‐-―−\dhpbrx/\\~()<>:*]+$)/i.test(text)
+  );
 }
 
 /** Where a second named string starts in a row that has two of them side by side, or null. */
 function secondStringStart(row: Row): number | null {
   const visible = row.filter(isVisible);
   let start = 0;
+  let isNumbered = true;
   for (let i = 1; i <= visible.length; i++) {
     const previous = visible[i - 1];
     if (i < visible.length && visible[i].x - previous.x - previous.width < gutter * previous.size) continue;
     const part = visible.slice(start, i).map(({ text }) => text).join('');
-    // A digit is only a name in front of a bar line or colon, otherwise it is a fret after a wide gap.
+    // A digit is only a name in front of a bar line or colon, and next to a string that is numbered too. Otherwise it
+    // is a fret after a wide gap.
     if (!/^(?:[A-Ga-g][#♯b♭]?\d?|[1-8](?=[|:]))[|:]?[-|‐-―−].*[-|‐-―−]/.test(part)) return null;
+    if (!isNumbered && /^\d/.test(part)) return null;
     if (start > 0) return visible[start].x;
+    isNumbered = /^\d/.test(part);
     start = i;
   }
   return null;
@@ -199,20 +256,34 @@ function secondStringStart(row: Row): number | null {
 /** Groups neighbouring string lines. Any other row is a block of its own, and an empty one is an empty line. */
 function toBlocks(rows: Row[]): Row[][] {
   const isString = rows.map(looksLikeString);
-  /** The distance to the row above when both are string lines. */
-  const gaps = rows.map((row, i) => (i > 0 && isString[i] && isString[i - 1] ? row[0].y - rows[i - 1][0].y : null));
+  const isBelowString = rows.map((_, i) => i > 0 && isString[i] && isString[i - 1]);
+  /** The distance to the string line above in the same tab. */
+  const gaps = rows.map((row, i) =>
+    isBelowString[i] && !startsBesideTab(rows, i) ? row[0].y - rows[i - 1][0].y : null,
+  );
   const blocks: Row[][] = [];
   rows.forEach((row, i) => {
     const gap = gaps[i];
-    if (gap === null) {
-      blocks.push([row]);
-      return;
-    }
+    if (!isBelowString[i]) blocks.push([row]);
     // Two systems can follow each other with only some more space between them.
-    if (gap > 1.5 * Math.min(gaps[i - 1] ?? Infinity, gaps[i + 1] ?? Infinity)) blocks.push([], [row]);
-    else blocks.at(-1)!.push(row);
+    else if (gap === null || gap > 1.5 * Math.min(gaps[i - 1] ?? Infinity, gaps[i + 1] ?? Infinity)) {
+      blocks.push([], [row]);
+    } else blocks.at(-1)!.push(row);
   });
   return blocks;
+}
+
+/** Whether a tab starts at this row beside the one above it. A single row such as "|-3-|" is not a tab. */
+function startsBesideTab(rows: Row[], i: number): boolean {
+  if (i < 2 || i + 1 >= rows.length) return false;
+  const near = rows.slice(i - 2, i + 2).map((row) => row.filter(isVisible));
+  if (!near.every(startsLikeString)) return false;
+  const [a, b, c, d] = near.map((row) => ({ start: row[0].x, end: row[row.length - 1].x + row[row.length - 1].width }));
+  const { size } = near[0][0];
+  const areAlike = (one: typeof a, other: typeof a) =>
+    Math.abs(one.start - other.start) <= size &&
+    Math.min(one.end - one.start, other.end - other.start) >= Math.max(one.end - one.start, other.end - other.start) / 2;
+  return areAlike(a, b) && areAlike(c, d) && (b.end <= c.start || c.end <= b.start);
 }
 
 function looksLikeString(row: Row): boolean {

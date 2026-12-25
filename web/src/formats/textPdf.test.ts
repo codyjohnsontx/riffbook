@@ -335,6 +335,57 @@ describe('pages and blocks', () => {
     expect(layoutIssues(result)).toEqual([expect.stringContaining('two columns')]);
   });
 
+  const unnamed = second.map((line) => line.slice(1));
+  const bass = ['G|---5---|-----5-|', 'D|-5---5-|---7---|', 'A|-------|-5-----|', 'E|-3-----|-------|'];
+  const unnamedBass = bass.map((line) => line.slice(1));
+
+  it.each([
+    ...[1, 2, 3, 4, 5].map((lower): [string, string[], number, number] => [`strings without names, ${lower} lower`, unnamed, lower * 12, 12]),
+    ...[3, 4, 5].map((lower): [string, string[], number, number] => [`named strings, ${lower} lower`, second, lower * 12, 12]),
+    ...[1, 2, 3].map((lower): [string, string[], number, number] => [`four named strings, ${lower} lower`, bass, lower * 12, 12]),
+    ...[13, 15].map((leading): [string, string[], number, number] => [`strings without names, ${leading} points apart`, unnamed, 0, leading]),
+    ...[14, 15, 16].map((leading): [string, string[], number, number] => [`four named strings, ${leading} points apart`, bass, 0, leading]),
+  ])('reads two columns that share some rows: %s', async (_, lines, lower, leading) => {
+    const content = [...linesAt(50, 700, lines), ...linesAt(300, 700 - lower, lines, { leading })];
+    const result = await read(makePdf([{ content }]));
+    expect(result.text).toBe([...lines, '', ...lines].join('\n'));
+    expect(result.alphaTex).toBe(typed([...lines, '', ...lines]));
+    expect(layoutIssues(result)).toEqual([expect.stringContaining('two columns')]);
+  });
+
+  it('reads two columns when the right one is higher', async () => {
+    const content = [...linesAt(50, 676, unnamed), ...linesAt(300, 700, unnamed)];
+    const result = await read(makePdf([{ content }]));
+    expect(result.text).toBe([...unnamed, '', ...unnamed].join('\n'));
+  });
+
+  it.each([5.5, 6])('separates a tab from one that starts beside its end, %s lines lower', async (lower) => {
+    const content = [...linesAt(50, 700, second), ...linesAt(300, 700 - lower * 12, second)];
+    const result = await read(makePdf([{ content }]));
+    expect(result.text).toBe([...second, '', ...second].join('\n'));
+    expect(result.alphaTex).toBe(typed([...second, '', ...second]));
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
+  it('says so when it is unclear whether there are two tabs side by side', async () => {
+    const content = [...linesAt(50, 700, unnamed), ...linesAt(300, 688, unnamedBass)];
+    const result = await read(makePdf([{ content }]));
+    expect(layoutIssues(result)).toEqual([expect.stringContaining('may have two tabs side by side')]);
+  });
+
+  it.each(['PM-----|', '|-3-|'])('keeps one tab with a wide gap below "%s" together, also with other tabs near it', async (mark) => {
+    const wide = unnamed.map((line) => `${line}      ${line}`);
+    const content = [
+      textAt(50, 712, mark),
+      ...linesAt(50, 700, wide),
+      ...linesAt(50 + 27 * 6, 600, unnamed),
+      ...linesAt(50, 500, unnamed),
+    ];
+    const result = await read(makePdf([{ content }]));
+    expect(result.text.split('\n').slice(1).map((line) => line.trim())).toEqual([...wide, '', ...unnamed, '', ...unnamed]);
+    expect(layoutIssues(result)).toEqual([]);
+  });
+
   it('reads systems at different sides of the page from top to bottom', async () => {
     const other = first.map((line) => line.slice(0, 18));
     const content = [...linesAt(50, 700, second), ...linesAt(300, 600, other), ...linesAt(50, 500, second)];
@@ -343,8 +394,8 @@ describe('pages and blocks', () => {
     expect(layoutIssues(result)).toEqual([]);
   });
 
-  it('does not take frets after a wide gap for the names of a second column', async () => {
-    const lines = [3, 5, 4, 5, 3, 3].map((fret, i) => `${'eBGDAE'[i]}|-------|    ${fret}---${fret}---|`);
+  it.each(['---', '|--'])('does not take frets after a wide gap and before "%s" for the names of a second column', async (next) => {
+    const lines = [3, 5, 4, 5, 3, 3].map((fret, i) => `${'eBGDAE'[i]}|-------|    ${fret}${next}${fret}---|`);
     const result = await read(makePdf([{ content: linesAt(50, 700, lines) }]));
     expect(result.text).toBe(lines.join('\n'));
     expect(result.alphaTex).toBe(typed(lines));
