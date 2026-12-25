@@ -1,6 +1,6 @@
 # Riffbook
 
-An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). The API has its database layer, sign-in and the tab library, and the front end is an empty skeleton for now.
+An installable web app for storing, converting and playing tablature. This repository holds an ASP.NET Core API (`api/`) and a React front end (`web/`). The API has its database layer, sign-in, the tab library and share links, and the front end is an empty skeleton for now.
 
 ## Requirements
 
@@ -54,7 +54,7 @@ The callback path to register with Google is `/api/auth/signin-google`. State-ch
 
 ### Library
 
-Each person sees only their own tabs. Someone else's tab answers `404`, the same as one that does not exist.
+Each person sees only their own tabs, unless a tab is shared by link. Someone else's tab answers `404`, the same as one that does not exist.
 
 | Route | Request | Answer |
 |---|---|---|
@@ -94,6 +94,30 @@ Send a file as `multipart/form-data` with a file name; the first file in the for
 A refused file or name answers with problem details, whose `detail` can be shown to the person: `400` for a form without a whole file or for a bad title or artist, `408` for a file that takes too long to arrive, `413` for a file over 10 MB (10,485,760 bytes), `422` for a file that is damaged, misnamed, not a tab, without music, or too demanding to read, and `503` with a `Retry-After` header when too many uploads are waiting.
 
 The API handles one upload at a time. Up to ten more wait for their turn, and any beyond those get the `503`. A file must arrive within 60 seconds of its turn; set `UploadTimeoutSeconds` to change that. The API reads each file with alphaTab in a separate process, with a 256 MB heap and a time limit of 30 seconds; set `TabReadTimeoutSeconds` to change that.
+
+### Sharing
+
+A tab's owner can share it by link. Anyone with the link can read that one tab without signing in, and nothing else in the library.
+
+| Route | Request | Answer |
+|---|---|---|
+| `POST /api/tabs/{id}/share` | | `200` and `{"token": "..."}`. A tab has one active link, so asking again returns the same token |
+| `DELETE /api/tabs/{id}/share` | | `204`, also when the tab is not shared. The link stops working for good; sharing again makes a new token |
+| `GET /api/shared/{token}` | no sign-in | `200` and the shared tab |
+
+The shared tab holds the title, the format and the file's bytes in base64:
+
+```json
+{
+  "title": "Two Bar Walk",
+  "format": "gp5",
+  "content": "GEZJQ0hJRVI..."
+}
+```
+
+The link follows the tab: after a rename or a saved edit it shows the new title and content. Recordings and sync points are never part of it. Deleting the tab ends the link. An unknown, malformed or revoked token gets the same `404`. Every answer to a token carries `Cache-Control: no-store`.
+
+A token is 128 random bits in base64url, 22 characters long.
 
 ## Web app
 

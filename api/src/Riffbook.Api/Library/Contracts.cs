@@ -29,3 +29,9 @@ public sealed record SavedReply(TabReply Tab, bool AudioRemoved);
 
 /// <summary>A missing or null field stays as it is. An empty artist removes the artist.</summary>
 public sealed record RenameRequest(string? Title, string? Artist);
+
+/// <summary>The tab's active share link. The front end puts the token in its own address.</summary>
+public sealed record ShareReply(string Token);
+
+/// <summary>All that a share link shows. The content is the file's bytes, base64 in JSON.</summary>
+public sealed record SharedTabReply(string Title, string Format, byte[] Content);

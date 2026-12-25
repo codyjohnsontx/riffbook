@@ -163,6 +163,8 @@ public sealed class LibraryTests(PostgresDatabase database) : LibraryTestBase(da
         { "GET", "/content?kind=original" },
         { "PUT", "/content" },
         { "POST", "/last-played" },
+        { "POST", "/share" },
+        { "DELETE", "/share" },
     };
 
     [Theory]
