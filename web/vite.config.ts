@@ -8,6 +8,10 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
+      workbox: {
+        // The PDF reader is large and only fetched when someone opens a PDF.
+        globIgnores: ['**/textPdf.worker-*.js'],
+      },
       manifest: {
         name: 'Riffbook',
         short_name: 'Riffbook',
@@ -25,6 +29,9 @@ export default defineConfig({
       },
     }),
   ],
+  worker: {
+    format: 'es',
+  },
   test: {
     environment: 'jsdom',
   },
