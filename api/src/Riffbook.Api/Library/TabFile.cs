@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
 using AlphaTab.Core.EcmaScript;
 using AlphaTab.Exporter;
 using AlphaTab.Importer;
@@ -77,12 +79,17 @@ public static class TabFile
             return new() { Error = "The file unpacks to more data than a tab needs." };
         }
 
+        if (format == TabFormat.MusicXml && zipEntries.Count > 0 && HoldsAudio(bytes, zipEntries))
+        {
+            return new() { Error = "The file has audio in it, which Riffbook does not store. Export it without audio and try again." };
+        }
+
         var settings = new AlphaTab.Settings();
         settings.Importer.MaxDecodingBufferSize = MaxUnpackedBytes;
         var score = format == TabFormat.AlphaTex
             ? ScoreLoader.LoadAlphaTex(AlphaTexText(bytes), settings)
             : ScoreLoader.LoadScoreFromBytes(new Uint8Array(bytes), settings);
-        if (score.Tracks.Count == 0 || score.MasterBars.Count == 0)
+        if (score.Tracks.Count == 0 || score.MasterBars.Count == 0 || (format == TabFormat.AlphaTex && !HasBeats(score)))
         {
             return new() { Error = "The file has no music in it." };
         }
@@ -109,6 +116,11 @@ public static class TabFile
             WithoutAudio = withoutAudio,
         };
     }
+
+    /// <summary>Any text without notes, even a comment, loads as alphaTex with one empty beat. A rest is not empty.</summary>
+    private static bool HasBeats(Score score) =>
+        score.Tracks.SelectMany(track => track.Staves).SelectMany(staff => staff.Bars)
+            .SelectMany(bar => bar.Voices).SelectMany(voice => voice.Beats).Any(beat => !beat.IsEmpty);
 
     private static string AlphaTexText(byte[] bytes)
     {
@@ -197,6 +209,24 @@ public static class TabFile
     // Guitar Pro 8 keeps audio tracks in this folder.
     private static bool IsAudio(Entry entry) =>
         entry.Name.StartsWith("Content/Assets/", StringComparison.Ordinal) && entry.UnpackedBytes > 0;
+
+    /// <summary>Whether a compressed MusicXML file holds audio, by its files' names or by its own list of contents.</summary>
+    private static bool HoldsAudio(byte[] bytes, List<Entry> zipEntries)
+    {
+        if (zipEntries.Any(entry => Path.GetExtension(entry.Name).ToLowerInvariant()
+            is ".mp3" or ".wav" or ".ogg" or ".oga" or ".opus" or ".m4a" or ".aac" or ".flac" or ".aif" or ".aiff" or ".wma"
+            or ".mp4" or ".m4b" or ".webm" or ".weba" or ".mka" or ".caf" or ".aifc" or ".amr"))
+        {
+            return true;
+        }
+
+        using var zip = new ZipArchive(new MemoryStream(bytes));
+        using var stream = zip.GetEntry("META-INF/container.xml")!.Open();
+        using var xml = XmlReader.Create(stream, new() { DtdProcessing = DtdProcessing.Ignore });
+        return XDocument.Load(xml).Descendants().Any(element =>
+            element.Name.LocalName == "rootfile"
+            && element.Attribute("media-type")?.Value.Trim().StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true);
+    }
 
     private sealed record Entry(string Name, long UnpackedBytes);
 }

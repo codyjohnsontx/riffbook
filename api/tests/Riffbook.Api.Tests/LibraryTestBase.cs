@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Riffbook.Api.Library;
 using Riffbook.Api.Tests.Fixtures;
@@ -29,13 +32,40 @@ public abstract class LibraryTestBase(PostgresDatabase database) : IAsyncDisposa
     protected async Task<HttpClient> SignInAsync(params (string Key, string Value)[] settings)
     {
         app ??= google.CreateApp(Database.ConnectionString, [("SignUpMode", "Open"), .. settings]);
-        var person = Guid.NewGuid().ToString("N");
-        google.Account = new { sub = person, email = $"{person}@example.com", email_verified = true };
         var client = CreateClient();
-        using var callback = await FakeGoogle.SignInAsync(client);
-        Assert.Equal("/", callback.Headers.Location?.OriginalString);
+        await SignInAsync(client);
         client.DefaultRequestHeaders.Add("X-Riffbook", "1");
         return client;
+    }
+
+    /// <summary>Runs the app on its real server, which has limits the test server lacks, and signs a new person in.</summary>
+    protected async Task<(Uri Address, string Cookie)> SignInOnKestrelAsync()
+    {
+        using var key = RSA.Create(2048);
+        using var certificate = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var served = X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null);
+        app = google.CreateApp(Database.ConnectionString, ("SignUpMode", "Open"));
+        app.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0, listen => listen.UseHttps(served)));
+        app.StartServer();
+
+        var address = app.ClientOptions.BaseAddress;
+        using var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator,
+        };
+        using var client = new HttpClient(handler) { BaseAddress = address };
+        await SignInAsync(client);
+        return (address, handler.CookieContainer.GetCookieHeader(address));
+    }
+
+    private async Task SignInAsync(HttpClient client)
+    {
+        var person = Guid.NewGuid().ToString("N");
+        google.Account = new { sub = person, email = $"{person}@example.com", email_verified = true };
+        using var callback = await FakeGoogle.SignInAsync(client);
+        Assert.Equal("/", callback.Headers.Location?.OriginalString);
     }
 
     protected HttpClient CreateClient() =>

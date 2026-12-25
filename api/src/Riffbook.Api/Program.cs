@@ -25,7 +25,7 @@ builder.Services.AddDataProtection()
     .PersistKeysToDbContext<RiffbookDbContext>();
 
 builder.AddSignIn();
-builder.Services.AddSingleton<TabReader>();
+builder.AddLibrary();
 
 var app = builder.Build();
 
@@ -33,6 +33,7 @@ app.UsePublicHost();
 app.UseRiffbookHeaderRule();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapSignIn();
