@@ -4,8 +4,8 @@
 // beginner's chord chart. The same checks are made on a bass, a ukulele and a
 // seven-string guitar.
 import { describe, expect, test } from 'vitest';
-import { chordShape, knownChords, sharedPlaces } from './chords.ts';
-import { midiAt, midiName, parsePitchClass, placesOf, STANDARD_GUITAR } from './pitch.ts';
+import { chordShape, knownChords } from './chords.ts';
+import { midiAt, parsePitchClass, STANDARD_GUITAR } from './pitch.ts';
 import type { Tuning } from './pitch.ts';
 import { scaleShape } from './scales.ts';
 import { namedShape, shapeInWords } from './shapes.ts';
@@ -35,33 +35,26 @@ function layout(strings: number, notes: { string: number; fret: number }[]) {
 
 describe('notes', () => {
   test('the open strings of a guitar are E2 A2 D3 G3 B3 E4', () => {
-    expect([6, 5, 4, 3, 2, 1].map((string) => midiName(midiAt(GUITAR, string, 0)!))).toEqual([
-      'E2',
-      'A2',
-      'D3',
-      'G3',
-      'B3',
-      'E4',
-    ]);
+    expect([6, 5, 4, 3, 2, 1].map((string) => midiAt(GUITAR, string, 0))).toEqual([40, 45, 50, 55, 59, 64]);
   });
 
   test('well-known places are found', () => {
     // The fifth fret of the low E is the pitch of the A string.
-    expect(midiName(midiAt(GUITAR, 6, 5)!)).toBe('A2');
-    expect(midiName(midiAt(GUITAR, 5, 5)!)).toBe('D3');
+    expect(midiAt(GUITAR, 6, 5)).toBe(45);
+    expect(midiAt(GUITAR, 5, 5)).toBe(50);
     // The one pair of strings tuned a major third apart.
-    expect(midiName(midiAt(GUITAR, 3, 4)!)).toBe('B3');
+    expect(midiAt(GUITAR, 3, 4)).toBe(59);
     // Middle C.
     expect(midiAt(GUITAR, 2, 1)).toBe(60);
     // An octave above the open string.
-    expect(midiName(midiAt(GUITAR, 1, 12)!)).toBe('E5');
+    expect(midiAt(GUITAR, 1, 12)).toBe(76);
     expect(midiAt(GUITAR, 5, 0)).toBe(45);
   });
 
   test('other instruments have their own strings', () => {
-    expect([4, 3, 2, 1].map((string) => midiName(midiAt(BASS, string, 0)!))).toEqual(['E1', 'A1', 'D2', 'G2']);
-    expect([4, 3, 2, 1].map((string) => midiName(midiAt(UKULELE, string, 0)!))).toEqual(['G4', 'C4', 'E4', 'A4']);
-    expect(midiName(midiAt(SEVEN_STRING, 7, 0)!)).toBe('B1');
+    expect([4, 3, 2, 1].map((string) => midiAt(BASS, string, 0))).toEqual([28, 33, 38, 43]);
+    expect([4, 3, 2, 1].map((string) => midiAt(UKULELE, string, 0))).toEqual([67, 60, 64, 69]);
+    expect(midiAt(SEVEN_STRING, 7, 0)).toBe(35);
     // The fifth fret of a bass's E string is its A string.
     expect(midiAt(BASS, 4, 5)).toBe(midiAt(BASS, 3, 0));
   });
@@ -82,18 +75,6 @@ describe('notes', () => {
     expect(parsePitchClass('Cb')).toBe(11);
     expect(parsePitchClass('H')).toBeNull();
     expect(parsePitchClass('')).toBeNull();
-  });
-
-  test('every A between the nut and fret 12 is found', () => {
-    expect(placesOf(GUITAR, 9, 0, 12).map((note) => `${note.string}:${note.fret}`)).toEqual([
-      '6:5',
-      '5:0',
-      '5:12',
-      '4:7',
-      '3:2',
-      '2:10',
-      '1:5',
-    ]);
   });
 });
 
@@ -160,7 +141,6 @@ describe('scales', () => {
       '1:5',
     ]);
     expect([...new Set(scale.notes.map((note) => note.name))].sort()).toEqual(['A', 'C', 'D', 'E', 'G']);
-    expect(scale.notes.find((note) => note.string === 6 && note.fret === 8)!.degree).toBe('b3');
   });
 
   test('a key with flats is spelled with flats', () => {
@@ -169,6 +149,22 @@ describe('scales', () => {
       throw new Error(scale.message);
     }
     expect([...new Set(scale.notes.map((note) => note.name))].sort()).toEqual(['A', 'Bb', 'C', 'D', 'Eb', 'F', 'G']);
+  });
+
+  test.each([
+    ['C', ['C', 'Eb', 'F', 'Gb', 'G', 'Bb']],
+    ['D', ['D', 'F', 'G', 'Ab', 'A', 'C']],
+    ['E', ['E', 'G', 'A', 'Bb', 'B', 'D']],
+    ['F', ['F', 'Ab', 'Bb', 'B', 'C', 'Eb']],
+    ['G', ['G', 'Bb', 'C', 'Db', 'D', 'F']],
+    ['A', ['A', 'C', 'D', 'Eb', 'E', 'G']],
+    ['B', ['B', 'D', 'E', 'F', 'F#', 'A']],
+  ])('%s blues is spelled for its key', (root, names) => {
+    const scale = scaleShape(GUITAR, root, 'blues', null);
+    if (!scale.ok) {
+      throw new Error(scale.message);
+    }
+    expect([...new Set(scale.notes.map((note) => note.name))].sort()).toEqual(names.toSorted());
   });
 
   test('an unknown scale, note or position is answered with a message', () => {
@@ -219,17 +215,17 @@ describe('chords', () => {
     expect(shape('Cmaj')).toBe('x32010');
   });
 
-  test('the notes of a chord are labelled', () => {
+  test('the notes of a chord are named', () => {
     const c = chordShape(GUITAR, 'C');
     if (!c.ok) {
       throw new Error(c.message);
     }
-    expect(c.notes.map((note) => `${note.name}=${note.interval}`)).toEqual(['C=R', 'E=3', 'G=5', 'C=R', 'E=3']);
+    expect(c.notes.map((note) => note.name)).toEqual(['C', 'E', 'G', 'C', 'E']);
     const am = chordShape(GUITAR, 'Am');
     if (!am.ok) {
       throw new Error(am.message);
     }
-    expect(am.notes.map((note) => `${note.name}=${note.interval}`)).toEqual(['A=R', 'E=5', 'A=R', 'C=b3', 'E=5']);
+    expect(am.notes.map((note) => note.name)).toEqual(['A', 'E', 'A', 'C', 'E']);
   });
 
   test('a chord without an open shape, or a name that cannot be read, is answered with a message', () => {
@@ -253,17 +249,6 @@ describe('chords', () => {
         message: expect.stringContaining('six-string guitar in standard tuning'),
       });
     }
-  });
-
-  test('the two fingers that stay down between A minor and C are found', () => {
-    const am = chordShape(GUITAR, 'Am');
-    const c = chordShape(GUITAR, 'C');
-    if (!am.ok || !c.ok) {
-      throw new Error('A shape is missing');
-    }
-    const shared = sharedPlaces(am, c);
-    expect(shared.held.map((note) => `${note.string}:${note.fret}`)).toEqual(['4:2', '2:1']);
-    expect(shared.open.map((note) => `${note.string}:${note.fret}`)).toEqual(['1:0']);
   });
 });
 

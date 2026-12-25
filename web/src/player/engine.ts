@@ -79,6 +79,7 @@ export type SheetEvents = {
   /**
    * The notes of the shown track under the cursor, from the highest string down. It is called inside
    * the call in which alphaTab places its cursor, each time the cursor goes to a beat, playing or not.
+   * A change of track gives no notes until the cursor is placed on the new track.
    */
   onCursor: (notes: NoteMark[]) => void;
 };
@@ -251,6 +252,7 @@ export function createSheet(
   const glides = settings.player.enableAnimatedBeatCursor;
   const placing = glides ? new alphaTab.ToNextBeatAnimatingCursorHandler() : new alphaTab.NonAnimatingCursorHandler();
   let beatCursor: alphaTab.platform.IContainer | null = null;
+  let shownTrack = trackIndex;
   api.customCursorHandler = {
     onAttach(cursors) {
       beatCursor = cursors.beatCursor;
@@ -268,7 +270,9 @@ export function createSheet(
       if (!glides && beatCursor) {
         placing.placeBeatCursor(beatCursor, beatBounds, beatBounds.onNotesX);
       }
-      events.onCursor(notesUnderCursor(beatBounds.beat));
+      if (beatBounds.beat.voice.bar.staff.track.index === shownTrack) {
+        events.onCursor(notesUnderCursor(beatBounds.beat));
+      }
     },
     placeBeatCursor: (cursor, beatBounds, startBeatX) => placing.placeBeatCursor(cursor, beatBounds, startBeatX),
     transitionBeatCursor: (cursor, beatBounds, startBeatX, nextBeatX, duration, cursorMode) =>
@@ -591,6 +595,8 @@ export function createSheet(
 
   return {
     showTrack(index) {
+      shownTrack = index;
+      events.onCursor([]);
       api.renderTracks([score.tracks[index]]);
     },
     play() {

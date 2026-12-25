@@ -2,6 +2,7 @@
 // Only alphaTab's types are used here, so this stays out of the first page
 // load and can be tested without drawing anything.
 import type { midi, model } from '@coderline/alphatab';
+import { pitchClassName } from '../theory/pitch.ts';
 
 export type Score = model.Score;
 
@@ -52,8 +53,6 @@ export type Moment = {
   notes: NoteMark[];
 };
 
-const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-
 /**
  * The staff whose strings and frets a track is shown by: its first that the
  * file shows as tab. A Guitar Pro file gives every track a tuning, a piano's
@@ -102,7 +101,7 @@ export function trackInfos(score: Score): TrackInfo[] {
       // alphaTab lists a tuning from the highest string down, as MIDI note numbers.
       strings: (staff?.tuning ?? []).map((midi, i) => ({
         number: i + 1,
-        note: NOTE_NAMES[((midi % 12) + 12) % 12],
+        note: pitchClassName(midi),
         midi,
       })),
       capo: staff?.capo ?? 0,

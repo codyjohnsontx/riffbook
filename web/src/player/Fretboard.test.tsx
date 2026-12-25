@@ -189,12 +189,15 @@ describe('the fretboard display', () => {
     expect(() => cursor.report([note(1, 0)])).not.toThrow();
   });
 
-  test('another track lights the same report on its own strings', () => {
+  test('another track lights the notes reported for it on its own strings', () => {
     const { cursor, rerender } = show(guitar);
     cursor.report([note(4, 3)]);
     expect(lit()).toEqual(['4:3 F']);
 
+    cursor.report([]);
     rerender(<Fretboard track={bass} cursor={cursor} />);
+    expect(lit()).toEqual([]);
+    cursor.report([note(4, 3)]);
     expect(lit()).toEqual(['4:3 G']);
     // A string the track does not have is not lit.
     cursor.report([note(6, 0), note(1, 2)]);
@@ -319,7 +322,7 @@ describe('the fretboard display', () => {
 
     showShape('Am');
     expect(screen.getByRole('alert').textContent).toBe(
-      'Chord shapes are worked out only for a six-string guitar in standard tuning. Scales work on this track.',
+      'Chord shapes are worked out only for a six-string guitar in standard tuning without a capo. Scales work on this track.',
     );
     rerender(<Fretboard track={guitar} cursor={cursor} />);
     expect(dots().length).toBe(6);
@@ -331,6 +334,9 @@ describe('the fretboard display', () => {
     expect(screen.getByText('Capo on fret 2. Frets are counted from it.')).toBeDefined();
     cursor.report([note(6, 0)]);
     expect(lit()).toEqual(['6:0 F#']);
+
+    showShape('Am');
+    expect(screen.getByRole('alert').textContent).toContain('without a capo');
   });
 
   test('a track with no tab says so in place of a neck', () => {

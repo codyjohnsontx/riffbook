@@ -13,8 +13,6 @@ export const SCALES: Record<string, readonly number[]> = {
   blues: [0, 3, 5, 6, 7, 10],
 };
 
-const DEGREES = ['R', 'b2', '2', 'b3', '3', '4', 'b5', '5', 'b6', '6', 'b7', '7'];
-
 /** How many frets one hand position covers: the first finger's fret and the three above it. */
 const POSITION_SPAN = 4;
 
@@ -25,8 +23,6 @@ const LAST_POSITION = 12;
 const WHOLE_NECK_TO = 12;
 
 export type ScaleNote = PlacedNote & {
-  /** "R" for the root, otherwise the step above it: "b3", "4", "5". */
-  degree: string;
   isRoot: boolean;
   /** The note without its octave, spelled for the key: "A", "C", "Bb". */
   name: string;
@@ -70,7 +66,8 @@ export function scaleShape(tuning: Tuning, root: string, kind: string, position:
   }
 
   const letter = root.trim().toUpperCase();
-  const flats = prefersFlats(root) || (key.includes('minor') && ['D', 'G', 'C', 'F'].includes(letter));
+  const flatRoots = key === 'blues' ? 'CDEFGA' : key.includes('minor') ? 'CDFG' : '';
+  const flats = prefersFlats(root) || flatRoots.includes(letter);
   const fromFret = position ?? 0;
   const toFret = Math.min(LAST_FRET, position === null ? WHOLE_NECK_TO : position + POSITION_SPAN - 1);
   const notes: ScaleNote[] = [];
@@ -79,7 +76,7 @@ export function scaleShape(tuning: Tuning, root: string, kind: string, position:
       const note = placedNote(tuning, string, fret)!;
       const step = (note.pitchClass - rootClass + 12) % 12;
       if (steps.includes(step)) {
-        notes.push({ ...note, degree: DEGREES[step], isRoot: step === 0, name: pitchClassName(note.pitchClass, flats) });
+        notes.push({ ...note, isRoot: step === 0, name: pitchClassName(note.pitchClass, flats) });
       }
     }
   }

@@ -53,11 +53,6 @@ export function pitchClassName(pitch: number, flats = false) {
   return (flats ? FLAT_NAMES : SHARP_NAMES)[((pitch % 12) + 12) % 12];
 }
 
-/** A MIDI note with its octave: 45 is "A2" and 60 is "C4". */
-export function midiName(midi: number, flats = false) {
-  return `${pitchClassName(midi, flats)}${Math.floor(midi / 12) - 1}`;
-}
-
 /** The note at a string and fret, or null when the instrument has no such place. */
 export function midiAt(tuning: Tuning, string: number, fret: number): number | null {
   if (!Number.isInteger(string) || string < 1 || string > tuning.length) {
@@ -72,18 +67,4 @@ export function midiAt(tuning: Tuning, string: number, fret: number): number | n
 export function placedNote(tuning: Tuning, string: number, fret: number): PlacedNote | null {
   const midi = midiAt(tuning, string, fret);
   return midi === null ? null : { string, fret, midi, pitchClass: ((midi % 12) + 12) % 12 };
-}
-
-/** Every place from one fret to another, both included, where a pitch class is found. The lowest string comes first. */
-export function placesOf(tuning: Tuning, pitchClass: number, fromFret: number, toFret: number): PlacedNote[] {
-  const places: PlacedNote[] = [];
-  for (let string = tuning.length; string >= 1; string -= 1) {
-    for (let fret = fromFret; fret <= toFret; fret += 1) {
-      const note = placedNote(tuning, string, fret);
-      if (note && note.pitchClass === pitchClass) {
-        places.push(note);
-      }
-    }
-  }
-  return places;
 }

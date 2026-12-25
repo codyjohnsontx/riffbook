@@ -122,6 +122,7 @@ const alphaTabApi = vi.hoisted(() => {
         this.player.output = { context: this.context };
       }
     }
+    renderTracks() {}
     soundFontLoadFails() {
       this.error.trigger();
       this.player.soundFontLoadFailed.trigger();
@@ -231,6 +232,25 @@ test('the notes under the cursor are told in the call in which alphaTab places i
   // A rest has nothing under it.
   handler.placeBarCursor(barCursor, boundsOf(score.tracks[0].staves[0].bars[1].voices[0].beats[0], 420));
   expect(events.onCursor).toHaveBeenLastCalledWith([]);
+});
+
+test('a change of track puts the old notes out, and only the new track is told from then on', () => {
+  open('\\track "One" 3.3.4 5.3 7.3 8.3 \\track "Two" 1.2.4 3.2 5.2 6.2');
+  const handler = alphaTabApi.made.customCursorHandler!;
+  const barCursor = cursorPiece();
+  const beatOf = (track: number) => score.tracks[track].staves[0].bars[0].voices[0].beats[1];
+  handler.placeBarCursor(barCursor, boundsOf(beatOf(0), 110));
+  expect(events.onCursor).toHaveBeenLastCalledWith([{ string: 3, fret: 5, dead: false, tied: false }]);
+
+  sheet.showTrack(1);
+  expect(events.onCursor).toHaveBeenLastCalledWith([]);
+
+  // While the new track is being drawn alphaTab still places the cursor on the old drawing.
+  handler.placeBarCursor(barCursor, boundsOf(beatOf(0), 110));
+  expect(events.onCursor).toHaveBeenLastCalledWith([]);
+
+  handler.placeBarCursor(barCursor, boundsOf(beatOf(1), 110));
+  expect(events.onCursor).toHaveBeenLastCalledWith([{ string: 2, fret: 3, dead: false, tied: false }]);
 });
 
 test('the beat cursor is still moved the way alphaTab moves it', () => {

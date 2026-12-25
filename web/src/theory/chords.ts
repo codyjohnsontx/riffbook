@@ -17,8 +17,6 @@ import { STANDARD_GUITAR, parsePitchClass, pitchClassName, placedNote, prefersFl
 import type { PlacedNote, Tuning } from './pitch.ts';
 
 export type ChordNote = PlacedNote & {
-  /** "R", "3", "b3" or "5". */
-  interval: string;
   isRoot: boolean;
   name: string;
 };
@@ -67,11 +65,7 @@ function isStandardGuitar(tuning: Tuning) {
 function buildShape(tuning: Tuning, named: Named): ChordShape | null {
   const { rootClass, quality } = named;
   const strings = tuning.length;
-  const tones = new Map<number, string>([
-    [rootClass, 'R'],
-    [(rootClass + (quality === 'minor' ? 3 : 4)) % 12, quality === 'minor' ? 'b3' : '3'],
-    [(rootClass + 7) % 12, '5'],
-  ]);
+  const tones = new Set([rootClass, (rootClass + (quality === 'minor' ? 3 : 4)) % 12, (rootClass + 7) % 12]);
   const flats = prefersFlats(named.rootName);
 
   // Step 2: the bass string and its fret.
@@ -95,7 +89,6 @@ function buildShape(tuning: Tuning, named: Named): ChordShape | null {
     frets[strings - string] = fret;
     notes.push({
       ...note,
-      interval: tones.get(note.pitchClass)!,
       isRoot: note.pitchClass === rootClass,
       name: pitchClassName(note.pitchClass, flats),
     });
@@ -150,7 +143,8 @@ export function chordShape(tuning: Tuning, name: string): ChordResult {
   if (!isStandardGuitar(tuning)) {
     return {
       ok: false,
-      message: 'Chord shapes are worked out only for a six-string guitar in standard tuning. Scales work on this track.',
+      message:
+        'Chord shapes are worked out only for a six-string guitar in standard tuning without a capo. Scales work on this track.',
     };
   }
   const shape = buildShape(tuning, named);
@@ -158,25 +152,4 @@ export function chordShape(tuning: Tuning, name: string): ChordResult {
     return { ok: false, message: `No open shape for ${label(named)} yet. Riffbook knows: ${knownChords().join(', ')}.` };
   }
   return shape;
-}
-
-export type SharedPlaces = {
-  /** Fretted places both chords use: the fingers that can stay down. */
-  held: PlacedNote[];
-  /** Strings both chords play open. */
-  open: PlacedNote[];
-};
-
-/** The places two chord shapes have in common. */
-export function sharedPlaces(one: ChordShape, other: ChordShape): SharedPlaces {
-  const held: PlacedNote[] = [];
-  const open: PlacedNote[] = [];
-  for (const note of one.notes) {
-    if (!other.notes.some((each) => each.string === note.string && each.fret === note.fret)) {
-      continue;
-    }
-    const place = { string: note.string, fret: note.fret, midi: note.midi, pitchClass: note.pitchClass };
-    (note.fret > 0 ? held : open).push(place);
-  }
-  return { held, open };
 }
