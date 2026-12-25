@@ -59,6 +59,32 @@ public static class SignIn
     }
 
     /// <summary>
+    /// Gives a request its public address, which the callback URL sent to Google is built from.
+    /// The Worker names the host the browser used, but anyone can call the API directly and send
+    /// the same header. So only the one configured host is accepted, always with https, and no
+    /// standard X-Forwarded header is read.
+    /// </summary>
+    public static void UsePublicHost(this WebApplication app)
+    {
+        var publicHost = app.Configuration["PublicHost"]?.Trim();
+        if (string.IsNullOrEmpty(publicHost))
+        {
+            return;
+        }
+
+        app.Use((context, next) =>
+        {
+            if (string.Equals(context.Request.Headers["X-Riffbook-Host"], publicHost, StringComparison.OrdinalIgnoreCase))
+            {
+                context.Request.Scheme = Uri.UriSchemeHttps;
+                context.Request.Host = new HostString(publicHost);
+            }
+
+            return next(context);
+        });
+    }
+
+    /// <summary>
     /// Refuses state-changing requests without the X-Riffbook header. Another site cannot
     /// send it: a custom header needs a CORS preflight, and the API allows no other origin.
     /// </summary>

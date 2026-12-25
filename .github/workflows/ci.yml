@@ -35,6 +35,53 @@ jobs:
           PGHOST: localhost
           PGUSER: postgres
 
+  image:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h localhost -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE: Host=localhost;Username=postgres;Database=postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: docker build -f api/Dockerfile -t riffbook-api .
+      - name: Start two copies at once on an empty database, each with the free host's memory
+        run: |
+          for port in 10001 10002; do
+            docker run -d --name "api-$port" --network host --memory 512m --memory-swap 512m \
+              -e "ASPNETCORE_HTTP_PORTS=$port" -e MigrateOnStart=true -e "ConnectionStrings__Riffbook=$DATABASE" \
+              riffbook-api
+          done
+          for port in 10001 10002; do
+            curl -sS --fail --retry 30 --retry-delay 1 --retry-all-errors "http://localhost:$port/health"
+            test "$(docker exec "api-$port" id -u)" != 0
+          done
+      - name: Upload files to both copies
+        run: dotnet run --project api/tests/Riffbook.Api.Tests -- -explicit only -class Riffbook.Api.Tests.ImageTests
+        env:
+          RIFFBOOK_IMAGE_URLS: http://localhost:10001 http://localhost:10002
+          RIFFBOOK_IMAGE_DATABASE: ${{ env.DATABASE }}
+      - name: Check that neither copy ran out of memory
+        run: |
+          for port in 10001 10002; do
+            docker exec "api-$port" cat /sys/fs/cgroup/memory.peak
+            test "$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}' "api-$port")" = "true false 0"
+          done
+      - if: failure()
+        run: for port in 10001 10002; do docker logs "api-$port"; done
+
   web:
     runs-on: ubuntu-latest
     defaults:

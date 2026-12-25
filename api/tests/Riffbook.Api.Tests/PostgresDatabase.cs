@@ -19,10 +19,12 @@ public sealed class PostgresDatabase : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        await ExecuteOnServerAsync($"CREATE DATABASE {name}");
+        await CreateEmptyAsync();
         await using var db = CreateContext();
         await db.Database.MigrateAsync();
     }
+
+    public Task CreateEmptyAsync() => ExecuteOnServerAsync($"CREATE DATABASE {name}");
 
     public async ValueTask DisposeAsync() =>
         await ExecuteOnServerAsync($"DROP DATABASE IF EXISTS {name} WITH (FORCE)");

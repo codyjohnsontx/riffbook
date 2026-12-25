@@ -29,6 +29,8 @@ dotnet tool restore
 dotnet ef database update --project api/src/Riffbook.Api
 ```
 
+Or set `MigrateOnStart` to `true`, and the API creates or updates the tables itself before it answers requests. If several copies start at the same time, one applies every pending migration while the others wait.
+
 After changing the model, add a migration with `dotnet ef migrations add <Name> --project api/src/Riffbook.Api --output-dir Data/Migrations`.
 
 The integration tests in `dotnet test` need a running Postgres server and fail without one. They read `PGHOST` (required), `PGPORT` (default 5432), `PGUSER` (default `postgres`) and `PGPASSWORD`. That user must be allowed to create databases: each test class creates its own database and drops it afterwards. For a throwaway local server:
@@ -49,6 +51,7 @@ People sign in with Google. The API reads these environment variables; keep the 
 | `Authentication__Google__ClientId`, `Authentication__Google__ClientSecret` | The Google OAuth client. Until both are set the API runs, but nobody can sign in. |
 | `OwnerEmail` | Added to the allow list at the next sign-in attempt in `AllowList` mode. |
 | `SignUpMode` | `AllowList` (default) admits only Google accounts whose verified email is in the `AllowedUser` table. `Open` admits anyone. |
+| `PublicHost` | The host name people open Riffbook at, without `https://`. Needed when the API runs behind the Worker; see [Deploying](#deploying). |
 
 The callback path to register with Google is `/api/auth/signin-google`. State-changing requests must carry an `X-Riffbook` header.
 
@@ -109,6 +112,45 @@ npm run preview   # serve the production build
 ```
 
 The service worker and web app manifest are only produced by `npm run build`, so check installation with `npm run preview` and open the printed URL in Chrome or Edge.
+
+### Worker
+
+In production a Cloudflare Worker (`web/worker/`, set up in `web/wrangler.jsonc`) serves the built app and forwards `/api/*` to the API, so both share one address. `npm test` also runs the Worker's tests, in Cloudflare's runtime on your own computer and without an account.
+
+## Deploying
+
+The API runs on Render from `api/Dockerfile` and `render.yaml`, the web app and its Worker on Cloudflare, and the database on Neon. Until step 5 below is done, the Deploy workflow only prints that nothing was deployed.
+
+Do these in order. Every account is on its free plan. If any of them asks for a card, stop: none is needed. Keep every value out of the repository.
+
+1. **Neon.** Create a Free project with Postgres 18. Copy the connection string in its .NET form (`Host=...;`), with connection pooling off. Render needs it in step 4.
+2. **Cloudflare.** Create a Free account. In Workers & Pages, note the account ID and the `workers.dev` subdomain. The public host is `riffbook.<subdomain>.workers.dev`. Create an API token from the "Edit Cloudflare Workers" template, limited to this account.
+3. **Google Cloud.** Create a project, set up the OAuth consent screen for external users and publish it, so that people other than test users can sign in. Then create an OAuth client of type "Web application" with the redirect URI `https://<public host>/api/auth/signin-google`. No billing account is needed.
+4. **Render.** Create a Hobby (free) workspace, then a new Blueprint from this repository. Check that the service `riffbook-api` shows the Free instance type, and fill in the values it asks for:
+
+   | Name | Value |
+   |---|---|
+   | `ConnectionStrings__Riffbook` | from step 1 |
+   | `Authentication__Google__ClientId`, `Authentication__Google__ClientSecret` | from step 3 |
+   | `OwnerEmail` | the Google account that may sign in first |
+   | `PublicHost` | the public host from step 2 |
+
+   Note the service's address, `https://<name>.onrender.com`. From then on Render deploys each commit on `main` whose checks pass.
+5. **GitHub.** In this repository's settings, under Secrets and variables, Actions, add:
+
+   | Name | Kind | Value |
+   |---|---|---|
+   | `CLOUDFLARE_API_TOKEN` | secret | the token from step 2 |
+   | `CLOUDFLARE_ACCOUNT_ID` | secret | the account ID from step 2 |
+   | `RIFFBOOK_API_ORIGIN` | variable | the service's address from step 4 |
+
+6. Run the Deploy workflow on `main` from the Actions tab. From then on it runs on every push to `main`.
+
+To check, open `https://<public host>` and sign in. The free API sleeps after 15 idle minutes, so the first request can take about a minute.
+
+The API builds the callback URL from the `X-Riffbook-Host` header that the Worker sends. It accepts only the value in `PublicHost`, and ignores any other value and every `X-Forwarded` header.
+
+To stop deploying, delete the `CLOUDFLARE_API_TOKEN` secret and turn off auto-deploy for the service in Render.
 
 ## License
 

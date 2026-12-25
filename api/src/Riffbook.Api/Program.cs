@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Riffbook.Api.Auth;
 using Riffbook.Api.Data;
 using Riffbook.Api.Library;
+
+// Any fixed number works, as long as every copy uses the same one.
+const long MigrationLock = 7_110_001;
 
 // The API starts itself again with these arguments to read one uploaded file; see TabReader.
 if (args is [TabReader.Command, var fileName])
@@ -21,21 +24,12 @@ builder.Services.AddDataProtection()
     .SetApplicationName("Riffbook")
     .PersistKeysToDbContext<RiffbookDbContext>();
 
-// The Worker in front of the API has no fixed address to list, so its host and scheme are
-// accepted from any caller. They only decide the callback URL, which Google checks.
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
-{
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedHost | ForwardedHeaders.XForwardedProto;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
-});
-
 builder.AddSignIn();
 builder.AddLibrary();
 
 var app = builder.Build();
 
-app.UseForwardedHeaders();
+app.UsePublicHost();
 app.UseRiffbookHeaderRule();
 app.UseAuthentication();
 app.UseAuthorization();
@@ -45,7 +39,24 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapSignIn();
 app.MapLibrary();
 
-app.Run();
+// Off by default, so the app can start without a database.
+if (app.Configuration.GetValue<bool>("MigrateOnStart"))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var database = scope.ServiceProvider.GetRequiredService<RiffbookDbContext>().Database;
+
+    // Of two copies starting at once, the second waits here until the first has applied every migration.
+    // EF Core's own lock ends with each migration, so it does not keep them apart. Without pooling, the end
+    // of the scope closes the connection, and Postgres then drops the lock even if a migration failed.
+    database.SetConnectionString(new NpgsqlConnectionStringBuilder(database.GetConnectionString()) { Pooling = false }.ConnectionString);
+    await database.OpenConnectionAsync();
+    database.SetCommandTimeout(0); // The wait lasts as long as the other copy's update.
+    await database.ExecuteSqlAsync($"SELECT pg_advisory_lock({MigrationLock})");
+    database.SetCommandTimeout(null);
+    await database.MigrateAsync();
+}
+
+await app.RunAsync();
 return 0;
 
 public partial class Program;
