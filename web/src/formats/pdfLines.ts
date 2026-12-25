@@ -168,7 +168,7 @@ function cutRow(row: Row, middle: number): { before: Row; after: Row } | null {
 /**
  * Where the right one of two tabs starts that stand side by side at different heights, or null. Rows with a string of
  * both also look like one tab with a wide gap, so each tab needs a string that stands alone. When only one of them has
- * such a string, it is unclear whether there are two.
+ * such a string, it is unclear whether there are two, unless that is a single row on top that can be a "|--3--|".
  */
 function unevenStart(rows: Row[]): { middle: number | null; isUnclear: boolean } {
   const starts = rows.flatMap((row) => {
