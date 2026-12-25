@@ -528,8 +528,9 @@ function heardBar(bar: model.Bar): model.Bar | null {
 
 /** The notes of a bar with their places and marks, to compare two bars. Marks over a bar line do not count. */
 function notesText(bar: model.Bar): string {
+  const beatIndex = ({ voice, index }: model.Beat) => voice.beats.slice(0, index).filter((beat) => !beat.isEmpty).length;
   const placeInBar = (note: model.Note | null) =>
-    note?.beat.voice.bar === bar && [note.beat.voice.index, note.beat.index, note.realValue, note.string];
+    note?.beat.voice.bar === bar && [note.beat.voice.index, beatIndex(note.beat), note.realValue, note.string];
   const noteText = (note: model.Note) => {
     const slide = slidesOut[note.slideOutType];
     const target = placeInBar(note.slideTarget);
@@ -539,7 +540,7 @@ function notesText(bar: model.Bar): string {
       note.isTieDestination && placeInBar(note.tieOrigin),
       placeInBar(note.slurDestination),
       note.isHammerPullOrigin && placeInBar(note.hammerPullDestination),
-      slide === 'shift' || slide === 'legato' ? target && [slide, target] : slide,
+      slide === 'shift' || slide === 'legato' ? (target ? [slide, target] : null) : slide,
       note.slideInType,
       note.hasBend && note.bendPoints?.map(({ offset, value }) => [offset, value]),
       note.hasBend && note.bendStyle,
@@ -564,8 +565,8 @@ function notesText(bar: model.Bar): string {
   const beatText = (beat: model.Beat) =>
     JSON.stringify([
       beat.voice.index,
-      beat.displayStart,
-      beat.displayDuration,
+      Math.round(beat.displayStart),
+      Math.round(beat.displayDuration),
       beat.graceType,
       beat.dynamics,
       beat.crescendo,

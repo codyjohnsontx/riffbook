@@ -320,6 +320,24 @@ describe('notes and bars', () => {
     expect(writeMusicXml(after).issues.filter(({ message }) => message === ownNotes)).toEqual([]);
   });
 
+  test.each([
+    ['a slide over a bar line', '3.3 { sl }.1 | 5.3.1 | \\simile firstofdouble r.1 | \\simile secondofdouble r.1'],
+    [
+      'an extra empty beat after tuplets in another staff',
+      `\\track "P" \\instrument 0 \\staff {score} \\tuning piano \\clef g2 c5.1 | ${'c5.16 { tu 7 4 } '.repeat(21)} c5.4
+      \\staff {score} \\tuning piano \\clef f4 c3.1 | \\simile simple r.1`,
+    ],
+    [
+      'a slur after an extra empty beat',
+      `\\track "P" \\instrument 0 \\staff {score} \\tuning piano \\clef g2 c5.1 | ${'c5.16 { tu 7 4 } '.repeat(21)} c5.4
+      \\staff {score} \\tuning piano \\clef f4 c3 { slur a }.2 d3 { slur a }.2 | \\simile simple r.1`,
+    ],
+  ])('lists no notes as left out when a repeated bar with %s was read back', async (_name, alphaTex) => {
+    const { after } = await roundTrip(alphaTex);
+    expect(notesOf(after).some(({ beat }) => beat.voice.bar.simileMark !== 0)).toBe(true);
+    expect(writeMusicXml(after).issues.filter(({ message }) => message === ownNotes)).toEqual([]);
+  });
+
   test('keeps a fermata out of the bars that repeat its bar', async () => {
     const { after, issues } = await expectSameMusic('3.3.2 3.3.2 { fermata medium 1 } | \\simile simple r.1');
     expect(after.masterBars.map(({ fermata }) => fermata?.size ?? 0)).toEqual([1, 0]);
