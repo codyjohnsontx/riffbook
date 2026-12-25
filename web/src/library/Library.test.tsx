@@ -68,11 +68,13 @@ const scale = tab({
 /** Goes to a path without a click, as the browser's Back and Forward keys do. */
 let goTo: (path: string) => void;
 let goBack: () => void;
+let goForward: () => void;
 function Navigation() {
   const navigate = useNavigate();
   useEffect(() => {
     goTo = (path) => void navigate(path);
     goBack = () => void navigate(-1);
+    goForward = () => void navigate(1);
   });
   return null;
 }
@@ -150,9 +152,7 @@ test('each row shows the title, artist, instruments, tunings, format, last playe
   expect(row('Two Bar Walk').queryByText(/Draft/)).toBeNull();
 
   expect(row('Island Strum').getByText('Ukulele · G C E A')).toBeDefined();
-  // The date is in the reader's language, so the month is not always "Mar".
-  const month = new Date(strum.lastPlayedAtUtc!).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
-  expect(row('Island Strum').getByText((text) => text.includes(`MusicXML · Played ${month}`))).toBeDefined();
+  expect(row('Island Strum').getByText(/MusicXML · Played Mar 2020/)).toBeDefined();
   expect(row('Island Strum').getByText(/Draft/)).toBeDefined();
 
   // A tab without an artist has only its title on the first line, and one without a fretted instrument no tuning.
@@ -607,6 +607,41 @@ test('Back after the open tab is deleted does not open it again', async () => {
   press('Delete');
   press('Delete');
   expect(await screen.findByText('1 tab')).toBeDefined();
+  await act(async () => goBack());
+
+  expect(screen.queryByLabelText('Transport')).toBeNull();
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+});
+
+test('Back and Forward do not open a tab that was deleted from the library screen', async () => {
+  await openLibrary([walk, strum]);
+  answers[`DELETE /api/tabs/${walk.id}`] = status(204);
+  fireEvent.click(screen.getByRole('link', { name: 'Two Bar Walk' }));
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Back' })).getByRole('link', { name: 'Library' }));
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+  expect(await screen.findByText('1 tab')).toBeDefined();
+  await act(async () => goBack());
+  expect(screen.queryByLabelText('Transport')).toBeNull();
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+
+  await act(async () => goForward());
+  expect(screen.queryByLabelText('Transport')).toBeNull();
+});
+
+test('Back past another open tab does not open a deleted one', async () => {
+  await openLibrary([walk, strum]);
+  answers[`DELETE /api/tabs/${walk.id}`] = status(204);
+  fireEvent.click(screen.getByRole('link', { name: 'Two Bar Walk' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Island Strum' }));
+
+  press('Rename or delete Two Bar Walk');
+  press('Delete');
+  press('Delete');
+  expect(await screen.findByText('1 tab')).toBeDefined();
+  expect(screen.getByLabelText('Transport')).toBeDefined();
   await act(async () => goBack());
 
   expect(screen.queryByLabelText('Transport')).toBeNull();

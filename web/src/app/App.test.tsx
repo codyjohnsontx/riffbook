@@ -172,34 +172,6 @@ test('a failed sign-out keeps the session and says so', async () => {
   expect(screen.getByText('player@example.com')).toBeDefined();
 });
 
-/** Applies the app's layout as on a screen wider than a phone. jsdom has no width, so the media rules are picked here. */
-function applyWideLayout() {
-  const style = document.head.appendChild(document.createElement('style'));
-  style.textContent = appStyles;
-  const wide = Array.from(style.sheet!.cssRules)
-    .filter((rule) => rule instanceof CSSMediaRule)
-    .filter((rule) => rule.media.mediaText.includes('min-width'))
-    .flatMap((rule) => Array.from(rule.cssRules, (inner) => inner.cssText));
-  style.textContent = wide.join('\n');
-  onTestFinished(() => style.remove());
-}
-
-test('on a wide screen the right column fills all three rows, or leaves the last to the transport', async () => {
-  answers['/api/me'] = signedIn;
-  applyWideLayout();
-  renderAt('/');
-
-  const rows = async () => {
-    await screen.findByRole('complementary', { name: 'Library' });
-    return getComputedStyle(screen.getByRole('main')).getPropertyValue('grid-row');
-  };
-  expect(await rows()).toBe('1 / -1');
-
-  cleanup();
-  renderAt('/tabs/1');
-  expect(await rows()).toBe('1 / span 2');
-});
-
 /** Whether a media query holds on a screen of this size. It knows the width and height limits, which is all these sheets use. */
 function holds(query: string, width: number, height: number) {
   return query.split(',').some((part) => {
@@ -227,6 +199,22 @@ function applyLayout(width: number, height: number) {
   style.textContent = rules.join('\n');
   onTestFinished(() => style.remove());
 }
+
+test('on a wide screen the right column fills all three rows, or leaves the last to the transport', async () => {
+  answers['/api/me'] = signedIn;
+  applyLayout(1024, 768);
+  renderAt('/');
+
+  const rows = async () => {
+    await screen.findByRole('complementary', { name: 'Library' });
+    return getComputedStyle(screen.getByRole('main')).getPropertyValue('grid-row');
+  };
+  expect(await rows()).toBe('1 / -1');
+
+  cleanup();
+  renderAt('/tabs/1');
+  expect(await rows()).toBe('1 / span 2');
+});
 
 /** What the layout does with the parts of the signed-in frame. */
 async function layoutAt(path: string) {

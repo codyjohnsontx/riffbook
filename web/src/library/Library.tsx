@@ -59,6 +59,7 @@ export function Library({ openTabId }: { openTabId?: string }) {
   const uploading = useRef<AbortController | null>(null);
   /** After a control or its row is gone: the place in the list whose row gets the focus, or -1. */
   const focusRow = useRef(-1);
+  const deletedIds = useRef(new Set<string>());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -83,6 +84,12 @@ export function Library({ openTabId }: { openTabId?: string }) {
     }, CHECK_DAY_EVERY_MS);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (openTabId !== undefined && deletedIds.current.has(openTabId)) {
+      navigate('/', { replace: true });
+    }
+  }, [openTabId, navigate]);
 
   const tabs = load.status === 'ready' ? load.tabs : [];
   const matches = findTabs(tabs, search, instrument);
@@ -139,6 +146,7 @@ export function Library({ openTabId }: { openTabId?: string }) {
   }
 
   function handleDeleted(deleted: Tab) {
+    deletedIds.current.add(deleted.id);
     release(deleted.id);
     changeTabs((current) => current.filter((tab) => tab.id !== deleted.id));
     if (deleted.id === latest.current.openTabId) {
