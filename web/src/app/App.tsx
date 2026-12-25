@@ -5,6 +5,7 @@ import { LitButton } from '../look/LitButton.tsx';
 import { SessionGate } from './SessionGate.tsx';
 import { SessionProvider } from './session.tsx';
 import { TabScreen } from '../player/TabScreen.tsx';
+import { SharedTabPage } from '../share/SharedTabPage.tsx';
 import { NoTabOpen, Shell } from './Shell.tsx';
 import { SignIn } from './SignIn.tsx';
 
@@ -22,8 +23,8 @@ function NotFound() {
   );
 }
 
-/** The routes. A router (BrowserRouter in the app, MemoryRouter in tests) goes around it. */
-export function App() {
+/** Every screen that knows who is signed in, or asks them to sign in. */
+function SessionRoutes() {
   return (
     <SessionProvider>
       <Routes>
@@ -48,5 +49,18 @@ export function App() {
         <Route path="*" element={<NotFound />} />
       </Routes>
     </SessionProvider>
+  );
+}
+
+/**
+ * The routes. A router (BrowserRouter in the app, MemoryRouter in tests) goes around it.
+ * A share link's page is for anyone, so it stays outside the session, which asks the API who is signed in.
+ */
+export function App() {
+  return (
+    <Routes>
+      <Route path="/s/:token" element={<SharedTabPage />} />
+      <Route path="*" element={<SessionRoutes />} />
+    </Routes>
   );
 }

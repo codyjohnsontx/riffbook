@@ -74,11 +74,20 @@ function openTab() {
   );
 }
 
+/**
+ * The sheet is made a moment after the tab's name shows, and how long that moment is depends on how
+ * busy the machine is. The reports and keys a test uses next need the sheet, so they wait for it.
+ */
+function sheetMade() {
+  return waitFor(() => expect(document.contains(createSheet.mock.calls.at(-1)?.[0] ?? null)).toBe(true));
+}
+
 async function openPorchSteps() {
   answers[TAB] = json(porchTab);
   answers[CONTENT] = file(text(porchSteps), 'alphatex');
   openTab();
   await screen.findByRole('heading', { name: 'Porch Steps' });
+  await sheetMade();
 }
 
 /** What a screen reader is given for the chosen bar. */
@@ -166,6 +175,8 @@ test('the keys under the window are the transport, auto-scroll and the two displ
   const tabScreen = within(screen.getByRole('main'));
   const names = (keys: HTMLElement[]) => keys.map((button) => button.getAttribute('aria-label') ?? button.textContent);
   expect(names(tabScreen.getAllByRole('button'))).toEqual([
+    // Beside the tab's name, above the window.
+    'Share link',
     'Play',
     'Restart',
     'Prev bar',
@@ -857,6 +868,7 @@ test('last played is saved once for each time the tab is opened, when it is firs
   fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
   fireEvent.click(screen.getByRole('link', { name: 'Porch Steps' }));
   await screen.findByRole('heading', { name: 'Porch Steps' });
+  await sheetMade();
   soundsReady();
   playerPlays(0, 0);
   expect(posts()).toEqual([LAST_PLAYED, LAST_PLAYED]);

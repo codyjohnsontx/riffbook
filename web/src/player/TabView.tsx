@@ -26,6 +26,8 @@ type TabViewProps = {
   file: TabFile;
   /** Runs once, the first time the tab is heard after it was opened. */
   onPlayed?: () => void;
+  /** Keys for the open tab, such as Share link, shown beside its name. */
+  actions?: ReactNode;
 };
 
 /** Space is left alone where it already does something: it types in a field and presses a key that has the focus. */
@@ -67,7 +69,19 @@ function SoundNotice({ sound, held, onLoadAgain }: { sound: Sound; held: boolean
   return null;
 }
 
-function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; head: ReactNode; onPlayed?: () => void }) {
+function Player({
+  score,
+  tags,
+  head,
+  actions,
+  onPlayed,
+}: {
+  score: Score;
+  tags: string;
+  head: ReactNode;
+  actions?: ReactNode;
+  onPlayed?: () => void;
+}) {
   const tracks = useMemo(() => trackInfos(score), [score]);
   const barCount = score.masterBars.length;
   const [trackIndex, setTrackIndex] = useState(0);
@@ -164,6 +178,7 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
     <>
       <div className="tab-top">
         {head}
+        {actions}
         {tracks.length > 1 && (
           <Selector
             name="Track"
@@ -242,7 +257,7 @@ function Player({ score, tags, head, onPlayed }: { score: Score; tags: string; h
 }
 
 /** The open tab: its name, the notes and sheet displays and the keys that play it, or a message when the file cannot be read. */
-export function TabView({ title, artist, instruments, tunings, file, onPlayed }: TabViewProps) {
+export function TabView({ title, artist, instruments, tunings, file, onPlayed, actions }: TabViewProps) {
   const score = useMemo(() => {
     try {
       return readScore(file.bytes, file.format);
@@ -269,5 +284,5 @@ export function TabView({ title, artist, instruments, tunings, file, onPlayed }:
       </>
     );
   }
-  return <Player score={score} tags={tags} head={head} onPlayed={onPlayed} />;
+  return <Player score={score} tags={tags} head={head} actions={actions} onPlayed={onPlayed} />;
 }
