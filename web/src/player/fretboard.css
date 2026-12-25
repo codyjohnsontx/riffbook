@@ -26,21 +26,21 @@
  * The fretboard keeps its height, so the other two displays share what it
  * leaves: the notes display gives up height down to its smallest digits, and
  * the sheet keeps a least height. In a window too short for all three, the
- * window scrolls.
+ * displays scroll.
  */
-.player-window > .glass-body:has(> .fretboard) {
+.player-displays:has(> .fretboard) {
   overflow-y: auto;
 }
 
-.glass-body:has(> .fretboard) > .notes:has(+ .sheet:not([hidden])) {
+.player-displays:has(> .fretboard) > .notes:has(+ .sheet:not([hidden])) {
   flex: 0 1 auto;
 }
 
-.glass-body:has(> .fretboard) > .notes {
+.player-displays:has(> .fretboard) > .notes {
   min-height: calc(var(--strings, 2) * var(--type-fret-min) + 2 * var(--note-pad));
 }
 
-.glass-body:has(> .fretboard) > .sheet:not([hidden]) {
+.player-displays:has(> .fretboard) > .sheet:not([hidden]) {
   min-height: var(--sheet-least);
 }
 

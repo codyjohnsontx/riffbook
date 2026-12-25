@@ -392,8 +392,8 @@ describe('the fretboard on the playing screen', () => {
 
     fireEvent.click(key('Fretboard'));
     expect(pressed('Fretboard')).toBe(true);
-    const window = document.querySelector('.player-window > .glass-body')!;
-    expect([...window.children].map((display) => display.getAttribute('aria-label'))).toEqual(['Notes', 'Sheet', 'Fretboard']);
+    const displays = document.querySelector('.player-displays')!;
+    expect([...displays.children].map((display) => display.getAttribute('aria-label'))).toEqual(['Notes', 'Sheet', 'Fretboard']);
     expect(asked().fretboard).toBe(true);
 
     fireEvent.click(key('Fretboard'));

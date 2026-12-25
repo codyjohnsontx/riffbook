@@ -57,6 +57,13 @@
   overflow: hidden;
 }
 
+.player-displays {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 /* ---- Notes display. With the sheet below it, it is as tall as its strings need; alone, it fills the window. */
 .notes {
   position: relative;

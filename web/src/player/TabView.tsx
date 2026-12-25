@@ -308,40 +308,42 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
           </>
         }
       >
-        {shown.notes && (
-          <NotesDisplay
-            key={`${trackIndex}-${bar}`}
-            track={tracks[trackIndex]}
-            moments={moments}
-            now={momentAt(moments, place.tick)}
+        <div className="player-displays">
+          {shown.notes && (
+            <NotesDisplay
+              key={`${trackIndex}-${bar}`}
+              track={tracks[trackIndex]}
+              moments={moments}
+              now={momentAt(moments, place.tick)}
+            />
+          )}
+          <SheetDisplay
+            ref={transport}
+            score={score}
+            trackIndex={trackIndex}
+            bar={bar}
+            autoScroll={autoScroll}
+            choices={choices}
+            onPickBar={pickBar}
+            practice={played}
+            loop={choosing && choosing.first !== null ? { from: choosing.first, to: choosing.first } : loop}
+            events={{
+              onSound: setSound,
+              onPlaying(now) {
+                playingNow.current = now;
+                setPlaying(now);
+              },
+              onPosition: follow,
+              onTimes: setTimes,
+              onHeld: () => setHeld(true),
+              onTempo: setTempo,
+              onCountIn: setCountIn,
+              onCursor: cursor.report,
+            }}
+            hidden={!shown.sheet}
           />
-        )}
-        <SheetDisplay
-          ref={transport}
-          score={score}
-          trackIndex={trackIndex}
-          bar={bar}
-          autoScroll={autoScroll}
-          choices={choices}
-          onPickBar={pickBar}
-          practice={played}
-          loop={choosing && choosing.first !== null ? { from: choosing.first, to: choosing.first } : loop}
-          events={{
-            onSound: setSound,
-            onPlaying(now) {
-              playingNow.current = now;
-              setPlaying(now);
-            },
-            onPosition: follow,
-            onTimes: setTimes,
-            onHeld: () => setHeld(true),
-            onTempo: setTempo,
-            onCountIn: setCountIn,
-            onCursor: cursor.report,
-          }}
-          hidden={!shown.sheet}
-        />
-        {fretboardShown && <Fretboard track={tracks[trackIndex]} cursor={cursor} />}
+          {fretboardShown && <Fretboard track={tracks[trackIndex]} cursor={cursor} />}
+        </div>
         {countIn !== null && <CountIn beat={countIn} />}
       </GlassDisplay>
       <div className="player-keys">
