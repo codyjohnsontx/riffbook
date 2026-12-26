@@ -95,15 +95,15 @@ To see and hear the screen without an API or a sign-in, run `npm run dev` and op
 
 ### Sharing a tab
 
-The open tab has a Share link key beside its name. It opens a dialog that asks the API for the tab's link with `POST /api/tabs/{id}/share` and shows it as `/s/{token}` on the app's own address. The code is in `web/src/share/`. The share routes are not in this branch's API yet, so here the dialog ends on "Riffbook could not make the link".
+The open tab has a Share link key beside its name. It opens a dialog that asks the API for the tab's link with `POST /api/tabs/{id}/share` and shows it as `/s/{token}` on the app's own address. The code is in `web/src/share/`. The API has no share routes yet, and like the playing screen the dialog comes after sign-in, so for now only the tests show it.
 
 - Opening the dialog is what shares the tab. A tab has one link at a time, so the dialog shows the same link each time until Stop sharing.
 - Copy link puts the link on the clipboard. If the browser refuses, the dialog says so and selects the link, ready to copy by hand.
 - Stop sharing sends `DELETE /api/tabs/{id}/share` and the link stops working for good. If that fails and the link is seen to work, the dialog says the link still works. If the API gives no answer, the dialog says the link may still work and offers Stop sharing again, but not Copy link. Sharing again makes a new link.
 - The API answers 404 to Stop sharing for a tab that was deleted, and also for a tab of another account, whose link it leaves alone. So after a 404, or any other error status, the dialog asks for the link with `GET /api/shared/{token}`. It says sharing has stopped only when the link is gone, that the link still works only when the API sends the tab, and otherwise that it may still work.
-- Close and Escape close the dialog and put the focus back on the Share link key. Both wait while Stop sharing is under way, so its outcome is not missed.
+- Close and Escape close the dialog and put the focus back on the Share link key. Both wait while Stop sharing is under way, so its outcome is not missed. If the server is slow to make or stop the link, the dialog shows "Waking the server".
 
-`/s/{token}` is the shared tab page, for anyone who has the link, signed in or not. It asks the API for `GET /api/shared/{token}` and nothing else: not who is signed in, not the library, and playing there does not save last played. The page shows the tab's title, the same window and transport as the playing screen, and a Sign in key. A link that is unknown or was stopped shows "This link no longer works". A slow first answer shows "Waking the server", as in the rest of the app.
+`/s/{token}` is the shared tab page, for anyone who has the link, signed in or not. It asks the API for `GET /api/shared/{token}` and nothing else: not who is signed in, not the library, and playing there does not save last played. The page shows the tab's title, the same window and transport as the playing screen, and a Sign in key. A link that is unknown or was stopped shows "This link no longer works". A slow first answer shows "Waking the server", as in the rest of the app. The page opens without a sign-in, but until the API has the share routes it answers 404 and every link shows "This link no longer works".
 
 The token is the only thing that protects a shared tab, so the app keeps it out of the console, and `index.html` sets the `no-referrer` policy so that no page of the app tells another site its address.
 
