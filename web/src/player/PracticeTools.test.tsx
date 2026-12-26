@@ -3,8 +3,14 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { TabFile } from '../app/api.ts';
+import appStyles from '../app/App.css?raw';
+import lookStyles from '../look/look.css?raw';
+import tokens from '../look/tokens.css?raw';
+import { applyLayout } from '../test-layout.ts';
 import type { Sheet, SheetEvents } from './engine.ts';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
+import playerStyles from './player.css?raw';
+import practiceStyles from './practice.css?raw';
 import { DEFAULT_PRACTICE } from './practice.ts';
 import type { Practice } from './practice.ts';
 import { loadPractice, savePractice } from './practiceStore.ts';
@@ -432,36 +438,50 @@ test('each track has its own Mute and Solo, and a track can be both', async () =
   expect(asked()).toEqual({ ...DEFAULT_PRACTICE, muted: [2], soloed: [2] });
 });
 
-/** A screen of a given width in pixels. It answers max-width questions, and says when it is turned to another width. */
-function screenOfWidth(width: number) {
+/** A screen of a given size in pixels. It answers max-width and max-height questions, and says when it is turned to another size. */
+function screenOf(width: number, height: number) {
   const listeners = new Set<() => void>();
   vi.stubGlobal('matchMedia', (query: string) => ({
     get matches() {
-      const most = /max-width: (\d+)px/.exec(query);
-      return most !== null && width <= Number(most[1]);
+      return query.split(',').some((part) => {
+        const [, side, most] = /max-(width|height): (\d+)px/.exec(part) ?? [];
+        return most !== undefined && (side === 'width' ? width : height) <= Number(most);
+      });
     },
     addEventListener: (_: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }));
-  return (next: number) =>
+  return (nextWidth: number, nextHeight: number) =>
     act(() => {
-      width = next;
+      width = nextWidth;
+      height = nextHeight;
       listeners.forEach((each) => each());
     });
 }
 const tools = () => screen.queryByRole('group', { name: 'Practice tools' });
 const practiceKey = () => screen.queryByRole('button', { name: 'Practice' });
 
-test.each([641, 768, 1024, 1920])('on a screen %i pixels wide the tools are shown, with no Practice key', async (width) => {
-  screenOfWidth(width);
+test.each([
+  [641, 900],
+  [768, 1024],
+  [1024, 500],
+  [1366, 650],
+  [1920, 1080],
+])('on a %i by %i screen the tools are shown, with no Practice key', async (width, height) => {
+  screenOf(width, height);
   await openTab();
 
   expect(tools()).not.toBeNull();
   expect(practiceKey()).toBeNull();
 });
 
-test('at phone width the Practice key shows and hides the tools, which play the tab the same way', async () => {
-  screenOfWidth(640);
+test.each([
+  [640, 900],
+  // A phone held sideways gets the phone layout, so it has the Practice key too.
+  [844, 390],
+  [932, 499],
+])('on a %i by %i screen the Practice key shows and hides the tools, which play the tab the same way', async (width, height) => {
+  screenOf(width, height);
   await openTab();
   expect(lit('Practice')).toBe(false);
   expect(tools()).toBeNull();
@@ -482,17 +502,124 @@ test('at phone width the Practice key shows and hides the tools, which play the 
   expect(lit('Auto-scroll')).toBe(false);
 });
 
-test('a phone turned on its side shows the tools, and turned back puts them away', async () => {
-  const turnTo = screenOfWidth(390);
+test('a tablet turned on its side shows the tools, and turned back puts them away', async () => {
+  const turnTo = screenOf(600, 960);
   await openTab();
   expect(tools()).toBeNull();
 
-  turnTo(844);
+  turnTo(960, 600);
   expect(tools()).not.toBeNull();
   expect(practiceKey()).toBeNull();
-  turnTo(390);
+  turnTo(600, 960);
   expect(tools()).toBeNull();
   expect(practiceKey()).not.toBeNull();
+});
+
+test('a phone turned on its side keeps the tools put away behind the Practice key', async () => {
+  const turnTo = screenOf(390, 844);
+  await openTab();
+  fireEvent.click(key('Practice'));
+  expect(tools()).not.toBeNull();
+
+  turnTo(844, 390);
+  expect(tools()).not.toBeNull();
+  expect(lit('Practice')).toBe(true);
+  fireEvent.click(key('Practice'));
+  expect(tools()).toBeNull();
+});
+
+/** Opens a tab on a screen of this size, laid out as the style sheets say for it. */
+async function openTabOn(width: number, height: number) {
+  screenOf(width, height);
+  await openTab();
+  applyLayout(tokens + lookStyles + appStyles + playerStyles + practiceStyles, width, height);
+}
+
+/** A length of the style sheets in pixels, on a screen of this height. It knows px, dvh, min, max, taking away, and the look's own measures. */
+function pixels(length: string, height: number) {
+  const measures = getComputedStyle(document.documentElement);
+  let rest = length;
+  while (rest.includes('var(')) {
+    rest = rest.replace(/var\((--[\w-]+)\)/g, (_, name: string) => measures.getPropertyValue(name));
+  }
+  rest = rest.replace(/([\d.]+)dvh/g, (_, share: string) => `${(Number(share) * height) / 100}px`);
+  const difference = (sum: string) => sum.split(' - ').map(parseFloat).reduce((left, right) => left - right);
+  const innermost = /(min|max)\(([^()]*)\)/;
+  for (let found = innermost.exec(rest); found; found = innermost.exec(rest)) {
+    const [whole, kind, inside] = found;
+    rest = rest.replace(whole, `${Math[kind as 'min' | 'max'](...inside.split(',').map(difference))}px`);
+  }
+  return difference(rest);
+}
+const keyHeight = (name: string) => getComputedStyle(key(name)).height;
+
+/**
+ * The greatest height of the tools on a screen of this height. The test environment works lengths out
+ * for its own window only, so the tools are checked to take the look's measure, which is worked out here.
+ */
+function toolsAtMost(height: number) {
+  const measure = getComputedStyle(document.documentElement).getPropertyValue('--tools-tall');
+  expect(parseFloat(getComputedStyle(tools()!).maxHeight)).toBeCloseTo(pixels(measure, innerHeight));
+  return pixels(measure, height);
+}
+
+// Beside the library the tab's window gets the height the keys leave. Three rows of full-size keys under
+// the transport leave a laptop's window too little for the strings and the sheet.
+test.each([
+  [1366, 650],
+  [1280, 720],
+  [1024, 768],
+])('on a %i by %i screen the keys under the tab are smaller and the tools take under a quarter of the height', async (width, height) => {
+  await openTabOn(width, height);
+
+  expect([keyHeight('Restart'), keyHeight('Sheet'), keyHeight('Set loop'), keyHeight('Mute Bass')]).toEqual(Array(4).fill('40px'));
+  expect(toolsAtMost(height)).toBeLessThan(height / 4);
+});
+
+test.each([
+  // High enough for the tools of a tab with two rows of tracks.
+  [1440, 900, 250],
+  [1920, 1080, 378],
+  // A tablet held upright: the keys wrap into many rows there, and the tools may not take the window's room.
+  [768, 1024, 264],
+  [820, 1180, 413],
+])('on a %i by %i screen the keys keep their size, and the tools take at most %i pixels', async (width, height, most) => {
+  await openTabOn(width, height);
+
+  expect([keyHeight('Restart'), keyHeight('Sheet'), keyHeight('Set loop'), keyHeight('Mute Bass')]).toEqual(Array(4).fill('48px'));
+  expect(toolsAtMost(height)).toBe(most);
+});
+
+test.each([
+  [390, 844],
+  [844, 390],
+])('on a %i by %i screen the keys keep their size, and the opened tools are as high as they need', async (width, height) => {
+  await openTabOn(width, height);
+  fireEvent.click(key('Practice'));
+
+  expect([keyHeight('Restart'), keyHeight('Sheet'), keyHeight('Set loop'), keyHeight('Mute Bass')]).toEqual(Array(4).fill('48px'));
+  expect(getComputedStyle(tools()!).maxHeight).toBe('none');
+});
+
+test('beside the library the sheet keeps a least height, and the notes display gives up some of its own', async () => {
+  await openTabOn(1366, 650);
+  const sheetOf = () => getComputedStyle(document.querySelector('.sheet')!);
+
+  expect(sheetOf().minHeight).toBe('120px');
+  expect(getComputedStyle(document.querySelector('.notes')!).flexShrink).toBe('1');
+
+  // Switched off, the sheet takes no room at all.
+  fireEvent.click(key('Sheet'));
+  expect(sheetOf().minHeight).toBe('0px');
+});
+
+test('the unseen names in the track keys stay inside the tools, so they cannot make the page longer', async () => {
+  await openTabOn(1280, 720);
+
+  // An unseen name is placed from the nearest box that is itself placed. Without one, it lies outside the
+  // tools when they scroll, below the end of the page.
+  expect(getComputedStyle(tools()!).position).toBe('relative');
+  expect(getComputedStyle(screen.getByRole('list', { name: 'Tracks' })).position).toBe('relative');
 });
 
 const changed: Practice = {

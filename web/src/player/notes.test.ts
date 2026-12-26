@@ -80,6 +80,29 @@ test('an empty bar has no notes', () => {
   expect(barMoments(porch(), 0, 3).flatMap((moment) => moment.notes)).toEqual([]);
 });
 
+test('a bar with a repeat sign has the notes of the bar or the two bars it repeats', () => {
+  const score = readScore(
+    text(`3.3.4 5.3 7.3 8.3 | 1.2.2 3.2 |
+      \\simile firstofdouble r.1 | \\simile secondofdouble r.1 | \\simile simple r.1 |
+      3.4.1 | \\simile simple r.1 | \\simile simple r.1`),
+    'alphatex',
+  );
+  const first = ['3:3', '3:5', '3:7', '3:8'];
+  const second = ['2:1', '2:3'];
+
+  // A two-bar sign repeats the two bars before it, and a simple one after it repeats the second of them.
+  expect([2, 3, 4].map((bar) => frets(score, 0, bar))).toEqual([first, second, second]);
+  expect(barMoments(score, 0, 3)).toEqual(barMoments(score, 0, 1));
+  // A simple sign after another goes back to the bar that is written out.
+  expect([6, 7].map((bar) => frets(score, 0, bar))).toEqual([['4:3'], ['4:3']]);
+});
+
+test('a repeat sign with nothing before it to repeat leaves the bar as written', () => {
+  const score = readScore(text('\\simile simple 3.3.1 | \\simile secondofdouble 5.3.1'), 'alphatex');
+
+  expect([0, 1].map((bar) => frets(score, 0, bar))).toEqual([['3:3'], ['3:5']]);
+});
+
 test('a note held over from the one before is marked as tied', () => {
   const [chord, held] = barMoments(porch(), 0, 7);
 
@@ -249,6 +272,23 @@ test('with swing, a moment is played when alphaTab plays it, which is later than
   // At tick 500 the first note still sounds, although the second is written at 480.
   expect(momentAt(moments, 500)).toBe(0);
   expect(momentAt(moments, 640)).toBe(1);
+});
+
+test('with swing, a bar with a repeat sign is played at the times of the bar it repeats', () => {
+  const score = readScore(
+    text('\\tf triplet-8th 3.3.8 5.3 7.3 8.3 3.3 5.3 7.3 8.3 | \\simile simple r.1'),
+    'alphatex',
+  );
+  const generator = new alphaTab.midi.MidiFileGenerator(
+    score,
+    new alphaTab.Settings(),
+    new alphaTab.midi.AlphaSynthMidiFileHandler(new alphaTab.midi.MidiFile()),
+  );
+  generator.generate();
+
+  const repeated = barMoments(score, 0, 1, generator.tickLookup);
+  expect(repeated.map((moment) => moment.played)).toEqual([0, 640, 960, 1600, 1920, 2560, 2880, 3520]);
+  expect(repeated).toEqual(barMoments(score, 0, 0, generator.tickLookup));
 });
 
 test('a bar the file does not have has no moment being played', () => {
