@@ -189,12 +189,14 @@ output {
   white-space: nowrap;
 }
 
-.key:not([aria-pressed='true']):hover:enabled .key-cap,
+/* A lit cap keeps its dark legend under the pointer. */
+.key:hover:enabled:not([aria-pressed='true'], [aria-expanded='true']) .key-cap,
 a.key:hover .key-cap {
   color: var(--lit);
 }
 
-.key[aria-pressed='true'] .key-cap {
+.key[aria-pressed='true'] .key-cap,
+.key[aria-expanded='true'] .key-cap {
   background: var(--lit);
   box-shadow: var(--lit-edge);
   color: var(--lit-legend);

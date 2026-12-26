@@ -1,0 +1,34 @@
+\title "Second Floor"
+\subtitle "A study in transposed parts"
+\artist "Riffbook fixtures"
+\tempo 92
+
+\track "Guitar" "Gtr."
+\staff {score tabs}
+\tuning (E4 B3 G3 D3 A2 E2)
+\capo 1
+\transpose 2
+\instrument 25
+:4 0.6 2.5 2.4 12.1{nh} |
+:2 (0.6 2.5 2.4) 5.3{b (0 4)} |
+:8 3.6 2.4 0.3 2.4 :4 x.5 (3.6 0.3) |
+:1 (0.6 2.5 2.4 0.3 0.2 0.1) |
+
+\track "Keys" "Keys"
+\staff {score}
+\tuning piano
+\transpose -3
+\instrument 0
+:4 c4 e4 g4 b4 |
+:2 (c4 e4 g4) a3 |
+:4 d5 r c#4 f4 |
+:1 (c4 g4) |
+
+\track "Bass" "Bs."
+\staff {tabs}
+\tuning (G2 D2 A1 E1)
+\instrument 33
+:1 0.4 |
+:2 0.4 3.4 |
+:4 3.4 3.4 2.3 0.3 |
+:1 0.4 |

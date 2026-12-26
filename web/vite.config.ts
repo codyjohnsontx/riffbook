@@ -7,8 +7,8 @@ export default defineConfig({
   build: {
     // Keeps the licence notices of bundled packages in the built files. alphaTab's (MPL-2.0) asks to stay with its code.
     rolldownOptions: { output: { comments: { legal: true } } },
-    // alphaTab is one file of about 1.25 MB that cannot be split. It is only fetched when a tab opens.
-    chunkSizeWarningLimit: 1300,
+    // alphaTab is one file of about 1.3 MB that cannot be split. It is only fetched when a tab opens.
+    chunkSizeWarningLimit: 1400,
   },
   server: {
     proxy: {

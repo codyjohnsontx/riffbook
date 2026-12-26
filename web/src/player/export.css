@@ -1,0 +1,102 @@
+/*
+ * Where the Export key and its window of formats sit. Colours, typefaces,
+ * letter sizes and measures all come from ../look/tokens.css.
+ */
+
+/* The key sits at the right end of the tab's name. */
+.tab-head:has(.export) {
+  flex: 1 1 auto;
+  align-items: center;
+}
+
+.export {
+  margin-left: auto;
+}
+
+/*
+ * The window is measured against the line the tab's name is on and hangs from
+ * its right end, so it never reaches past the open tab. That line is lifted so
+ * the window hangs over the display below and over what the display itself has
+ * lifted.
+ */
+.tab-top {
+  position: relative;
+  z-index: 2;
+  container-type: inline-size;
+}
+
+.export-panel {
+  position: absolute;
+  top: calc(100% + var(--gap-small));
+  right: 0;
+  width: min(var(--narrow-plate), 100cqi);
+  container-type: inline-size;
+}
+
+.export-panel > .glass {
+  box-shadow: var(--glass-edge), var(--metal-edge);
+}
+
+/* Each format is a key with what it is for beside it. The keys are one width. */
+.export-formats {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.export-formats > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: var(--gap-small) var(--gap);
+  align-items: start;
+}
+
+.export-formats + [role='alert'] {
+  margin-top: var(--gap);
+}
+
+/* The first line of the words sits level with the word on the key. */
+.export-formats p {
+  padding-top: calc((var(--soft-key-height) - 1lh) / 2);
+}
+
+/* What a format loses is lit, so it is not passed over among the quieter words. */
+.export-loses {
+  display: block;
+}
+
+/* A window narrower than --narrow-plate: each key is as wide as the window, with its words under it. */
+@container (max-width: 459px) {
+  .export-formats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .export-formats p {
+    padding-top: 0;
+  }
+}
+
+/*
+ * Phone width: the window takes a line of its own under the tab's name and is
+ * as wide as the screen allows, so it pushes the display down and covers nothing.
+ */
+@media (max-width: 640px) {
+  .export {
+    display: contents;
+  }
+
+  .export > .key {
+    margin-left: auto;
+  }
+
+  .export-panel {
+    position: static;
+    flex: none;
+    width: 100%;
+    margin-top: var(--gap-small);
+  }
+}

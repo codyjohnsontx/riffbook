@@ -1,6 +1,6 @@
 // A page for looking at the playing screen by itself, served by the dev
-// server at /player.html. It needs no API and no sign-in: it opens the
-// self-written test files in this folder inside the same frame the app uses.
+// server at /player.html. It needs no API and no sign-in: it opens some of the
+// self-written test files inside the same frame the app uses.
 // The production build does not include it.
 import * as alphaTab from '@coderline/alphatab';
 import { StrictMode, useMemo, useState } from 'react';
