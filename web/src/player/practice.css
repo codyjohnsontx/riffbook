@@ -1,0 +1,240 @@
+/*
+ * Where the practice tools sit: a row of their own under the transport keys,
+ * the loop drawn in the sheet, and the count-in over the tab. Colours,
+ * typefaces, letter sizes and measures all come from ../look/tokens.css.
+ */
+
+/*
+ * ---- The tools: the speed knob with two rows of keys beside it (speed, then
+ * loop and clicks), and the tracks under them. They wrap where the plate is
+ * narrow.
+ *
+ * The group they are in has no box of its own, so its Practice key and the
+ * tools sit among the keys under the tab as if they were two of them.
+ */
+.practice-fold {
+  display: contents;
+}
+
+.practice-fold > .practice {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-small) var(--gap);
+  min-width: 0;
+}
+
+/* Never narrower than its widest key: where that does not fit beside the knob, the rows go under it. */
+.practice-rows {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--gap-small);
+}
+
+.practice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-small) var(--gap);
+}
+
+/* A small window that shows a number, with what the number is beside it. */
+.practice-reading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-small);
+}
+
+.practice-legend {
+  line-height: var(--line-tight);
+}
+
+.practice-tracks {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: var(--gap-small) var(--gap-wide);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.practice-tracks > li {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-small);
+  min-width: 0;
+}
+
+.practice-track {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Wider than a phone the tab's window gets what the keys leave, so the tools
+ * are kept from taking it all: they have a greatest height and scroll past
+ * it, and of a file with many tracks two rows show and the rest are scrolled
+ * to. On a phone, and on a phone held sideways, the page scrolls instead.
+ *
+ * Both boxes are placed, so that the unseen names inside the track keys are
+ * placed from them and scroll with them. Placed from the page, those names
+ * would lie below its end and make it longer.
+ */
+@media (min-width: 641px) and (min-height: 500px) {
+  .practice-fold > .practice {
+    position: relative;
+    max-height: var(--tools-tall);
+    /* Room for the edges of the keys, which a scrolling box would cut off. */
+    margin-inline: calc(-1 * var(--key-pad));
+    padding: 0 var(--key-pad) var(--key-pad);
+    overflow-y: auto;
+  }
+
+  .practice-tracks {
+    position: relative;
+    max-height: calc(2 * var(--key-height) + 3 * var(--gap-small));
+    padding-bottom: var(--gap-small);
+    overflow-y: auto;
+  }
+}
+
+/* The tools are put away until their Practice key is lit, so that they do not take the room of the tab. */
+.practice-fold:not(.open) > .practice {
+  display: none;
+}
+
+/*
+ * A window with room for the tools and the tab: the tools are always shown,
+ * and the Practice key is not. The limits were measured in Chrome with a tab
+ * of six strings and the tools shown.
+ *
+ * Width: from 1366px the tools fit in their rows at both key sizes (236px high
+ * at 1366x900). Narrower they wrap into more rows and scroll (294px at
+ * 1340x900, 352px at 1280x900). At 1280x720 the tab's window is 354px high,
+ * before the keys of later features take about 100px of it.
+ *
+ * Height: at 1366px wide the tab's window is the screen's height less 350px
+ * (418px at 768, 360px at 710, 300px at 650). The keys of later features take
+ * about 58px more, so 710px is the least height that leaves it about 300px.
+ */
+@media (min-width: 1366px) and (min-height: 710px) {
+  .practice-fold > .key {
+    display: none;
+  }
+
+  .practice-fold:not(.open) > .practice {
+    display: flex;
+  }
+}
+
+/*
+ * A low window beside the library, a laptop's for one: three rows of keys
+ * under the transport would leave the tab's window less than the strings and
+ * the sheet need. So every key under the tab is a little smaller there, and
+ * the knob with them.
+ */
+@media (min-width: 641px) and (min-height: 500px) and (max-height: 800px) {
+  .player-keys {
+    --key-height: var(--low-key-height);
+    --key-cap-pad: var(--low-key-cap-pad);
+    --gap-small: var(--low-gap-small);
+    --play-key: var(--low-play-key);
+    --knob: var(--low-knob);
+  }
+}
+
+/*
+ * A narrow window beside the library, a tablet's held upright for one: the
+ * Practice key mostly has a row of its own there, so the open tools give up
+ * a key's height for it. The tools are much taller than their box there, so
+ * the knob starts at its top, where it is seen before anything is scrolled.
+ */
+@media (min-width: 641px) and (max-width: 1100px) and (min-height: 500px) {
+  .practice-fold > .practice {
+    align-items: flex-start;
+    max-height: calc(var(--tools-tall) - var(--key-height));
+  }
+}
+
+/*
+ * Narrower than a tablet the keys stand one or two to a row, and the tab has
+ * little left. Of the open tools two rows show and the rest are scrolled to.
+ */
+@media (min-width: 641px) and (max-width: 767px) and (min-height: 500px) {
+  .practice-fold > .practice {
+    max-height: calc(2 * var(--key-height) + var(--gap-small));
+  }
+}
+
+/* ---- While the ends of a loop are chosen, the window's title line says what to do next. */
+.loop-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--status-pad) var(--gap-small);
+}
+
+/* ---- The loop in the sheet: a faint band with a line above and below, closed at its first and last bar. */
+.sheet-loop {
+  position: absolute;
+  z-index: 0;
+  border-block: var(--loop-line) solid var(--loop-edge);
+  background: var(--loop-mark);
+  pointer-events: none;
+}
+
+.sheet-loop.starts {
+  border-left: var(--loop-line) solid var(--loop-edge);
+}
+
+.sheet-loop.ends {
+  border-right: var(--loop-line) solid var(--loop-edge);
+}
+
+/* ---- The count-in: large digits over the tab, which is dimmed under them. */
+.player-window > .glass-body {
+  position: relative;
+}
+
+.count-in {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: var(--count-in-veil);
+  font-family: var(--font-seg7);
+  font-size: var(--type-count-in);
+  line-height: 1;
+  text-shadow: var(--count-in-glow);
+  pointer-events: none;
+}
+
+/* Phone width, or a phone held sideways: the Practice key and each part of the tools fill the width of the screen, as the keys above them do. */
+@media (max-width: 640px), (max-height: 499px) {
+  .practice-fold > .key,
+  .practice .key-group,
+  .practice .key-group > .key,
+  .practice-rows > .practice-row > .key,
+  .practice-tracks > li > .key {
+    flex: 1 1 auto;
+  }
+
+  /* The knob keeps a row to itself, and the keys beside it on a wider screen go under it. */
+  .practice-rows {
+    flex: 1 1 100%;
+  }
+
+  /* Each track is its name with its two keys under it. */
+  .practice-tracks > li {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
+  .practice-track {
+    flex: 1 1 100%;
+  }
+}

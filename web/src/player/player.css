@@ -56,14 +56,14 @@
   overflow: hidden;
 }
 
-/* ---- Notes display. With the sheet below it, it is as tall as its strings need; alone, it fills the window. */
+/* ---- Notes display. With the sheet below it, it is at most as tall as its strings need; without, it fills the window. */
 .notes {
   position: relative;
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-direction: column;
   height: calc(var(--strings, 2) * var(--note-row) + 2 * var(--note-pad));
-  min-height: 0;
+  min-height: calc(var(--strings, 2) * var(--type-fret-min) + 2 * var(--note-pad));
   container-type: size;
 }
 
@@ -164,7 +164,7 @@
 /* ---- Sheet display: alphaTab's drawing, scrolled inside the window. */
 .sheet {
   flex: 1;
-  min-height: 0;
+  min-height: var(--sheet-least);
   overflow: auto;
 }
 
@@ -176,6 +176,7 @@
   display: block;
   flex: none;
   height: 0;
+  min-height: 0;
   overflow: hidden;
   visibility: hidden;
 }

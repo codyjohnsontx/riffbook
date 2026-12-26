@@ -1,8 +1,9 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent, Ref } from 'react';
 import { createSheet, prefersReducedMotion } from './engine.ts';
-import type { Sheet, SheetEvents, SheetLook } from './engine.ts';
+import type { Rect, Sheet, SheetEvents, SheetLook } from './engine.ts';
 import type { Score } from './notes.ts';
+import type { Loop, Practice } from './practice.ts';
 
 const STRING_COLOURS = 8;
 
@@ -27,7 +28,28 @@ function readLook(element: HTMLElement): SheetLook {
 export type Transport = Pick<Sheet, 'play' | 'pause' | 'seekBar' | 'restart' | 'loadSound'>;
 
 /** What the player reports while the sheet is on the screen. */
-export type PlayerEvents = Pick<SheetEvents, 'onSound' | 'onPlaying' | 'onPosition' | 'onTimes' | 'onHeld'>;
+export type PlayerEvents = Pick<SheetEvents, 'onSound' | 'onPlaying' | 'onPosition' | 'onTimes' | 'onHeld' | 'onTempo' | 'onCountIn'>;
+
+/** Where the bars of a loop were drawn: one place for each line of the sheet the loop is on. */
+function loopMarks(sheet: Sheet, loop: Loop) {
+  const lines: Rect[] = [];
+  for (let bar = loop.from; bar <= loop.to; bar += 1) {
+    const rect = sheet.barRect(bar);
+    const line = lines.at(-1);
+    if (!rect) {
+      continue;
+    }
+    if (line && line.y === rect.y) {
+      const right = Math.max(line.x + line.width, rect.x + rect.width);
+      line.x = Math.min(line.x, rect.x);
+      line.width = right - line.x;
+      line.height = Math.max(line.height, rect.height);
+    } else {
+      lines.push({ ...rect });
+    }
+  }
+  return lines;
+}
 
 type SheetDisplayProps = {
   score: Score;
@@ -38,7 +60,12 @@ type SheetDisplayProps = {
   autoScroll: boolean;
   /** How many times a bar was chosen by hand. Each time, the marked bar is brought into view. */
   choices: number;
-  onPickBar: (bar: number) => void;
+  /** A bar was clicked. `extend` is true for a click with Shift held, which asks for a loop up to that bar. */
+  onPickBar: (bar: number, extend: boolean) => void;
+  /** How the player plays the tab: speed, loop, clicks, mutes and solos. */
+  practice: Practice;
+  /** The bars to draw as a loop. While a loop is being chosen this is its first end. */
+  loop: Loop | null;
   events: PlayerEvents;
   /** Gives the keys of the screen the player. Before the sheet is made, and after it is gone, they do nothing. */
   ref?: Ref<Transport>;
@@ -47,7 +74,19 @@ type SheetDisplayProps = {
 };
 
 /** The sheet display: alphaTab's own notation and tab for the track, with the chosen bar marked. */
-export function SheetDisplay({ score, trackIndex, bar, autoScroll, choices, onPickBar, events, hidden, ref }: SheetDisplayProps) {
+export function SheetDisplay({
+  score,
+  trackIndex,
+  bar,
+  autoScroll,
+  choices,
+  onPickBar,
+  practice,
+  loop,
+  events,
+  hidden,
+  ref,
+}: SheetDisplayProps) {
   const scroller = useRef<HTMLElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const shownTrack = useRef(trackIndex);
@@ -96,6 +135,8 @@ export function SheetDisplay({ score, trackIndex, bar, autoScroll, choices, onPi
       onPosition: (at, tick, jumped) => made.sheet && latest.current.onPosition(at, tick, jumped),
       onTimes: (times) => made.sheet && latest.current.onTimes(times),
       onHeld: () => made.sheet && latest.current.onHeld(),
+      onTempo: (bpm) => made.sheet && latest.current.onTempo(bpm),
+      onCountIn: (beat) => made.sheet && latest.current.onCountIn(beat),
     });
     player.current = made.sheet;
     return () => {
@@ -104,6 +145,11 @@ export function SheetDisplay({ score, trackIndex, bar, autoScroll, choices, onPi
       made.sheet = undefined;
     };
   }, [score]);
+
+  // The player is told how to play each time a setting changes, and again when a sheet is made.
+  useEffect(() => {
+    player.current?.setPractice(practice);
+  }, [score, practice]);
 
   // Waits for the first drawing to finish or fail: alphaTab is not ready to be given another track before it.
   useEffect(() => {
@@ -116,6 +162,12 @@ export function SheetDisplay({ score, trackIndex, bar, autoScroll, choices, onPi
   const mark = drawing?.sheet.barRect(bar) ?? null;
   const markTop = mark?.y;
   const markHeight = mark?.height;
+  const loopFrom = loop?.from;
+  const loopTo = loop?.to;
+  const looped = useMemo(
+    () => (drawing && loopFrom !== undefined && loopTo !== undefined ? loopMarks(drawing.sheet, { from: loopFrom, to: loopTo }) : []),
+    [drawing, loopFrom, loopTo],
+  );
 
   useEffect(() => {
     const view = scroller.current;
@@ -137,7 +189,7 @@ export function SheetDisplay({ score, trackIndex, bar, autoScroll, choices, onPi
     const box = host.current!.getBoundingClientRect();
     const picked = drawing?.sheet.barAt(event.clientX - box.left, event.clientY - box.top);
     if (picked !== null && picked !== undefined) {
-      onPickBar(picked);
+      onPickBar(picked, event.shiftKey);
     }
   }
 
@@ -146,8 +198,16 @@ export function SheetDisplay({ score, trackIndex, bar, autoScroll, choices, onPi
     <section className="sheet" aria-label="Sheet" hidden={hidden} tabIndex={0} ref={scroller}>
       {failed && <p role="alert">The sheet could not be drawn.</p>}
       {!failed && !drawing && <p className="quiet">Drawing the sheet.</p>}
-      <div className="sheet-page" onClick={pick}>
+      {/* A click with Shift held would otherwise select the words of the page from wherever the last click was. */}
+      <div className="sheet-page" onClick={pick} onMouseDown={(event) => event.shiftKey && event.preventDefault()}>
         {/* Drawn behind the sheet, so it never covers what alphaTab draws. */}
+        {looped.map((line, i) => (
+          <span
+            key={i}
+            className={`sheet-loop${i === 0 ? ' starts' : ''}${i === looped.length - 1 ? ' ends' : ''}`}
+            style={{ left: line.x, top: line.y, width: line.width, height: line.height }}
+          />
+        ))}
         {mark && (
           <span
             className="sheet-mark"

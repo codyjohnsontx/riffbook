@@ -31,6 +31,7 @@ const sheet = {
   pause: vi.fn<Sheet['pause']>(),
   seekBar: vi.fn<Sheet['seekBar']>(),
   restart: vi.fn<Sheet['restart']>(),
+  setPractice: vi.fn<Sheet['setPractice']>(),
   loadSound: vi.fn<Sheet['loadSound']>(),
   destroy: vi.fn<Sheet['destroy']>(),
 };
@@ -165,17 +166,18 @@ test('opening a tab loads it from the API and shows its name, its first bar and 
   expect(trackIndex).toBe(0);
 });
 
-test('the keys under the window are the transport, auto-scroll and the two displays, and nothing else', async () => {
+test('the keys under the window are the transport and the two displays, then the practice tools', async () => {
   await openPorchSteps();
 
   const tabScreen = within(screen.getByRole('main'));
   const names = (keys: HTMLElement[]) => keys.map((button) => button.getAttribute('aria-label') ?? button.textContent);
-  expect(names(tabScreen.getAllByRole('button'))).toEqual([
+  // The practice tools are a group of their own, tested in PracticeTools.test.tsx.
+  const tools = tabScreen.getByRole('group', { name: 'Practice tools' });
+  expect(names(tabScreen.getAllByRole('button').filter((button) => !tools.contains(button)))).toEqual([
     'Play',
     'Restart',
     'Prev bar',
     'Next bar',
-    'Auto-scroll',
     'Notes',
     'Sheet',
   ]);
@@ -185,7 +187,6 @@ test('the keys under the window are the transport, auto-scroll and the two displ
     'Prev bar',
     'Next bar',
   ]);
-  expect(tabScreen.queryByRole('slider')).toBeNull();
 });
 
 test('a row of the library opens its tab, and the Library key closes it again', async () => {
@@ -977,6 +978,7 @@ test('last played is saved once for each time the tab is opened, when it is firs
   fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
   fireEvent.click(screen.getByRole('link', { name: 'Porch Steps' }));
   await screen.findByRole('heading', { name: 'Porch Steps' });
+  await waitFor(() => expect(createSheet).toHaveBeenCalledTimes(2));
   soundsReady();
   playerPlays(0, 0);
   expect(posts()).toEqual([LAST_PLAYED, LAST_PLAYED]);

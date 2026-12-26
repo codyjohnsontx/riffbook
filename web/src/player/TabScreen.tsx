@@ -88,6 +88,7 @@ function OpenTab({ tabId }: { tabId: string }) {
           instruments={text(tab.instruments)}
           tunings={text(tab.tunings)}
           file={file}
+          tabId={tabId}
           onPlayed={savePlayed}
         />
       </main>
