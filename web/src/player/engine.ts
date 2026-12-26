@@ -45,6 +45,9 @@ export function readScore(bytes: Uint8Array, format: string | null): Score {
   return score;
 }
 
+/** A first drawing that has not finished after this long counts as failed. */
+export const DRAWING_GIVE_UP_AFTER_MS = 30_000;
+
 export type Rect = { x: number; y: number; width: number; height: number };
 
 /** The colours and letter sizes of the sheet, read from the look by whoever draws it. */
@@ -113,7 +116,8 @@ function contains(bounds: { x: number; y: number; w: number; h: number }, x: num
 /**
  * Starts alphaTab drawing one track of a score into `host`. `onDrawn` runs
  * each time a drawing is finished (the first one, and again after a resize or
- * a change of track); `onError` if alphaTab cannot draw it.
+ * a change of track); `onError` if alphaTab cannot draw it, or if the first
+ * drawing takes too long.
  */
 export function createSheet(
   host: HTMLElement,
@@ -169,6 +173,11 @@ export function createSheet(
   settings.player.scrollMode = alphaTab.ScrollMode.Off;
 
   const api = new alphaTab.AlphaTabApi(host, settings);
+  // alphaTab draws in a worker file and says nothing when that file does not load, so the wait for the first drawing has an end.
+  const givingUp = setTimeout(onError, DRAWING_GIVE_UP_AFTER_MS);
+  const answered = () => clearTimeout(givingUp);
+  api.postRenderFinished.on(answered);
+  api.renderer.error.on(answered);
   api.postRenderFinished.on(onDrawn);
   api.renderer.error.on(onError);
   api.renderScore(score, [trackIndex]);
@@ -187,6 +196,7 @@ export function createSheet(
       return masterBars().find((bar) => contains(bar.realBounds, x, y))?.index ?? null;
     },
     destroy() {
+      answered();
       api.destroy();
     },
   };

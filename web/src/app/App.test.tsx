@@ -1,9 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { GIVE_UP_AFTER_MS, RETRY_EVERY_MS, SLOW_AFTER_MS } from './api.ts';
 import { App } from './App.tsx';
 import appStyles from './App.css?raw';
+import libraryStyles from '../library/library.css?raw';
+import { applyLayout as applyScreenLayout } from '../test-layout.ts';
 
 // The API is mocked at fetch. Each test says how it answers, by path.
 type Answer = () => Response | Promise<Response>;
@@ -172,23 +174,16 @@ test('a failed sign-out keeps the session and says so', async () => {
   expect(screen.getByText('player@example.com')).toBeDefined();
 });
 
-/** Applies the app's layout as on a screen wider than a phone. jsdom has no width, so the media rules are picked here. */
-function applyWideLayout() {
-  const style = document.head.appendChild(document.createElement('style'));
-  style.textContent = appStyles;
-  const wide = Array.from(style.sheet!.cssRules)
-    .filter((rule) => rule instanceof CSSMediaRule)
-    .filter((rule) => rule.media.mediaText.includes('min-width'))
-    .flatMap((rule) => Array.from(rule.cssRules, (inner) => inner.cssText));
-  style.textContent = wide.join('\n');
-  onTestFinished(() => style.remove());
+/** Applies the layout of the app and the library as on a screen of this size. */
+function applyLayout(width: number, height: number) {
+  applyScreenLayout(appStyles + libraryStyles, width, height);
 }
 
 test('on a wide screen the right column fills all three rows, with a tab open or not', async () => {
   answers['/api/me'] = signedIn;
   answers['/api/tabs/1'] = status(404);
   answers['/api/tabs/1/content'] = status(404);
-  applyWideLayout();
+  applyLayout(1024, 768);
   renderAt('/');
 
   const rows = async () => {
@@ -200,4 +195,47 @@ test('on a wide screen the right column fills all three rows, with a tab open or
   cleanup();
   renderAt('/tabs/1');
   expect(await rows()).toBe('1 / -1');
+});
+
+/** What the layout does with the parts of the signed-in frame. */
+async function layoutAt(path: string) {
+  answers['/api/me'] = signedIn;
+  renderAt(path);
+  // Looked up without its name, which a hidden part does not have.
+  const sidebar = await screen.findByRole('complementary', { hidden: true });
+  const shown = (part: Element) => getComputedStyle(part).display !== 'none';
+  return {
+    library: shown(sidebar),
+    tab: shown(screen.getByRole('main', { hidden: true }).parentElement!),
+    backKey: shown(document.querySelector('.to-library')!),
+    // In the two columns the list may shrink to what is left of the screen, and scrolls inside its window.
+    listMayShrink: getComputedStyle(document.querySelector('.library-list')!).minHeight === '0px',
+  };
+}
+
+test.each([
+  [390, 844],
+  [640, 900],
+  // Phones held sideways: wide, but too low for a list under the search and the filter.
+  [812, 375],
+  [844, 390],
+  [932, 430],
+])('a %i by %i screen shows one screen at a time, with the list at its full height', async (width, height) => {
+  applyLayout(width, height);
+
+  expect(await layoutAt('/')).toEqual({ library: true, tab: false, backKey: true, listMayShrink: false });
+  cleanup();
+  expect(await layoutAt('/tabs/1')).toEqual({ library: false, tab: true, backKey: true, listMayShrink: false });
+});
+
+test.each([
+  [1024, 600],
+  [1024, 768],
+  [1440, 900],
+])('a %i by %i screen shows the library beside the tab, with the list scrolling in its window', async (width, height) => {
+  applyLayout(width, height);
+
+  expect(await layoutAt('/')).toEqual({ library: true, tab: true, backKey: false, listMayShrink: true });
+  cleanup();
+  expect(await layoutAt('/tabs/1')).toEqual({ library: true, tab: true, backKey: false, listMayShrink: true });
 });
