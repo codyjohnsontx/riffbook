@@ -68,7 +68,7 @@ test('each format says what its file is, and Guitar Pro 7 and MIDI say what they
   fireEvent.click(exportKey());
 
   expect(about(formatKey('Guitar Pro 7'))).toBe(
-    'The tab, for Guitar Pro 7 and later. .gpSome details change: bends and whammy bar moves with more than three points are simplified or left out, a bend grace note becomes a full note and makes the rest of its bar late, and slurs, trill speed, and volume and balance changes during the tune are lost.',
+    'The tab, for Guitar Pro 7 and later. .gpSome details change or are lost, for example complex bends, slurs, exact tempos, and the timing after a short bar in the middle of the tune. alphaTex keeps them.',
   );
   expect(about(formatKey('alphaTex'))).toBe('The whole tab, as text. .alphatex');
   expect(about(formatKey('MIDI'))).toBe('Sound only. .midLoses strings, frets and tab marks. Repeats are written out.');

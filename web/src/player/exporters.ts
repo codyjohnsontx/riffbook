@@ -200,7 +200,7 @@ export const EXPORT_FORMATS: ExportFormat[] = [
     extension: 'gp',
     mime: 'application/octet-stream',
     about: 'The tab, for Guitar Pro 7 and later.',
-    loses: 'Some details change: bends and whammy bar moves with more than three points are simplified or left out, a bend grace note becomes a full note and makes the rest of its bar late, and slurs, trill speed, and volume and balance changes during the tune are lost.',
+    loses: 'Some details change or are lost, for example complex bends, slurs, exact tempos, and the timing after a short bar in the middle of the tune. alphaTex keeps them.',
     write: writeGuitarPro,
   },
   {

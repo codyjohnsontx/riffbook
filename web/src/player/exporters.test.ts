@@ -228,10 +228,12 @@ test('a Guitar Pro 7 file has the strings of a transposed part tuned as they sou
   expect(back.tracks[2].staves[0].tuningName).toBe(score.tracks[2].staves[0].tuningName);
 });
 
-// The menu says these change or are lost. When a later alphaTab keeps one, its test fails and the menu's note has to change.
-describe('a Guitar Pro 7 file changes or leaves out what the menu says it does', () => {
+// The README lists these, and the menu names some of them and says alphaTex keeps them. When a later alphaTab
+// keeps one in a Guitar Pro 7 file, its test fails, and the list and the menu's note have to change.
+describe('a Guitar Pro 7 file changes or leaves out, and an alphaTex file keeps,', () => {
   const firstBeat = (score: Score) => score.tracks[0].staves[0].bars[0].voices[0].beats[0];
   const exported = (score: Score) => readScore(format('gp7').write(score), 'gp');
+  const asAlphaTex = (score: Score) => readScore(format('alphatex').write(score), 'alphatex');
 
   test.each([
     ['(0 4)', [0, 4], [0, 4]],
@@ -244,6 +246,7 @@ describe('a Guitar Pro 7 file changes or leaves out what the menu says it does',
     const score = read(`5.3{b ${points}}.1`);
 
     expect(bendOf(score)).toEqual(before);
+    expect(bendOf(asAlphaTex(score))).toEqual(before);
     expect(bendOf(exported(score))).toEqual(after);
   });
 
@@ -257,6 +260,7 @@ describe('a Guitar Pro 7 file changes or leaves out what the menu says it does',
     const score = read(`5.3.1{tb ${points}}`);
 
     expect(whammyOf(score)).toEqual(before);
+    expect(whammyOf(asAlphaTex(score))).toEqual(before);
     expect(whammyOf(exported(score))).toEqual(after);
   });
 
@@ -267,8 +271,29 @@ describe('a Guitar Pro 7 file changes or leaves out what the menu says it does',
 
     // The grace note takes its time from the half note, which otherwise starts at 1920.
     expect(startsOf(score)).toEqual([0, 960, 1920, 2160]);
+    expect(startsOf(asAlphaTex(score))).toEqual([0, 960, 1920, 2160]);
     // As a full eighth note it lasts all of its 480 ticks.
     expect(startsOf(exported(score))).toEqual([0, 960, 1920, 2400]);
+  });
+
+  test('a short bar after the first, which makes the bars after it late', () => {
+    const startsOf = (score: Score) => score.masterBars.map((bar) => bar.start);
+    // A whole note (3840 ticks), a bar of one quarter note (960), and a whole note.
+    const score = read('3.3.1 | \\ac 3.3.4 | 3.3.1');
+
+    expect(startsOf(score)).toEqual([0, 3840, 4800]);
+    expect(startsOf(asAlphaTex(score))).toEqual([0, 3840, 4800]);
+    // As a full bar of 4/4 the short one lasts 3840 ticks.
+    expect(startsOf(exported(score))).toEqual([0, 3840, 7680]);
+  });
+
+  test('a tempo that is not a whole number', () => {
+    const tempoOf = (score: Score) => score.masterBars.flatMap((bar) => bar.tempoAutomations.map((tempo) => tempo.value));
+    const score = read('\\tempo 90.5 . 3.3.1 | \\tempo 100.7 3.3.1');
+
+    expect(tempoOf(score)).toEqual([90.5, 100.7]);
+    expect(tempoOf(asAlphaTex(score))).toEqual([90.5, 100.7]);
+    expect(tempoOf(exported(score))).toEqual([90, 100]);
   });
 
   test('the speed of a trill', () => {
@@ -277,6 +302,7 @@ describe('a Guitar Pro 7 file changes or leaves out what the menu says it does',
     const score = read('3.6{tr 5 32}.1');
 
     expect(speedOf(score)).toBe(ThirtySecond);
+    expect(speedOf(asAlphaTex(score))).toBe(ThirtySecond);
     expect(firstBeat(exported(score)).notes[0].isTrill).toBe(true);
     expect(speedOf(exported(score))).toBe(Sixteenth);
   });
@@ -286,6 +312,7 @@ describe('a Guitar Pro 7 file changes or leaves out what the menu says it does',
     const score = read('5.3{slur s1}.2 7.3{slur s1}.2');
 
     expect(slurredTo(score)).toBe(7);
+    expect(slurredTo(asAlphaTex(score))).toBe(7);
     expect(slurredTo(exported(score))).toBeUndefined();
   });
 
@@ -299,6 +326,7 @@ describe('a Guitar Pro 7 file changes or leaves out what the menu says it does',
     const score = read('5.3.2 5.3.2{volume 8 balance 4}');
 
     expect(changesOf(score)).toEqual([Volume, Balance]);
+    expect(changesOf(asAlphaTex(score))).toEqual([Volume, Balance]);
     expect(changesOf(exported(score))).toEqual([]);
   });
 });
