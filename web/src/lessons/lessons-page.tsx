@@ -1,5 +1,7 @@
 // A page for looking at the lessons by themselves, served by the dev server
-// at /lessons.html. It needs no API and no sign-in: it opens the saved
+// at /lessons-page.html. It is not called lessons.html, because the dev
+// server would then answer the app's own address /lessons with it.
+// It needs no API and no sign-in: it opens the saved
 // lessons inside the same frame the app uses, and two more that show what
 // the page says when a lesson names things Riffbook does not have, or cannot
 // be loaded. The production build does not include it.
@@ -36,7 +38,7 @@ const EXAMPLES: LessonEntry[] = [
 ];
 
 function LessonsPage() {
-  // lessons.html#2 opens the third lesson straight away.
+  // lessons-page.html#2 opens the third lesson straight away.
   const [open, setOpen] = useState(() => Math.min(EXAMPLES.length - 1, Number(location.hash.slice(1)) || 0));
   const entry = EXAMPLES[open];
 

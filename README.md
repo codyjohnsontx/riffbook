@@ -154,7 +154,7 @@ The app comes with five voices, each about 0.6 MB of MP3 files in `web/public/vo
 | A lesson's text | 1 to 2 kB | |
 | The recordings of one lesson in one voice | 160 to 235 kB | already compressed |
 
-To see and hear the lessons without an API or a sign-in, run `npm run dev` and open `/lessons.html`. It opens the saved lessons in the same frame the app uses, and two checks: a lesson that names things Riffbook does not have, and one whose file is missing. At phone width it shows the lesson alone; add `#0` to `#4` to the address to pick one. It is for development and is not part of `npm run build`.
+To see and hear the lessons without an API or a sign-in, run `npm run dev` and open `/lessons-page.html`. It opens the saved lessons in the same frame the app uses, and two checks: a lesson that names things Riffbook does not have, and one whose file is missing. At phone width it shows the lesson alone; add `#0` to `#4` to the address to pick one. It is for development and is not part of `npm run build`.
 
 ## License
 
