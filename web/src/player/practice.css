@@ -101,26 +101,32 @@
   }
 }
 
-/*
- * Beside the library in a window that is narrow or low, a tablet's or a small
- * laptop's for one, the tools would take the room of the tab. They are put
- * away there until their Practice key is lit, as on a phone.
- */
-@media (min-width: 641px) and (min-height: 500px) and (max-width: 1100px),
-  (min-width: 641px) and (min-height: 500px) and (max-height: 800px) {
-  .practice-fold:not(.open) > .practice {
-    display: none;
-  }
+/* The tools are put away until their Practice key is lit, so that they do not take the room of the tab. */
+.practice-fold:not(.open) > .practice {
+  display: none;
 }
 
 /*
- * Everywhere else that key is not shown: a wide and high window has room for
- * the tools and the tab, and on a phone the screen has a Practice key of its
- * own, which brings the tools in.
+ * A window with room for the tools and the tab: the tools are always shown,
+ * and the Practice key is not. The limits were measured in Chrome with a tab
+ * of six strings and the tools shown.
+ *
+ * Width: from 1366px the tools fit in their rows at both key sizes (236px high
+ * at 1366x900). Narrower they wrap into more rows and scroll (294px at
+ * 1340x900, 352px at 1280x900). At 1280x720 the tab's window is 354px high,
+ * before the keys of later features take about 100px of it.
+ *
+ * Height: at 1366px wide the tab's window is the screen's height less 350px
+ * (418px at 768, 360px at 710, 300px at 650). The keys of later features take
+ * about 58px more, so 710px is the least height that leaves it about 300px.
  */
-@media (max-width: 640px), (max-height: 499px), (min-width: 1101px) and (min-height: 801px) {
+@media (min-width: 1366px) and (min-height: 710px) {
   .practice-fold > .key {
     display: none;
+  }
+
+  .practice-fold:not(.open) > .practice {
+    display: flex;
   }
 }
 
@@ -143,9 +149,8 @@
 /*
  * A narrow window beside the library, a tablet's held upright for one: the
  * Practice key mostly has a row of its own there, so the open tools give up
- * a key's height for it and the tab keeps what it had. The tools are much
- * taller than their box there, so the knob starts at its top, where it is
- * seen before anything is scrolled.
+ * a key's height for it. The tools are much taller than their box there, so
+ * the knob starts at its top, where it is seen before anything is scrolled.
  */
 @media (min-width: 641px) and (max-width: 1100px) and (min-height: 500px) {
   .practice-fold > .practice {
@@ -208,8 +213,9 @@
   pointer-events: none;
 }
 
-/* Phone width, or a phone held sideways: each part of the tools is a row that fills the screen, as the keys above them are. */
+/* Phone width, or a phone held sideways: the Practice key and each part of the tools fill the width of the screen, as the keys above them do. */
 @media (max-width: 640px), (max-height: 499px) {
+  .practice-fold > .key,
   .practice .key-group,
   .practice .key-group > .key,
   .practice-rows > .practice-row > .key,

@@ -38,13 +38,9 @@ function loopReading(loop: Practice['loop']) {
 }
 
 /**
- * The tools, with a Practice key of their own. The styles (practice.css) show
- * the key only beside the library in a window that is narrow or low, a
- * tablet's or a small laptop's for one: the tools would take the room of the
- * tab there, so they are put away until the key is lit. In every other
- * window the key is not shown and the tools always are. On a phone the
- * screen has its own Practice key, and brings these tools in only while that
- * one is lit.
+ * The tools, with the Practice key that shows them and puts them away. The
+ * styles (practice.css) decide where that key is needed: in a window with room
+ * for the tools and the tab they show the tools always, and not the key.
  */
 export function PracticeTools(props: PracticeToolsProps) {
   const [open, setOpen] = useState(false);

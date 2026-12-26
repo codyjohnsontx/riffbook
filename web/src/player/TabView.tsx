@@ -1,6 +1,6 @@
 // The playing screen for one tab file. This module and everything it imports
 // (alphaTab among it) is loaded when a tab opens, not with the app.
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { TabFile } from '../app/api.ts';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
@@ -33,22 +33,6 @@ type TabViewProps = {
   /** Runs once, the first time the tab is heard after it was opened. */
   onPlayed?: () => void;
 };
-
-/** The phone layout of the styles: phone width, or a phone held sideways. Only there are the practice tools a drawer, opened with the Practice key. */
-const PHONE_WIDTH = '(max-width: 640px), (max-height: 499px)';
-
-function isPhoneWidth() {
-  return typeof matchMedia === 'function' && matchMedia(PHONE_WIDTH).matches;
-}
-
-function onWidthChange(changed: () => void) {
-  if (typeof matchMedia !== 'function') {
-    return () => {};
-  }
-  const query = matchMedia(PHONE_WIDTH);
-  query.addEventListener('change', changed);
-  return () => query.removeEventListener('change', changed);
-}
 
 /** Space is left alone where it already does something: it types in a field and presses a key that has the focus. */
 function usesSpace(target: EventTarget | null) {
@@ -102,8 +86,6 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
   const [playing, setPlaying] = useState(false);
   const [held, setHeld] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
-  const phone = useSyncExternalStore(onWidthChange, isPhoneWidth);
-  const [drawerOpen, setDrawerOpen] = useState(false);
   /** The tab's own tempo where the player is. */
   const [tempo, setTempo] = useState(score.tempo);
   /** The beat of the count-in being heard, if any. */
@@ -341,11 +323,6 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
             Next bar
           </LitButton>
         </div>
-        {phone && (
-          <LitButton pressed={drawerOpen} onClick={() => setDrawerOpen(!drawerOpen)}>
-            Practice
-          </LitButton>
-        )}
         <div className="key-group" role="group" aria-label="Displays">
           <LitButton pressed={shown.notes} onClick={() => toggle('notes')}>
             Notes
@@ -354,19 +331,17 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
             Sheet
           </LitButton>
         </div>
-        {(!phone || drawerOpen) && (
-          <PracticeTools
-            practice={practice}
-            onChange={changePractice}
-            tracks={tracks}
-            tempo={tempo}
-            choosingLoop={choosing !== null}
-            onSetLoop={chooseLoop}
-            onClearLoop={clearLoop}
-            autoScroll={autoScroll}
-            onAutoScroll={setAutoScroll}
-          />
-        )}
+        <PracticeTools
+          practice={practice}
+          onChange={changePractice}
+          tracks={tracks}
+          tempo={tempo}
+          choosingLoop={choosing !== null}
+          onSetLoop={chooseLoop}
+          onClearLoop={clearLoop}
+          autoScroll={autoScroll}
+          onAutoScroll={setAutoScroll}
+        />
       </div>
     </>
   );
