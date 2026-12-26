@@ -64,7 +64,7 @@ The window has three displays, each switched by its own key. The last one lit st
 - **Sheet** is alphaTab's own drawing of the track: tab, with standard notation when the file has it. The chosen bar is marked. Click a bar to choose it.
 - **Fretboard** draws the neck of the chosen track and lights the notes under the sheet's cursor. It starts switched off. More about it is below.
 
-A file with more than one track gets a track selector. A track the file has no tab for (a piano part, say) still shows its sheet, and the notes and fretboard displays say there are no frets to show. A file that cannot be read shows a message in place of the displays. At phone width the window takes the height the screen has left between the tab's name and the keys.
+A file with more than one track gets a track selector. A track the file has no tab for (a piano part, say) still shows its sheet, and the notes and fretboard displays say there are no frets to show. A file that cannot be read shows a message in place of the displays. At phone width the window takes the height the screen has left between the tab's name and the keys. A window too short for the displays that are shown scrolls.
 
 **The transport** is the row of keys under the window. alphaTab's synthesizer plays every track of the file with the Sonivox SoundFont.
 
@@ -104,8 +104,8 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 50 kB | 17 kB |
-| alphaTab | 1,250 kB | 307 kB |
+| The playing screen (`TabView`), code and styles | 51 kB | 17 kB |
+| alphaTab | 1,250 kB | 308 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
 
