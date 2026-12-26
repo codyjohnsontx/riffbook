@@ -4,8 +4,9 @@
  * The input is untrusted, so every pass over it is linear, its size is capped, and none of its text is
  * copied into the alphaTex. Anything that is not understood ends up in `issues` with its position.
  *
- * Guitar and bass blocks become two tracks of one tab. A known limit: a single 5-string block without names, next
- * to several 6-string blocks, may be a guitar block with a string missing, so it is reported and not read as a bass.
+ * Guitar and bass blocks become two tracks of one tab. A known limit: a single 5-string block that does not have all
+ * the usual bass string names, next to several 6-string blocks, may be a guitar block with a string missing, so it is
+ * reported and not read as a bass.
  *
  * Plain-text tabs are ambiguous. The reader reports most of what it guessed, but not every guess, and odd
  * layouts can still be misread without an issue.
