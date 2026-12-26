@@ -22,6 +22,7 @@ class FakeAudioContext {
   state = 'suspended';
   destination = {};
   started: FakeSource[] = [];
+  volume = { gain: { value: 1 }, connect: vi.fn() };
   closed = false;
   /** Whether the browser lets the sound start. */
   static allowed = true;
@@ -30,7 +31,7 @@ class FakeAudioContext {
     FakeAudioContext.made.push(this);
   }
   createGain() {
-    return { gain: { value: 1 }, connect: vi.fn() };
+    return this.volume;
   }
   createBufferSource() {
     return new FakeSource(this);
@@ -222,7 +223,7 @@ test('a browser without sound output shows timed text and never speaks itself', 
   expect(speak).not.toHaveBeenCalled();
 });
 
-test('pause holds the sound output, mute lets the recording run, and close lets go of it', async () => {
+test('pause holds the sound output, and close lets go of it', () => {
   const narrator = createNarrator();
   narrator.unlock();
   const [context] = FakeAudioContext.made;
@@ -231,7 +232,36 @@ test('pause holds the sound output, mute lets the recording run, and close lets 
   expect(context.state).toBe('suspended');
   narrator.resume();
   expect(context.state).toBe('running');
-  narrator.setMuted(true);
   narrator.close();
   expect(context.closed).toBe(true);
+});
+
+test('a muted sentence is silent and still runs to its end', async () => {
+  files['/voices/heart/recordings.json'] = json({ sentences: { 'One.': { file: 'one.mp3' } } });
+  files['/voices/heart/one.mp3'] = sound();
+  const narrator = createNarrator();
+  narrator.unlock();
+  await narrator.load(heart, ['One.']);
+  const ended = vi.fn();
+  narrator.speak('One.', ended);
+  const [context] = FakeAudioContext.made;
+  const [source] = context.started;
+  expect(context.volume.gain.value).toBe(1);
+
+  narrator.setMuted(true);
+  expect(context.volume.gain.value).toBe(0);
+  expect(context.state).toBe('running');
+  expect(source.stopped).toBe(false);
+  source.onended?.();
+  expect(ended).toHaveBeenCalledTimes(1);
+
+  narrator.setMuted(false);
+  expect(context.volume.gain.value).toBe(1);
+});
+
+test('a voice muted before the sound output is opened starts silent', () => {
+  const narrator = createNarrator();
+  narrator.setMuted(true);
+  narrator.unlock();
+  expect(FakeAudioContext.made[0].volume.gain.value).toBe(0);
 });

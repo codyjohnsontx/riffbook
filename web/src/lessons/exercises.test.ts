@@ -50,6 +50,20 @@ test('the levels of an exercise keep one tempo, and each has every note of the l
   }
 });
 
+test('the pentatonic climb goes up the shape for two bars, and comes back down to the root in the last two', () => {
+  const found = findExercise('pentatonic-climb');
+  if (!found.ok) {
+    throw new Error(found.message);
+  }
+  const bars = read(found.exercise.levels[0].tex).tracks[0].staves[0].bars.map((bar) =>
+    bar.voices[0].beats.flatMap((beat) => beat.notes.map((note) => note.realValue)),
+  );
+  // A minor pentatonic at the fifth fret as MIDI notes, from the A on the lowest string to the C on the highest.
+  const shape = [45, 48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72];
+  expect([...bars[0], ...bars[1]]).toEqual(shape);
+  expect([...bars[2], ...bars[3]]).toEqual(shape.slice(0, -1).reverse());
+});
+
 test('an exercise is found by its name, and one that is not stored gets a message', () => {
   const found = findExercise(' gravel-road ');
   expect(found.ok && found.exercise.title).toBe('Gravel Road riff');

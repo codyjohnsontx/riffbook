@@ -8,7 +8,7 @@ import { SoftKey } from '../look/SoftKey.tsx';
 import { readScore } from '../player/engine.ts';
 import type { Sound } from '../player/engine.ts';
 import { trackInfos } from '../player/notes.ts';
-import { DEFAULT_PRACTICE, heardTempo, nudgeSpeed, SPEED_MAX, SPEED_MIN } from '../player/practice.ts';
+import { DEFAULT_PRACTICE, heardTempo, nudgeSpeed, SPEED_MAX } from '../player/practice.ts';
 import type { Loop, Practice } from '../player/practice.ts';
 import { SheetDisplay } from '../player/SheetDisplay.tsx';
 import type { Transport } from '../player/SheetDisplay.tsx';
@@ -132,6 +132,9 @@ type LevelProps = {
   onPractice: (to: (was: Practice) => Practice) => void;
 };
 
+/** The slowest speed of a lesson's tab, in percent. A whole number of 10% steps from 100, so the keys lead back to it. */
+const SLOWEST = 30;
+
 const sameLoop = (loop: Loop | null, from: number, to: number) => loop?.from === from - 1 && loop.to === to - 1;
 
 /** What the player last said, kept for the lesson, which asks between renders. */
@@ -234,7 +237,7 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
     (each) => Number.isInteger(each.from) && Number.isInteger(each.to) && each.from >= 1 && each.from <= each.to && each.to <= barCount,
   );
   const bad = pointers.filter((each) => !good.includes(each));
-  const setSpeed = (by: number) => onPractice((was) => ({ ...was, speed: nudgeSpeed(was.speed, by) }));
+  const setSpeed = (by: number) => onPractice((was) => ({ ...was, speed: Math.max(SLOWEST, nudgeSpeed(was.speed, by)) }));
 
   function playOrPause() {
     setHeld(false);
@@ -332,7 +335,7 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
           )}
         </div>
         <div className="lesson-keys" role="group" aria-label="Speed">
-          <SoftKey label="Slower by 10 percent" disabled={practice.speed <= SPEED_MIN} onClick={() => setSpeed(-10)}>
+          <SoftKey label="Slower by 10 percent" disabled={practice.speed <= SLOWEST} onClick={() => setSpeed(-10)}>
             -10%
           </SoftKey>
           <SoftKey label="Faster by 10 percent" disabled={practice.speed >= SPEED_MAX} onClick={() => setSpeed(10)}>

@@ -258,8 +258,7 @@ describe('chords', () => {
       throw new Error('A shape is missing');
     }
     const shared = sharedPlaces(am, c);
-    expect(shared.held.map((note) => `${note.string}:${note.fret}`)).toEqual(['4:2', '2:1']);
-    expect(shared.open.map((note) => `${note.string}:${note.fret}`)).toEqual(['1:0']);
+    expect(shared.map((note) => `${note.string}:${note.fret}`)).toEqual(['4:2', '2:1']);
   });
 });
 

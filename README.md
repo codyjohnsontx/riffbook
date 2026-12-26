@@ -139,7 +139,7 @@ web/public/voices/<folder>/recordings.json  {"sentences": {"<the sentence, exact
 
 So a voice is replaced, added or taken away by changing those files, and no code changes: put the new files in a folder, and add, change or remove its entry in `voices.json`. The first voice in the list is used until a person picks another, and the choice is kept on the device. Only the chosen voice is fetched, and of it only the sentences of the lesson that is open. A sentence is found by its exact text, so a sentence that is reworded has no recording until it is recorded again. A sentence without a recording, a missing sound file, a missing list, or a browser that does not start the sound: each is shown as timed text at reading speed, and the title line of the window says why. The browser's own speech is never used, and the app contains no speech model and no text-to-phoneme code. To speak in another way, write another `Narrator` and hand it to `LessonView`.
 
-The app comes with five voices, each about 0.5 MB of MP3 files in `web/public/voices/`: Heart, Bella, Michael and Fenrir (American) and Emma (British). They were made ahead of time on a developer's machine with the Kokoro-82M speech model (see `THIRD_PARTY_NOTICES.md`); the model is not part of the app. The voices can be swapped by changing these files and the list, as described above. Two sentences of the Gravel Road lesson were reworded after the recordings were made, so they are shown as timed text in every voice until they are recorded again.
+The app comes with five voices, each about 0.6 MB of MP3 files in `web/public/voices/`: Heart, Bella, Michael and Fenrir (American) and Emma (British). They were made ahead of time on a developer's machine with the Kokoro-82M speech model (see `THIRD_PARTY_NOTICES.md`); the model is not part of the app. The voices can be swapped by changing these files and the list, as described above.
 
 **Nothing leaves the app.** OpenUI is used only to read and draw the statements: there is no model call. In a development build OpenUI's React package adds a debugging widget that it downloads from a public CDN. `web/src/lessons/no-devtools.ts` switches the widget off, and `vite.config.ts` replaces the widget's package with an empty one, so neither `npm run dev` nor the built app asks another site for anything. The package's optional runtime telemetry is off unless an environment variable turns it on, and its code is not in the built app.
 
@@ -150,7 +150,7 @@ The app comes with five voices, each about 0.5 MB of MP3 files in `web/public/vo
 | The lesson page (`LessonView`) with OpenUI, code and styles | 225 kB | 71 kB |
 | The sheet it shares with the playing screen, alphaTab, the music font and the SoundFont | as in the table above | |
 | A lesson's text | 1 to 2 kB | |
-| The recordings of one lesson in one voice | 120 to 230 kB | already compressed |
+| The recordings of one lesson in one voice | 160 to 235 kB | already compressed |
 
 To see and hear the lessons without an API or a sign-in, run `npm run dev` and open `/lessons.html`. It opens the saved lessons in the same frame the app uses, and two checks: a lesson that names things Riffbook does not have, and one whose file is missing. At phone width it shows the lesson alone; add `#0` to `#4` to the address to pick one. It is for development and is not part of `npm run build`.
 

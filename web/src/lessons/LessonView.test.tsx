@@ -192,6 +192,16 @@ test('the bars a sentence asks for are played on the tab before the next sentenc
   expect(sheet.setPractice).toHaveBeenLastCalledWith(expect.objectContaining({ speed: 90, loop: { from: 0, to: 1 } }));
   fireEvent.click(key('Play'));
   expect(sheet.play).toHaveBeenCalledTimes(1);
+
+  // From the slowest speed the same keys lead back to the tab's own tempo.
+  while (!key('Slower by 10 percent').disabled) {
+    fireEvent.click(key('Slower by 10 percent'));
+  }
+  expect(screen.getByText(/^Speed 30%/)).toBeDefined();
+  for (let step = 0; step < 7; step += 1) {
+    fireEvent.click(key('Faster by 10 percent'));
+  }
+  expect(screen.getByText(/^Speed 100%/)).toBeDefined();
 });
 
 test('sounds that do not load leave a note and the lesson goes on', async () => {

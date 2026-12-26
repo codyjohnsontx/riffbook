@@ -139,7 +139,7 @@ export function lessonNeck(tuning: Tuning, parts: Part[]): LessonNeck {
         problems.push(!one.ok ? one.message : !other.ok ? other.message : '');
         continue;
       }
-      const { held } = sharedPlaces(one, other);
+      const held = sharedPlaces(one, other);
       if (held.length === 0) {
         problems.push(`${one.name} and ${other.name} share no fretted note, so nothing could be ringed.`);
         continue;
