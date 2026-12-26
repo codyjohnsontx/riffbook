@@ -24,7 +24,7 @@ function readLook(element: HTMLElement): SheetLook {
 }
 
 /** The player that comes with the sheet, as the screen's keys use it. */
-export type Transport = Pick<Sheet, 'play' | 'pause' | 'seekBar' | 'restart' | 'loadSound'>;
+export type Transport = Pick<Sheet, 'play' | 'pause' | 'seekBar' | 'restart' | 'loadSound' | 'playBars' | 'stopBars'>;
 
 /** What the player reports while the sheet is on the screen. */
 export type PlayerEvents = Pick<
@@ -108,6 +108,9 @@ export function SheetDisplay({
       seekBar: (barIndex) => player.current?.seekBar(barIndex),
       restart: () => player.current?.restart(),
       loadSound: () => player.current?.loadSound(),
+      // Without a sheet there is nothing to play, and the one who asked is told so.
+      playBars: (range, ended) => (player.current ? player.current.playBars(range, ended) : ended(false)),
+      stopBars: () => player.current?.stopBars(),
     }),
     [],
   );

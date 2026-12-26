@@ -153,3 +153,24 @@ export function chordShape(tuning: Tuning, name: string): ChordResult {
   }
   return shape;
 }
+
+export type SharedPlaces = {
+  /** Fretted places both chords use: the fingers that can stay down. */
+  held: PlacedNote[];
+  /** Strings both chords play open. */
+  open: PlacedNote[];
+};
+
+/** The places two chord shapes have in common. */
+export function sharedPlaces(one: ChordShape, other: ChordShape): SharedPlaces {
+  const held: PlacedNote[] = [];
+  const open: PlacedNote[] = [];
+  for (const note of one.notes) {
+    if (!other.notes.some((each) => each.string === note.string && each.fret === note.fret)) {
+      continue;
+    }
+    const place = { string: note.string, fret: note.fret, midi: note.midi, pitchClass: note.pitchClass };
+    (note.fret > 0 ? held : open).push(place);
+  }
+  return { held, open };
+}

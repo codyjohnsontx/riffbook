@@ -4,7 +4,7 @@
 // beginner's chord chart. The same checks are made on a bass, a ukulele and a
 // seven-string guitar.
 import { describe, expect, test } from 'vitest';
-import { chordShape, knownChords } from './chords.ts';
+import { chordShape, knownChords, sharedPlaces } from './chords.ts';
 import { midiAt, parsePitchClass, STANDARD_GUITAR } from './pitch.ts';
 import type { Tuning } from './pitch.ts';
 import { scaleShape } from './scales.ts';
@@ -249,6 +249,17 @@ describe('chords', () => {
         message: expect.stringContaining('six-string guitar in standard tuning'),
       });
     }
+  });
+
+  test('the two fingers that stay down between A minor and C are found', () => {
+    const am = chordShape(GUITAR, 'Am');
+    const c = chordShape(GUITAR, 'C');
+    if (!am.ok || !c.ok) {
+      throw new Error('A shape is missing');
+    }
+    const shared = sharedPlaces(am, c);
+    expect(shared.held.map((note) => `${note.string}:${note.fret}`)).toEqual(['4:2', '2:1']);
+    expect(shared.open.map((note) => `${note.string}:${note.fret}`)).toEqual(['1:0']);
   });
 });
 
