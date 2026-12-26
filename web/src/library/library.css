@@ -182,7 +182,6 @@
  * this much of the screen, so the list under it stays within reach.
  */
 .import-report {
-  --report-pad: 14px;
   --report-line: calc(var(--line-legend) * var(--type-legend));
   flex: none;
   max-height: 45dvh;
@@ -190,7 +189,7 @@
 
 /* A long report scrolls above the Close key, which stays in view. */
 .import-report > .glass-body {
-  padding-block: var(--report-pad);
+  padding-block: var(--gap);
   overflow: hidden;
 }
 
@@ -237,12 +236,12 @@
 
   .import-report:has(.soft-key) {
     flex-shrink: 1;
-    min-height: calc(2 * var(--report-pad) + 2 * var(--report-line) + var(--gap-small) + var(--soft-key-height));
+    min-height: calc(2 * var(--gap) + 2 * var(--report-line) + var(--gap-small) + var(--soft-key-height));
   }
 
   /* With more results than one it also keeps a line and a half of the next: the cut line shows there is more to scroll to. */
   .import-report:has(.soft-key):has(li + li) {
-    min-height: calc(2 * var(--report-pad) + 3.5 * var(--report-line) + 2 * var(--gap-small) + var(--soft-key-height));
+    min-height: calc(2 * var(--gap) + 3.5 * var(--report-line) + 2 * var(--gap-small) + var(--soft-key-height));
   }
 
   /* Two rows of a title and two lines of facts, under the line that counts the tabs. */
