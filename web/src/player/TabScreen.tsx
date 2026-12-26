@@ -4,6 +4,7 @@ import { api, ApiError, apiFile } from '../app/api.ts';
 import type { TabFile } from '../app/api.ts';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
 import { LitButton } from '../look/LitButton.tsx';
+import { ShareLink } from '../share/ShareLink.tsx';
 
 /** What GET /api/tabs/{id} answers, as far as this screen uses it. */
 type Tab = { title: string; artist?: string | null; instruments?: string | null; tunings?: string | null };
@@ -89,6 +90,7 @@ function OpenTab({ tabId }: { tabId: string }) {
           tunings={text(tab.tunings)}
           file={file}
           onPlayed={savePlayed}
+          actions={<ShareLink tabId={tabId} />}
         />
       </main>
     );

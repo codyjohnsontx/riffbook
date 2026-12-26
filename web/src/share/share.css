@@ -1,0 +1,121 @@
+/*
+ * Where things sit in the Share dialog and on the shared tab page. Colours,
+ * typefaces, letter sizes and measures all come from ../look/tokens.css.
+ */
+
+/* ---- The Share link key, on the right of the open tab's name, next to the track selector. */
+.tab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-small);
+  margin-left: auto;
+}
+
+/*
+ * ---- The Share dialog: a plate in the middle of the dimmed screen. The dialog
+ * itself is the whole screen, so the plate keeps its shadow, and on a screen
+ * too short for the plate it is the dialog that scrolls.
+ */
+.share-dialog[open] {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: var(--cabinet-margin);
+  overflow: auto;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+
+.share-dialog::backdrop {
+  background: var(--veil);
+}
+
+.share-plate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  width: min(100%, var(--dialog-plate));
+}
+
+.share-plate > .server-notice:empty {
+  margin-top: calc(-1 * var(--gap));
+}
+
+.share-name {
+  margin: 0;
+  font-size: var(--type-brand);
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.share-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-small);
+}
+
+.share-link {
+  display: flex;
+  flex-direction: column;
+  gap: var(--status-pad);
+}
+
+/* The link in a thin frame of its own. All of it shows, on as many lines as it needs, and one tap selects it. */
+.share-address {
+  padding: var(--status-pad) var(--gap-small);
+  border: 1px solid var(--glass-legend);
+  border-radius: var(--key-radius);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.share-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: var(--gap-small);
+}
+
+/* ---- The shared tab page: the app's name and the sign-in key, then the tab over the rest of the plate. */
+.shared-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-small) var(--gap);
+  margin-bottom: var(--gap);
+}
+
+.shared-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.shared-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--gap-small);
+}
+
+/* Wider than a phone: the same three rows the open tab has in the app (name, window, keys). */
+@media (min-width: 641px) {
+  .shared-stage {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: var(--gap);
+  }
+}
+
+/* Phone width: the keys of the dialog take the width of the plate, in rows that each fill it. */
+@media (max-width: 640px) {
+  .share-keys > .key {
+    flex: 1 1 auto;
+  }
+}

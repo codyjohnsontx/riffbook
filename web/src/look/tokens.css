@@ -90,6 +90,10 @@
   --knob-edge: 0 4px 7px rgba(0, 0, 0, 0.55);
   --knob-mark: #f5f5f2;
 
+  /* A dialog: a plate of this width at most, over a screen dimmed by the veil. */
+  --veil: rgba(0, 0, 0, 0.7);
+  --dialog-plate: 580px;
+
   /* Lettering. Never under 14 pixels; grows with the reader's own text size. */
   --font-legend: 'Michroma', 'Eurostile', 'Arial', sans-serif;
   --font-seg7: 'DSEG7', monospace;

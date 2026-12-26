@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Link } from 'react-router';
 
 type LitButtonProps = { children: ReactNode } & (
   | { href: string }
   | { to: string }
-  | { onClick: () => void; pressed?: boolean; disabled?: boolean }
+  | { onClick: () => void; pressed?: boolean; disabled?: boolean; ref?: Ref<HTMLButtonElement> }
 );
 
 /**
@@ -29,8 +29,9 @@ export function LitButton(props: LitButtonProps) {
       </Link>
     );
   }
+  const { ref, pressed, disabled, onClick } = props;
   return (
-    <button type="button" className="key" aria-pressed={props.pressed} disabled={props.disabled} onClick={props.onClick}>
+    <button ref={ref} type="button" className="key" aria-pressed={pressed} disabled={disabled} onClick={onClick}>
       {cap}
     </button>
   );
