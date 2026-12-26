@@ -249,11 +249,14 @@ export function createSheet(
   let current: alphaTab.midi.MasterBarTickLookup | null = null;
   let heldTimer: ReturnType<typeof setTimeout> | undefined;
   let stalledTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The player never moved after Play. Until the sounds are fetched again it counts as failed, whatever it loads. */
+  let stalled = false;
 
   function stopWaitingForSound() {
     clearTimeout(heldTimer);
     clearTimeout(stalledTimer);
   }
+
   /** How the screen last asked for the tab to be played, and the speed, the metronome, the loop and the mutes and solos the player has been given. */
   let practice = DEFAULT_PRACTICE;
   let speed = DEFAULT_PRACTICE.speed;
@@ -339,7 +342,7 @@ export function createSheet(
     current = span.first;
     sought = { start: span.first.start, until: Date.now() + JUMP_WAIT_MS };
     const range = new alphaTab.synth.PlaybackRange();
-    range.startTick = span.first.start;
+    range.startTick = span.first.start + lowestOffset(span.first);
     range.endTick = span.last.end;
     api.isLooping = true;
     api.playbackRange = range;
@@ -404,8 +407,9 @@ export function createSheet(
   // alphaTab counts one whole bar, then the beats of the bar the player is in up to where it is.
   function countInBeats(tick: number) {
     const bars = api.tickCache?.masterBars ?? [];
-    const at = bars.findLastIndex((bar) => bar.start <= tick);
-    if (at < 0) {
+    // Before tick 0 is the grace note the first bar opens with.
+    const at = Math.max(0, bars.findLastIndex((bar) => bar.start <= tick));
+    if (!bars[at]) {
       return { inBar: 4, all: 4 };
     }
     const { masterBar, start, end } = bars[at];
@@ -484,7 +488,9 @@ export function createSheet(
   api.player?.soundFontLoadFailed.on(() => events.onSound({ status: 'failed' }));
   api.player?.midiLoadFailed.on(() => events.onSound({ status: 'failed' }));
   api.playerReady.on(() => {
-    events.onSound({ status: 'ready' });
+    if (!stalled) {
+      events.onSound({ status: 'ready' });
+    }
     if (api.tickCache) {
       events.onTimes(api.tickCache);
     }
@@ -503,6 +509,8 @@ export function createSheet(
   // The first click reported after Play, before the player moves, starts the count shown on the screen.
   api.midiEventsPlayedFilter = [alphaTab.midi.MidiEventType.AlphaTabMetronome];
   api.midiEventsPlayed.on((played) => {
+    // A click that was heard says the sound works. During a count-in the player does not move.
+    clearTimeout(stalledTimer);
     const first = played.events.find((event) => event instanceof alphaTab.midi.AlphaTabMetronomeEvent);
     if (counted === 0 && first) {
       startCount(first);
@@ -570,6 +578,7 @@ export function createSheet(
       // alphaTab fetches the code that makes the sound at the first Play. When that fails it says
       // nothing and still counts itself as playing, so a player that never moves is taken for it.
       stalledTimer = setTimeout(() => {
+        stalled = true;
         api.pause();
         events.onSound({ status: 'failed' });
       }, STALLED_AFTER_MS);
@@ -585,6 +594,10 @@ export function createSheet(
       // A browser remembers for each audio context that the code for the sound did not load, and does not
       // ask for it again. Off and on again, alphaTab makes a new player with a new context, and that
       // fetches the sounds itself. The sheet stays drawn. The new player starts at bar 1, so it is sent back.
+      // It is given the loop, the mutes and the solos again once it is ready. alphaTab hands on the rest.
+      stalled = false;
+      dropLoop();
+      mix = '/';
       waitingBar ??= current?.masterBar.index ?? 0;
       settings.player.playerMode = alphaTab.PlayerMode.Disabled;
       api.updateSettings();

@@ -340,7 +340,7 @@ test('a loop set while playing is followed as the player reports it', async () =
   act(() => {
     player().onSound({ status: 'ready' });
     player().onPlaying(true);
-    player().onPosition(6, 100);
+    player().onPosition(6, 100, false);
   });
   expect(barCount()).toBe('Bar 7 of 8');
 
@@ -352,9 +352,9 @@ test('a loop set while playing is followed as the player reports it', async () =
   expect(sheet.pause).not.toHaveBeenCalled();
   expect(sheet.seekBar).not.toHaveBeenCalled();
 
-  act(() => player().onPosition(2, 0));
+  act(() => player().onPosition(2, 0, false));
   expect(barCount()).toBe('Bar 3 of 8');
-  act(() => player().onPosition(1, 0));
+  act(() => player().onPosition(1, 0, true));
   expect(barCount()).toBe('Bar 2 of 8');
 });
 

@@ -73,7 +73,7 @@ A file with more than one track gets a track selector. A track the file has no t
 - Auto-scroll, a key among the practice tools, keeps the bar being played in view in the sheet. Switched off, the sheet stays where it was scrolled to until a bar is chosen by hand.
 - The sounds are fetched when the tab opens. Until they have arrived the play key is off and the title line says "Loading sounds". If they do not arrive it says so, with a key that fetches them again. The bars can be looked through either way.
 - A browser gives no sound until the page has been clicked or a key pressed. If Play is asked for and the sound does not start, the player is paused again and the title line says "The browser is holding the sound back. Press Play again."
-- alphaTab fetches the code that makes the sound at the first Play. If the player has not moved five seconds after Play, that fetch is taken to have failed: the player is paused and the title line says the sounds did not load, with the key that fetches them again.
+- alphaTab fetches the code that makes the sound at the first Play. If the player has not moved, or started its count-in, five seconds after Play, that fetch is taken to have failed: the player is paused and the title line says the sounds did not load, with the key that fetches them again.
 - The first time a tab is heard after it was opened, the app sends `POST /api/tabs/{id}/last-played`, and the tab's row in the library says "Played today". It is sent once for each time the tab is opened. If it fails, nothing is shown.
 
 **The practice tools** are under the transport. On a tablet or computer they are always shown. At phone width (640 pixels or less) they start out put away, and a Practice key shows and hides them. The code is in `web/src/player/`: `practice.ts` (the settings), `practiceStore.ts` (keeping them on the device), `PracticeTools.tsx` (the keys) and `engine.ts` (alphaTab).
@@ -91,7 +91,7 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 35 kB | 13 kB |
+| The playing screen (`TabView`), code and styles | 36 kB | 13 kB |
 | alphaTab | 1,250 kB | 307 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
