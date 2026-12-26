@@ -73,7 +73,7 @@ function ShownExercise({ exercise, parts, level, statementId }: ShownProps) {
   const levelIndex = chosen && chosen.asked === askedIndex ? chosen.index : askedIndex;
   // The speed and the loop stay when the level changes.
   const [practice, setPractice] = useState<Practice>(DEFAULT_PRACTICE);
-  const { busy } = useLessonPage();
+  const { busy, listening } = useLessonPage();
 
   const pointers: Pointer[] = parts
     .filter((part) => part.typeName === 'Bars')
@@ -99,7 +99,7 @@ function ShownExercise({ exercise, parts, level, statementId }: ShownProps) {
             <SoftKey
               key={each.name}
               pressed={i === levelIndex}
-              disabled={busy}
+              disabled={busy || listening !== null}
               onClick={() => setChosen({ asked: askedIndex, index: i })}
             >
               {i + 1} {each.name}
@@ -217,13 +217,12 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
   }, [score, setDesk, showTrack, cursor]);
 
   // When the lesson starts to be read, a tab the learner left playing is paused.
-  const lessonBars = busy ? listening : null;
-  const lessonPlays = lessonBars !== null;
+  const hasBars = listening !== null;
   useEffect(() => {
-    if (busy && !lessonPlays && now.current.playing) {
+    if (busy && !hasBars && now.current.playing) {
       transport.current?.pause();
     }
-  }, [busy, lessonPlays]);
+  }, [busy, hasBars]);
 
   if (!score) {
     return (
@@ -234,6 +233,8 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
   }
 
   const ready = sound.status === 'ready';
+  // Bars the lesson has in hand are not moved, looped or played by the learner, also while the lesson is paused in them.
+  const locked = busy || hasBars;
   const good = pointers.filter(
     (each) => Number.isInteger(each.from) && Number.isInteger(each.to) && each.from >= 1 && each.from <= each.to && each.to <= barCount,
   );
@@ -278,7 +279,7 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
           bar={bar}
           autoScroll={false}
           choices={choices}
-          onPickBar={(picked) => !busy && goTo(picked)}
+          onPickBar={(picked) => !locked && goTo(picked)}
           practice={practice}
           loop={practice.loop}
           pointed={good.map((each) => ({ from: each.from - 1, to: each.to - 1 }))}
@@ -318,15 +319,15 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
         {sound.status === 'loading' && `Loading sounds${sound.percent === null ? '' : ` ${sound.percent}%`}. `}
         {sound.status === 'failed' && 'The sounds did not load. '}
         {held && 'The browser is holding the sound back. Press Play again. '}
-        {lessonBars && `The lesson is playing ${barsInWords(lessonBars.from, lessonBars.to)}. `}
-        {ready && !lessonPlays && !held && `Bar ${bar + 1} of ${barCount}. `}
+        {busy && listening && `The lesson is playing ${barsInWords(listening.from, listening.to)}. `}
+        {ready && !(busy && hasBars) && !held && `Bar ${bar + 1} of ${barCount}. `}
       </p>
       <div className="lesson-score-keys">
         <div className="lesson-keys" role="group" aria-label="Play the tab">
-          <SoftKey disabled={!ready || busy} onClick={playOrPause}>
-            {playing && !lessonPlays ? 'Pause' : 'Play'}
+          <SoftKey disabled={!ready || locked} onClick={playOrPause}>
+            {playing && !hasBars ? 'Pause' : 'Play'}
           </SoftKey>
-          <SoftKey label="Go back to the start" disabled={!ready || busy} onClick={() => goTo(practice.loop?.from ?? 0)}>
+          <SoftKey label="Go back to the start" disabled={!ready || locked} onClick={() => goTo(practice.loop?.from ?? 0)}>
             To start
           </SoftKey>
           {sound.status === 'failed' && (
@@ -358,7 +359,7 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
               <SoftKey
                 label={`Loop ${barsInWords(each.from, each.to)}`}
                 pressed={sameLoop(practice.loop, each.from, each.to)}
-                disabled={busy}
+                disabled={locked}
                 onClick={() => toggleLoop(each.from, each.to)}
               >
                 Loop

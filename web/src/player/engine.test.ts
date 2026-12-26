@@ -1441,6 +1441,50 @@ test('a pause holds the bars that are played once, and Play carries on with them
   expect(ended).toHaveBeenCalledExactlyOnceWith(true);
 });
 
+test('a bar outside the bars played once goes to the first of them, and their end is still told once', () => {
+  playerIsReady();
+  const ended = vi.fn();
+  const { made } = alphaTabApi;
+  sheet.playBars({ from: 2, to: 3 }, ended);
+  made.playerStateChanged.trigger({ state: 1, stopped: false });
+  playerAt(2 * BAR, true);
+  playerAt(3 * BAR + 100);
+  made.playerStateChanged.trigger({ state: 0, stopped: false });
+
+  sheet.seekBar(0);
+  expect(made.sought.at(-1)).toBe(2 * BAR);
+  sheet.seekBar(3);
+  expect(made.sought.at(-1)).toBe(3 * BAR);
+  sheet.seekBar(4);
+  expect(made.sought.at(-1)).toBe(2 * BAR);
+  sheet.seekBar(3);
+  sheet.restart();
+  expect(made.sought.at(-1)).toBe(2 * BAR);
+  expect(ended).not.toHaveBeenCalled();
+
+  sheet.play();
+  made.playerStateChanged.trigger({ state: 1, stopped: false });
+  made.playerFinished.trigger();
+  made.playerStateChanged.trigger({ state: 0, stopped: true });
+  expect(ended).toHaveBeenCalledExactlyOnceWith(true);
+  // After them every bar can be gone to again.
+  sheet.seekBar(0);
+  expect(made.sought.at(-1)).toBe(0);
+});
+
+test('a pause at the very end of bars played once stays inside them', () => {
+  playerIsReady();
+  const { made } = alphaTabApi;
+  sheet.playBars({ from: 1, to: 2 }, vi.fn());
+  made.playerStateChanged.trigger({ state: 1, stopped: false });
+  playerAt(BAR, true);
+  playerAt(2 * BAR + 100);
+  playerAt(3 * BAR);
+  made.playerStateChanged.trigger({ state: 0, stopped: false });
+  expect(made.sought.at(-1)).toBe(2 * BAR);
+  expect(events.onPosition).not.toHaveBeenCalledWith(3, expect.anything(), expect.anything());
+});
+
 test('bars the tune does not have, or asked for before the sounds are ready, are not played', () => {
   const early = vi.fn();
   sheet.playBars({ from: 0, to: 1 }, early);

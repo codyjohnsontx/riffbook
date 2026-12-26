@@ -120,7 +120,7 @@ export type Sheet = {
   /**
    * Moves the player to the start of a bar. If it is playing, it plays on from there.
    * A bar that is played more than once is gone to at the nearest time it is played, forward for a later bar and back for an earlier one.
-   * A bar outside the loop is not gone to. During a count-in the player goes there once the count is over.
+   * A bar outside the loop is not gone to. While `playBars` has bars in hand, a bar outside them goes to the first of them. During a count-in the player goes there once the count is over.
    */
   seekBar(barIndex: number): void;
   /** Moves the player to the start of the tune, or of the loop when there is one. */
@@ -319,8 +319,13 @@ export function createSheet(
   /** The beats of the count-in still to be shown. */
   let countTimers: ReturnType<typeof setTimeout>[] = [];
 
-  /** The bars `playBars` is playing once: whether the player has started on them, and who to tell at their end. */
-  let once: { started: boolean; ended: (heard: boolean) => void } | null = null;
+  /** The bars `playBars` is playing once: where they start and end, whether the player has started on them, and who to tell at their end. */
+  let once: {
+    first: alphaTab.midi.MasterBarTickLookup;
+    end: number;
+    started: boolean;
+    ended: (heard: boolean) => void;
+  } | null = null;
 
   // During its count-in alphaTab loses its place when it is sent somewhere, and setting a speed or a loop sends it too.
   function canBeSent() {
@@ -356,12 +361,14 @@ export function createSheet(
     }
     waitingBar = null;
     const from = current?.start ?? 0;
+    const range = once ?? loop;
     const times = cache.masterBars.filter(
-      (bar) => bar.masterBar.index === barIndex && (!loop || (bar.start >= loop.first.start && bar.start < loop.end)),
+      (bar) => bar.masterBar.index === barIndex && (!range || (bar.start >= range.first.start && bar.start < range.end)),
     );
     const before = times.findLast((bar) => bar.start <= from);
     const after = times.find((bar) => bar.start > from);
-    const target = barIndex > (current?.masterBar.index ?? 0) ? (after ?? before) : (before ?? after);
+    const nearest = barIndex > (current?.masterBar.index ?? 0) ? (after ?? before) : (before ?? after);
+    const target = nearest ?? once?.first;
     if (target) {
       sendTo(target, lowestOffset(target));
     }
@@ -607,8 +614,9 @@ export function createSheet(
       endCountIn();
       catchUp();
     }
-    // alphaTab reports the end of a loop, where the bar after it starts, before it goes back to the loop's start.
-    if (waitingBar !== null || (loop && position.currentTick >= loop.end)) {
+    // alphaTab reports the end of a loop or of bars played once, where the bar after them starts, before it goes back to their start.
+    const range = once ?? loop;
+    if (waitingBar !== null || (range && position.currentTick >= range.end)) {
       return;
     }
     const bar = barAtTick(position.currentTick);
@@ -686,7 +694,7 @@ export function createSheet(
       }
       dropLoop();
       waitingBar = null;
-      once = { started: false, ended };
+      once = { first: span.first, end: span.last.end, started: false, ended };
       current = span.first;
       sought = { start: span.first.start, until: Date.now() + JUMP_WAIT_MS };
       const bars = new alphaTab.synth.PlaybackRange();
