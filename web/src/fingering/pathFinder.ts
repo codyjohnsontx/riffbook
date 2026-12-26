@@ -23,8 +23,6 @@ interface Hold {
 // they are usually taught: moving or stretching the hand costs most, crossing strings costs a
 // little, and open strings save a finger near the nut. Height on the neck counts for each note, so
 // a full chord on its own takes its low shape, while a line of single notes can stay in a high position.
-// A skipped string is an unplayed one between the lowest and highest played strings. It counts for
-// three or more notes, so that power chords keep their usual shape, which can be strummed.
 const costs = {
   shift: 1,
   shiftPerFret: 0.5,
@@ -37,7 +35,6 @@ const costs = {
   shortBarre: 100,
   openAwayFromNut: 1,
   heightPerNote: 0.02,
-  skippedString: 3,
 };
 
 /** Frets between the index finger and the highest note. 3 is one finger per fret, 4 a stretch. */
@@ -89,9 +86,7 @@ function holdsFor(positions: readonly Position[], highestFret: number): Hold[] {
   if (fingers === undefined || (frets.length > 0 && highest - lowest > maxReach)) {
     return [];
   }
-  const strings = positions.map(({ string }) => string);
-  const centre = strings.reduce((sum, string) => sum + string, 0) / strings.length;
-  const skipped = strings.length > 2 ? Math.max(...strings) - Math.min(...strings) + 1 - strings.length : 0;
+  const centre = positions.reduce((sum, { string }) => sum + string, 0) / positions.length;
   const open = positions.length - frets.length;
   const holds: Hold[] = [];
   // With a barre, the index finger plays the lowest fret. With only open strings, the hand can be anywhere.
@@ -99,7 +94,6 @@ function holdsFor(positions: readonly Position[], highestFret: number): Hold[] {
   for (let hand = firstHand; hand <= lowest; hand++) {
     const cost =
       fingers +
-      skipped * costs.skippedString +
       (frets.length > 0 ? (highest - lowest) * costs.spanPerFret : 0) +
       (highest - hand >= maxReach ? costs.stretch : 0) +
       (hand >= awayFromNut ? open * costs.openAwayFromNut : 0) +
