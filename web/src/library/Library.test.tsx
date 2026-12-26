@@ -1,11 +1,17 @@
 import { useEffect } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from '../app/api.ts';
 import { App } from '../app/App.tsx';
 import { MAX_FILE_BYTES } from './tabs.ts';
 import type { Tab } from './tabs.ts';
+
+// The playing screen has its own tests in ../player. Here a stand-in says which tab is open.
+vi.mock('../player/TabScreen.tsx', async () => {
+  const { useParams } = await import('react-router');
+  return { TabScreen: () => <main className="tab-view">Open tab {useParams().tabId}</main> };
+});
 
 // The API is mocked at fetch. Each test says how it answers, by method and
 // path, in the shapes the library API uses.
@@ -172,7 +178,7 @@ test('opening a row shows that tab, and the phone screen has a key back to the l
   await openLibrary();
 
   fireEvent.click(screen.getByRole('link', { name: 'Two Bar Walk' }));
-  expect(screen.getByLabelText('Transport')).toBeDefined();
+  expect(screen.getByRole('main').textContent).toBe(`Open tab ${walk.id}`);
   expect(screen.getByRole('link', { name: 'Two Bar Walk' }).getAttribute('aria-current')).toBe('page');
 
   fireEvent.click(within(screen.getByRole('navigation', { name: 'Back' })).getByRole('link', { name: 'Library' }));
@@ -587,21 +593,22 @@ test('deleting the last tab leaves the empty library, with the keyboard in the s
 test('deleting the open tab closes it', async () => {
   await openLibrary([walk, strum], `/tabs/${walk.id}`);
   answers[`DELETE /api/tabs/${walk.id}`] = status(204);
-  expect(screen.getByLabelText('Transport')).toBeDefined();
+  expect(screen.getByRole('main').textContent).toBe(`Open tab ${walk.id}`);
 
   press('Rename or delete Two Bar Walk');
   press('Delete');
   press('Delete');
 
   expect(await screen.findByText('1 tab')).toBeDefined();
-  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+  // The router closes the tab in a render of its own, after the one that takes the row away.
+  await waitFor(() => expect(screen.getByRole('main').textContent).toBe('No tab open.'));
 });
 
 test('Back after the open tab is deleted does not open it again', async () => {
   await openLibrary([walk, strum]);
   answers[`DELETE /api/tabs/${walk.id}`] = status(204);
   fireEvent.click(screen.getByRole('link', { name: 'Two Bar Walk' }));
-  expect(screen.getByLabelText('Transport')).toBeDefined();
+  expect(screen.getByRole('main').textContent).toBe(`Open tab ${walk.id}`);
 
   press('Rename or delete Two Bar Walk');
   press('Delete');
@@ -609,7 +616,6 @@ test('Back after the open tab is deleted does not open it again', async () => {
   expect(await screen.findByText('1 tab')).toBeDefined();
   await act(async () => goBack());
 
-  expect(screen.queryByLabelText('Transport')).toBeNull();
   expect(screen.getByRole('main').textContent).toBe('No tab open.');
 });
 
@@ -624,11 +630,10 @@ test('Back and Forward do not open a tab that was deleted from the library scree
   press('Delete');
   expect(await screen.findByText('1 tab')).toBeDefined();
   await act(async () => goBack());
-  expect(screen.queryByLabelText('Transport')).toBeNull();
   expect(screen.getByRole('main').textContent).toBe('No tab open.');
 
   await act(async () => goForward());
-  expect(screen.queryByLabelText('Transport')).toBeNull();
+  expect(screen.getByRole('main').textContent).toBe('No tab open.');
 });
 
 test('Back past another open tab does not open a deleted one', async () => {
@@ -641,10 +646,9 @@ test('Back past another open tab does not open a deleted one', async () => {
   press('Delete');
   press('Delete');
   expect(await screen.findByText('1 tab')).toBeDefined();
-  expect(screen.getByLabelText('Transport')).toBeDefined();
+  expect(screen.getByRole('main').textContent).toBe(`Open tab ${strum.id}`);
   await act(async () => goBack());
 
-  expect(screen.queryByLabelText('Transport')).toBeNull();
   expect(screen.getByRole('main').textContent).toBe('No tab open.');
 });
 
@@ -719,7 +723,7 @@ test('a tab opened while another is being deleted stays open', async () => {
 
   expect(titles()).toEqual(['Island Strum']);
   expect(screen.getByRole('link', { name: 'Island Strum' }).getAttribute('aria-current')).toBe('page');
-  expect(screen.getByLabelText('Transport')).toBeDefined();
+  expect(screen.getByRole('main').textContent).toBe(`Open tab ${strum.id}`);
 });
 
 test('a tab that is opened while it is being deleted is closed', async () => {
@@ -730,7 +734,7 @@ test('a tab that is opened while it is being deleted is closed', async () => {
   press('Delete');
   press('Delete');
   act(() => goTo(`/tabs/${walk.id}`));
-  expect(screen.getByLabelText('Transport')).toBeDefined();
+  expect(screen.getByRole('main').textContent).toBe(`Open tab ${walk.id}`);
   await answer(status(204));
 
   expect(screen.getByRole('main').textContent).toBe('No tab open.');

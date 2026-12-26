@@ -85,6 +85,16 @@
   min-height: var(--window-min);
 }
 
+/* The keys under the open tab's window, level with the last key of the library column. */
+.player-keys {
+  display: flex;
+  align-self: end;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-small) var(--gap);
+}
+
 /*
  * A phone shows one screen at a time: the library, or the open tab with a key
  * back to the library. The library stays loaded behind the tab, so a search
@@ -113,12 +123,6 @@
 
 .account [role='alert'] {
   flex-basis: 100%;
-}
-
-.transport {
-  display: flex;
-  align-items: center;
-  min-height: var(--key-height);
 }
 
 /*
@@ -150,20 +154,34 @@
     min-height: 0;
   }
 
+  /* The app's name sits level with the open tab's name beside it. */
+  .sidebar > .brand {
+    align-self: center;
+  }
+
+  /* The key back to the library is for a phone, where the library is its own screen. */
   .to-library {
     display: none;
   }
 
+  /* The open tab uses the same three rows: its name, its window, its keys. */
   .tab-view {
-    grid-row: 1 / span 2;
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: 1 / -1;
     min-height: 0;
   }
 
-  .tab-view:last-child {
+  /* A window with no name above it starts at the top, and one with no keys under it reaches the bottom. */
+  .tab-view > .glass:first-child {
+    grid-row: 1 / span 2;
+  }
+
+  .tab-view > .glass:only-child {
     grid-row: 1 / -1;
   }
 
-  .transport {
-    grid-row: 3;
+  .tab-view > .glass:last-child:not(:first-child) {
+    grid-row: 2 / -1;
   }
 }

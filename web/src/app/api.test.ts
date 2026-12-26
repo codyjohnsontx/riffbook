@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
   api,
   ApiError,
+  apiFile,
   GIVE_UP_AFTER_MS,
   isServerWaking,
   onUnauthorized,
@@ -194,6 +195,54 @@ test('aborting while the body arrives rejects with the abort reason', async () =
   controller.abort();
 
   expect(await outcome).toBe(controller.signal.reason);
+});
+
+test('a tab file comes back as its bytes and the format the API names', async () => {
+  fetchMock.mockResolvedValue(
+    new Response(new Uint8Array([70, 73, 76, 69]), {
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Tab-Format': 'gp5' },
+    }),
+  );
+
+  await expect(apiFile('/api/tabs/1/content')).resolves.toEqual({ bytes: new Uint8Array([70, 73, 76, 69]), format: 'gp5' });
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/tabs/1/content',
+    expect.objectContaining({ method: 'GET', credentials: 'same-origin' }),
+  );
+  expect(sentHeaders().get('Accept')).toBe('application/octet-stream');
+});
+
+test('a tab file with no format header has a null format', async () => {
+  fetchMock.mockResolvedValue(new Response(new Uint8Array([1])));
+
+  await expect(apiFile('/api/tabs/1/content')).resolves.toEqual({ bytes: new Uint8Array([1]), format: null });
+});
+
+test('a tab file that is missing rejects with ApiError, and a 401 tells the session', async () => {
+  const listener = vi.fn();
+  const unsubscribe = onUnauthorized(listener);
+
+  fetchMock.mockResolvedValue(new Response(null, { status: 404 }));
+  await expect(apiFile('/api/tabs/1/content')).rejects.toMatchObject({ name: 'ApiError', status: 404 });
+  expect(listener).not.toHaveBeenCalled();
+
+  fetchMock.mockResolvedValue(new Response(null, { status: 401 }));
+  await expect(apiFile('/api/tabs/1/content')).rejects.toBeInstanceOf(ApiError);
+  expect(listener).toHaveBeenCalledTimes(1);
+  unsubscribe();
+});
+
+test('a tab file is waited for while the server wakes', async () => {
+  fetchMock
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(new Uint8Array([9]), { headers: { 'X-Tab-Format': 'gp' } }));
+
+  const answer = apiFile('/api/tabs/1/content');
+  await vi.advanceTimersByTimeAsync(RETRY_EVERY_MS);
+
+  await expect(answer).resolves.toEqual({ bytes: new Uint8Array([9]), format: 'gp' });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 test('an error status carries the reason the API gave', async () => {

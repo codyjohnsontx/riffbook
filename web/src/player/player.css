@@ -1,0 +1,209 @@
+/*
+ * Where things sit on the playing screen: the tab's name, the window with the
+ * notes and sheet displays, and the keys under it. Colours, typefaces, letter
+ * sizes and measures all come from ../look/tokens.css.
+ */
+
+/* ---- The tab's name on the plate, with the track selector beside it. */
+.tab-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-small) var(--gap);
+  min-width: 0;
+}
+
+.tab-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--gap);
+  min-width: 0;
+}
+
+.tab-title {
+  margin: 0;
+  font-size: var(--type-brand);
+  font-weight: 400;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+/* ---- The window: a title line, then the notes display above the sheet display. */
+.player-window > .glass-status {
+  justify-content: space-between;
+  gap: var(--gap);
+}
+
+.player-window .bar-count {
+  flex: none;
+}
+
+.player-window > .glass-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* ---- Notes display. With the sheet below it, it is as tall as its strings need; alone, it fills the window. */
+.notes {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: calc(var(--strings, 2) * var(--note-row) + 2 * var(--note-pad));
+  min-height: 0;
+  container-type: size;
+}
+
+.notes:only-child,
+.notes:has(+ .sheet[hidden]) {
+  flex: 1;
+  height: auto;
+}
+
+.notes + .sheet:not([hidden]) {
+  border-top: 1px solid var(--glass-rule);
+}
+
+.notes-grid {
+  display: grid;
+  flex: 1;
+  grid-auto-rows: minmax(0, 1fr);
+  align-items: center;
+  min-height: 0;
+  padding: var(--note-pad) var(--glass-pad-side);
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* A share of one row, so the digits grow when the display has the window to itself. */
+  font-size: clamp(
+    var(--type-fret-min),
+    (100cqh - 2 * var(--note-pad)) / var(--strings) * var(--fret-row-share),
+    var(--type-fret-max)
+  );
+}
+
+.notes-string {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  grid-column: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding-right: var(--gap);
+  background: var(--glass);
+  color: var(--string);
+  font-size: var(--type-legend);
+  white-space: nowrap;
+}
+
+.notes-line {
+  grid-column: 2 / -1;
+  border-top: 1px dotted var(--string);
+}
+
+.notes-fret {
+  z-index: 0;
+  justify-self: start;
+  padding-right: var(--note-gap);
+  background: var(--glass);
+  color: var(--string);
+  font-family: var(--font-seg7);
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 0.4em var(--string);
+}
+
+/* The seven-segment face has no X, so a muted note is lettered. */
+.notes-fret.dead {
+  font-family: var(--font-legend);
+}
+
+.notes-fret.tied {
+  opacity: var(--dim);
+  text-shadow: none;
+}
+
+.notes-words {
+  padding: var(--glass-pad);
+}
+
+/* Over the strings, not under them, so the display keeps its height in an empty bar. */
+.notes-grid + .notes-words {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+/* ---- Sheet display: alphaTab's drawing, scrolled inside the window. */
+.sheet {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/*
+ * Switched off, the sheet keeps its width and gives up its height. alphaTab
+ * then has nothing to draw again when it is switched back on.
+ */
+.sheet[hidden] {
+  display: block;
+  flex: none;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+/* Inside the edge: the window cuts off anything drawn outside it. */
+.sheet:focus-visible {
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
+.sheet > p {
+  padding: var(--glass-pad);
+}
+
+.sheet-page {
+  position: relative;
+  cursor: pointer;
+}
+
+.sheet-mark {
+  position: absolute;
+  z-index: 0;
+  border-radius: 3px;
+  background: var(--bar-mark);
+  box-shadow: var(--bar-mark-edge);
+  pointer-events: none;
+}
+
+/* alphaTab measures its lettering as written, so the plate's capitals and spacing must not reach it. */
+.sheet-surface {
+  position: relative;
+  z-index: 1;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* ---- The keys under the window, in groups. */
+.key-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-small);
+}
+
+/*
+ * Phone width, or a phone held sideways: the open tab is a screen of its own.
+ * The window takes what the name above it and the keys below it leave of the
+ * screen, and on a short screen it keeps a least height and the page scrolls.
+ */
+@media (max-width: 640px), (max-height: 499px) {
+  .tab-view > .glass.player-window {
+    flex: 1 1 var(--window-tall);
+  }
+}

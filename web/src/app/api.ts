@@ -115,29 +115,54 @@ function reasonIn(answer: unknown) {
   return typeof detail === 'string' && detail !== '' ? detail : undefined;
 }
 
-async function readAnswer(response: Response, caller?: AbortSignal): Promise<unknown> {
+// A 401 tells the session it has ended. Any other error status is thrown, with the API's reason when it gave one.
+async function checkStatus(response: Response, caller?: AbortSignal) {
   if (response.status === 401) {
     unauthorizedListeners.forEach((listener) => listener());
   }
+  if (response.ok) {
+    return;
+  }
   const type = response.headers.get('Content-Type') ?? '';
-  if (!response.ok) {
-    const answer: unknown = type.includes('json') ? await response.json().catch(() => undefined) : undefined;
-    if (caller?.aborted) {
-      throw caller.reason;
-    }
-    throw new ApiError(response.status, reasonIn(answer));
+  const answer: unknown = type.includes('json') ? await response.json().catch(() => undefined) : undefined;
+  if (caller?.aborted) {
+    throw caller.reason;
   }
-  if (!type.includes('json')) {
-    return undefined;
-  }
+  throw new ApiError(response.status, reasonIn(answer));
+}
+
+// Reading a body can fail part way through, which is the same to the app as no answer.
+async function readBody<T>(read: () => Promise<T>, caller?: AbortSignal): Promise<T> {
   try {
-    return await response.json();
+    return await read();
   } catch {
     if (caller?.aborted) {
       throw caller.reason;
     }
     throw new ServerUnreachableError();
   }
+}
+
+async function readAnswer(response: Response, caller?: AbortSignal): Promise<unknown> {
+  await checkStatus(response, caller);
+  const type = response.headers.get('Content-Type') ?? '';
+  if (!type.includes('json')) {
+    return undefined;
+  }
+  return readBody(() => response.json() as Promise<unknown>, caller);
+}
+
+/** A stored tab file as the API sends it. */
+export type TabFile = {
+  bytes: Uint8Array;
+  /** The API's name for the format, from its X-Tab-Format header, or null when it sent none. */
+  format: string | null;
+};
+
+async function readFile(response: Response, caller?: AbortSignal): Promise<TabFile> {
+  await checkStatus(response, caller);
+  const bytes = await readBody(async () => new Uint8Array(await response.arrayBuffer()), caller);
+  return { bytes, format: response.headers.get('X-Tab-Format') };
 }
 
 /**
@@ -147,9 +172,26 @@ async function readAnswer(response: Response, caller?: AbortSignal): Promise<unk
  * A GET is retried while the server is not ready, until the give-up limit.
  * Other methods are sent once, because repeating them could apply a change twice.
  */
-export async function api(path: string, options: ApiOptions = {}): Promise<unknown> {
+export function api(path: string, options: ApiOptions = {}): Promise<unknown> {
+  return send(path, options, 'application/json', readAnswer);
+}
+
+/**
+ * Downloads a tab's file from GET /api/tabs/{id}/content. It waits for a
+ * waking server the same way `api` does.
+ */
+export function apiFile(path: string, options: { signal?: AbortSignal } = {}): Promise<TabFile> {
+  return send(path, options, 'application/octet-stream', readFile);
+}
+
+async function send<T>(
+  path: string,
+  options: ApiOptions,
+  accept: string,
+  read: (response: Response, caller?: AbortSignal) => Promise<T>,
+): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
-  const headers = new Headers({ Accept: 'application/json' });
+  const headers = new Headers({ Accept: accept });
   let body: BodyInit | undefined;
   if (options.body instanceof FormData) {
     body = options.body;
@@ -185,7 +227,7 @@ export async function api(path: string, options: ApiOptions = {}): Promise<unkno
         throw caller.reason;
       }
       if (response && !NOT_READY.has(response.status)) {
-        return await readAnswer(response, caller);
+        return await read(response, caller);
       }
       if (controller.signal.aborted || method !== 'GET') {
         throw new ServerUnreachableError();

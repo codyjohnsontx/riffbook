@@ -4,7 +4,8 @@ import { GlassDisplay } from '../look/GlassDisplay.tsx';
 import { LitButton } from '../look/LitButton.tsx';
 import { SessionGate } from './SessionGate.tsx';
 import { SessionProvider } from './session.tsx';
-import { NoTabOpen, Shell, TabScreen } from './Shell.tsx';
+import { TabScreen } from '../player/TabScreen.tsx';
+import { NoTabOpen, Shell } from './Shell.tsx';
 import { SignIn } from './SignIn.tsx';
 
 function NotFound() {

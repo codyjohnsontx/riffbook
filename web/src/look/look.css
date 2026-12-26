@@ -64,6 +64,16 @@ output {
   text-transform: none;
 }
 
+/* Present for a screen reader, not drawn. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ---- Faceplate: the metal panel everything sits on. */
 .faceplate {
   position: relative;
@@ -179,7 +189,7 @@ output {
   white-space: nowrap;
 }
 
-.key:hover:enabled .key-cap,
+.key:not([aria-pressed='true']):hover:enabled .key-cap,
 a.key:hover .key-cap {
   color: var(--lit);
 }
@@ -188,6 +198,45 @@ a.key:hover .key-cap {
   background: var(--lit);
   box-shadow: var(--lit-edge);
   color: var(--lit-legend);
+}
+
+/* ---- Selector: a small window that shows one choice from a list, with its name beside it. */
+.selector {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-small);
+  min-width: 0;
+}
+
+.selector select {
+  min-width: 0;
+  max-width: var(--selector-width);
+  height: var(--readout-height);
+  padding: 0 calc(var(--gap-small) + 3 * var(--caret)) 0 var(--gap-small);
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  appearance: none;
+  /* The caret: two slopes that meet in a point, drawn in the lamp colour. */
+  background:
+    linear-gradient(45deg, transparent 50%, var(--lamp) 50%) right calc(var(--gap-small) + var(--caret)) center /
+      var(--caret) var(--caret) no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--lamp) 50%) right var(--gap-small) center / var(--caret)
+      var(--caret) no-repeat,
+    var(--glass);
+  box-shadow: var(--glass-edge-small);
+  color: var(--lamp);
+  font: inherit;
+  letter-spacing: inherit;
+  text-overflow: ellipsis;
+  text-shadow: var(--lamp-glow);
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.selector option {
+  background: var(--glass);
+  color: var(--lamp);
 }
 
 /* ---- Soft key: a key shown in a glass window, a word in a thin lit frame. */

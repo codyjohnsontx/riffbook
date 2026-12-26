@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, Outlet, useMatch } from 'react-router';
 import { Faceplate } from '../look/Faceplate.tsx';
 import { Library } from '../library/Library.tsx';
+import type { Tab } from '../library/tabs.ts';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
 import { LitButton } from '../look/LitButton.tsx';
 import { ServerNotice } from './ServerNotice.tsx';
@@ -15,6 +16,7 @@ import { useSession } from './session.tsx';
 export function Shell() {
   const { state, signOut } = useSession();
   const openTabId = useMatch('/tabs/:tabId')?.params.tabId;
+  const [renamed, setRenamed] = useState<Tab | null>(null);
   const [signOutFailed, setSignOutFailed] = useState(false);
 
   async function handleSignOut() {
@@ -34,7 +36,7 @@ export function Shell() {
           <h1 className="brand">
             <Link to="/">Riffbook</Link>
           </h1>
-          <Library openTabId={openTabId} />
+          <Library openTabId={openTabId} onOpenTabRenamed={setRenamed} />
           <div className="account">
             {state.status === 'signedIn' && <span className="account-email as-typed">{state.email}</span>}
             <LitButton onClick={handleSignOut}>Sign out</LitButton>
@@ -45,7 +47,7 @@ export function Shell() {
           <nav className="to-library" aria-label="Back">
             <LitButton to="/">Library</LitButton>
           </nav>
-          <Outlet />
+          <Outlet context={renamed} />
         </div>
       </div>
     </Faceplate>
@@ -60,21 +62,5 @@ export function NoTabOpen() {
         <p className="quiet">No tab open.</p>
       </GlassDisplay>
     </main>
-  );
-}
-
-/** The right column for an open tab: header, the tab itself, and the transport bar. */
-export function TabScreen() {
-  return (
-    <>
-      <main className="tab-view">
-        <GlassDisplay status={<span className="quiet">The title and buttons will appear here.</span>}>
-          <p className="quiet">The tab will be drawn here.</p>
-        </GlassDisplay>
-      </main>
-      <footer className="transport" aria-label="Transport">
-        <p>Playback controls will appear here.</p>
-      </footer>
-    </>
   );
 }

@@ -40,9 +40,16 @@ function count(shown: number, all: number) {
 /**
  * The library: search, the instrument filter and Import on the faceplate, and
  * the list of tabs in the window under them. `openTabId` is the tab open on
- * the right, whose row is lit.
+ * the right, whose row is lit; `onOpenTabRenamed` runs when that tab gets
+ * another title here.
  */
-export function Library({ openTabId }: { openTabId?: string }) {
+export function Library({
+  openTabId,
+  onOpenTabRenamed,
+}: {
+  openTabId?: string;
+  onOpenTabRenamed: (tab: Tab) => void;
+}) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [search, setSearch] = useState('');
@@ -143,6 +150,13 @@ export function Library({ openTabId }: { openTabId?: string }) {
   function closeReport() {
     focusRow.current = 0;
     setOutcomes([]);
+  }
+
+  function handleRenamed(renamed: Tab) {
+    changeTabs((current) => current.map((tab) => (tab.id === renamed.id ? renamed : tab)));
+    if (renamed.id === latest.current.openTabId) {
+      onOpenTabRenamed(renamed);
+    }
   }
 
   function handleDeleted(deleted: Tab) {
@@ -279,7 +293,7 @@ export function Library({ openTabId }: { openTabId?: string }) {
                 now={now}
                 onHold={() => setHeld((current) => [...current, tab.id])}
                 onRelease={() => release(tab.id)}
-                onRenamed={(renamed) => changeTabs((current) => current.map((t) => (t.id === renamed.id ? renamed : t)))}
+                onRenamed={handleRenamed}
                 onDeleted={handleDeleted}
               />
             ))}
