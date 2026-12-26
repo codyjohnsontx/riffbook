@@ -177,14 +177,20 @@
   gap: var(--gap-small);
 }
 
-/* ---- What Import is doing, and how each file went. */
+/*
+ * ---- What Import is doing, and how each file went. The report takes at most
+ * this much of the screen, so the list under it stays within reach.
+ */
 .import-report {
+  --report-pad: 14px;
+  --report-line: calc(var(--line-legend) * var(--type-legend));
   flex: none;
-  max-height: 45%;
+  max-height: 45dvh;
 }
 
 /* A long report scrolls above the Close key, which stays in view. */
 .import-report > .glass-body {
+  padding-block: var(--report-pad);
   overflow: hidden;
 }
 
@@ -218,5 +224,42 @@
 @media (min-width: 641px) and (min-height: 500px) {
   .library-list {
     min-height: 0;
+  }
+
+  /*
+   * An open import report shares the column with the list. The list keeps
+   * room for two rows, and a finished report gives way first, down to its
+   * Close key under one result of two lines, which is the least it can hold.
+   */
+  .import-report {
+    max-height: 45%;
+  }
+
+  .import-report:has(.soft-key) {
+    flex-shrink: 1;
+    min-height: calc(2 * var(--report-pad) + 2 * var(--report-line) + var(--gap-small) + var(--soft-key-height));
+  }
+
+  /* With more results than one it also keeps a line and a half of the next: the cut line shows there is more to scroll to. */
+  .import-report:has(.soft-key):has(li + li) {
+    min-height: calc(2 * var(--report-pad) + 3.5 * var(--report-line) + 2 * var(--gap-small) + var(--soft-key-height));
+  }
+
+  /* Two rows of a title and two lines of facts, under the line that counts the tabs. */
+  .library:has(> .import-report) > .library-list {
+    min-height: calc(
+      var(--status-height) + 2 * (2 * var(--row-pad) + var(--row-gap) + 3 * var(--line-list) * var(--type-legend) + 1px)
+    );
+  }
+
+  /*
+   * On a screen too low for both, the library scrolls. It reaches a little
+   * past its edges while it does, so the focus rings and the shadows of its
+   * keys are not cut off.
+   */
+  .library:has(> .import-report) {
+    margin: calc(var(--gap) / -2);
+    padding: calc(var(--gap) / 2);
+    overflow-y: auto;
   }
 }

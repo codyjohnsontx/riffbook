@@ -4,6 +4,8 @@ import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from '../app/api.ts';
 import { App } from '../app/App.tsx';
+import { applyLayout } from '../test-layout.ts';
+import libraryStyles from './library.css?raw';
 import { MAX_FILE_BYTES } from './tabs.ts';
 import type { Tab } from './tabs.ts';
 
@@ -949,6 +951,64 @@ test('several files are imported one after the other, each with its own result',
   expect(titles()).toEqual(['Third', 'First', 'Two Bar Walk', 'Island Strum', 'Slow Scale']);
   expect(alerts()).toEqual(['broken.gp5The file is damaged or is not a tab Riffbook can read.']);
   expect(key('Close')).toBeDefined();
+});
+
+/** What the layout does with the library while an import report may be open in it. */
+function reportLayout() {
+  const style = (part: string) => {
+    const found = document.querySelector(part);
+    return found && getComputedStyle(found);
+  };
+  return {
+    // The list may shrink to nothing, or keeps room for rows of its own.
+    listMayShrink: style('.library-list')!.minHeight === '0px',
+    // The report gives way to the list, or keeps the height of what it holds.
+    reportGivesWay: style('.import-report')?.flexShrink === '1',
+    reportAtMost: style('.import-report')?.maxHeight,
+    // A library too low for both scrolls, or leaves that to the page.
+    libraryScrolls: style('.library')!.overflowY === 'auto',
+  };
+}
+
+test.each([
+  [1280, 720],
+  [1366, 768],
+  [1440, 900],
+])('on a %i by %i screen the list keeps room under an open import report, which gives way once it is finished', async (width, height) => {
+  applyLayout(libraryStyles, width, height);
+  await openLibrary();
+  expect(reportLayout()).toEqual({ listMayShrink: true, reportGivesWay: false, reportAtMost: undefined, libraryScrolls: false });
+
+  const first = answerLater('POST /api/tabs');
+  pickFiles(file('first.gp5'), file('notes.txt'), file('third.musicxml'));
+  // Under way: the report is as high as the line that names the file, and the library scrolls if it must.
+  expect(reportLayout()).toEqual({ listMayShrink: false, reportGivesWay: false, reportAtMost: '45%', libraryScrolls: true });
+
+  answerImports(problem(422, 'Riffbook reads .gp3, .gp4, .gp5, .gpx, .gp, .musicxml, .xml, .mxl and .alphatex files.'), imported('Third'));
+  await first(imported('First'));
+  await screen.findByRole('button', { name: 'Close' });
+  expect(reportLayout()).toEqual({ listMayShrink: false, reportGivesWay: true, reportAtMost: '45%', libraryScrolls: true });
+
+  press('Close');
+  expect(reportLayout()).toEqual({ listMayShrink: true, reportGivesWay: false, reportAtMost: undefined, libraryScrolls: false });
+});
+
+test.each([
+  [390, 844],
+  [360, 740],
+  // A phone held sideways gets the phone layout too.
+  [844, 390],
+])('on a %i by %i screen a long import report takes at most part of the screen, and the page scrolls', async (width, height) => {
+  applyLayout(libraryStyles, width, height);
+  await openLibrary();
+  answerImports(imported('First'), problem(422, 'The file is damaged or is not a tab Riffbook can read.'), imported('Third'));
+
+  pickFiles(file('first.gp5'), file('broken.gp5'), file('third.musicxml'));
+  await screen.findByRole('button', { name: 'Close' });
+
+  // 45dvh, which jsdom works out from the height of its own window.
+  const partOfTheScreen = `${(45 * window.innerHeight) / 100}px`;
+  expect(reportLayout()).toEqual({ listMayShrink: false, reportGivesWay: false, reportAtMost: partOfTheScreen, libraryScrolls: false });
 });
 
 test('an import the server never answers says so', async () => {
