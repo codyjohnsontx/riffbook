@@ -134,6 +134,57 @@
 }
 
 /*
+ * ---- What a lesson draws when two shapes share the neck. A note of the
+ * second shape is a diamond. A place both shapes have keeps the dot of the
+ * first and gets a small diamond at its corner. A ring goes round a note the
+ * lesson points at. The shapes differ, so nothing is told by colour alone.
+ */
+.fretboard-dot.diamond {
+  border-color: transparent;
+  background: none;
+}
+
+.fretboard-dot.diamond::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  width: var(--fret-diamond);
+  height: var(--fret-diamond);
+  border: 1px solid var(--lamp);
+  background: var(--glass);
+  transform: rotate(45deg);
+}
+
+.fretboard-dot.diamond,
+.fretboard-dot.both {
+  position: relative;
+}
+
+.fretboard-dot.both::after {
+  content: '';
+  position: absolute;
+  top: calc(var(--fret-diamond-small) / -2);
+  right: calc(var(--fret-diamond-small) / -2);
+  width: var(--fret-diamond-small);
+  height: var(--fret-diamond-small);
+  background: var(--lamp);
+  transform: rotate(45deg);
+}
+
+.fretboard-ring {
+  z-index: 1;
+  justify-self: center;
+  box-sizing: border-box;
+  width: var(--fret-ring);
+  height: var(--fret-ring);
+  /* Wider than its row is high, and it takes no room of its own. */
+  margin: calc((var(--fret-row) - var(--fret-ring)) / 2) 0;
+  border: var(--fret-ring-line) solid var(--fret-ring-colour);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/*
  * ---- A note under the cursor: lit in the colour of its string, over
  * whatever else is at that place. It is out of sight until the player
  * switches it on. Its note is lettered as written, as on the dot of a shape:

@@ -1,13 +1,20 @@
+import { fileURLToPath } from 'node:url';
 import { alphaTab } from '@coderline/alphatab-vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      // OpenUI's debugging widget is downloaded from a public CDN in development. This stands in for it.
+      '@openuidev/devtools': fileURLToPath(new URL('./src/lessons/no-devtools-widget.tsx', import.meta.url)),
+    },
+  },
   build: {
     // Keeps the licence notices of bundled packages in the built files. alphaTab's (MPL-2.0) asks to stay with its code.
     rolldownOptions: { output: { comments: { legal: true } } },
-    // alphaTab is one file of about 1.25 MB that cannot be split. It is only fetched when a tab opens.
+    // alphaTab is one file of about 1.25 MB that cannot be split. It is only fetched when a tab or a lesson opens.
     chunkSizeWarningLimit: 1300,
   },
   server: {
@@ -31,9 +38,10 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
         // The typefaces are part of the look, so the installed app keeps them offline.
         globPatterns: ['**/*.{js,css,html,woff2}'],
-        // The playing screen, alphaTab and its music font are fetched when a tab
-        // opens. Listing them here would make every visitor download them up front.
-        globIgnores: ['**/TabView-*', '**/alphaTab*', '**/Bravura-*'],
+        // The playing screen, the page of a lesson (with OpenUI), the sheet they share,
+        // alphaTab and its music font are fetched when a tab or a lesson opens. Listing
+        // them here would make every visitor download them up front.
+        globIgnores: ['**/TabView-*', '**/LessonView-*', '**/SheetDisplay-*', '**/alphaTab*', '**/Bravura-*'],
       },
       manifest: {
         name: 'Riffbook',
@@ -57,6 +65,6 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['src/test-setup.ts'],
     // Vitest empties style sheets unless told otherwise; the layout tests need these.
-    css: { include: [/(App|fretboard|library|look|player|practice|tokens)\.css\?raw$/] },
+    css: { include: [/(App|fretboard|lessons|library|look|player|practice|tokens)\.css\?raw$/] },
   },
 });

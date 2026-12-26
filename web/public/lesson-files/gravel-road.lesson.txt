@@ -1,0 +1,18 @@
+This riff is called Gravel Road, and it was written for Riffbook.
+root = Lesson([board, score, tip])
+board = Fretboard([shape], "E minor pentatonic, open position")
+shape = Scale("E", "minor pentatonic", 0)
+Every note of it comes from the E minor pentatonic scale in open position.
+Start with the outline: only the note on each beat.
+score = Score("gravel-road", [hear1, hear2, hear3, turn], "Outline")
+hear1 = Listen(1, 2)
+Level two fills in beats three and four.
+score = Score("gravel-road", [hear1, hear2, hear3, turn], "Halfway")
+hear2 = Listen(1, 2)
+And this is the full riff.
+score = Score("gravel-road", [hear1, hear2, hear3, turn], "Full")
+hear3 = Listen(1, 4)
+Bar four is the turnaround: it walks up the strings and lands back on E.
+turn = Bars(4, 4, "the turnaround")
+Now pick the level that feels easy, loop the turnaround, and build the speed back up.
+tip = Tip("Choose a level, press Loop beside bar 4, then Play. Slow it down with -10% and step the speed back up as it gets clean. Move to the next level when full speed is comfortable.")

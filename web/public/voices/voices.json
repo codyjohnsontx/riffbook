@@ -1,0 +1,34 @@
+{
+ "voices": [
+  {
+   "id": "af_heart",
+   "name": "Heart",
+   "accent": "American",
+   "recordings": "af_heart/recordings.json"
+  },
+  {
+   "id": "af_bella",
+   "name": "Bella",
+   "accent": "American",
+   "recordings": "af_bella/recordings.json"
+  },
+  {
+   "id": "am_michael",
+   "name": "Michael",
+   "accent": "American",
+   "recordings": "am_michael/recordings.json"
+  },
+  {
+   "id": "am_fenrir",
+   "name": "Fenrir",
+   "accent": "American",
+   "recordings": "am_fenrir/recordings.json"
+  },
+  {
+   "id": "bf_emma",
+   "name": "Emma",
+   "accent": "British",
+   "recordings": "bf_emma/recordings.json"
+  }
+ ]
+}

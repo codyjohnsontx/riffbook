@@ -1,0 +1,19 @@
+This lesson is one chord change: A minor to C.
+root = Lesson([board, score, tip])
+board = Fretboard([am, c, stay], "A minor to C")
+am = Chord("Am")
+The round dots are A minor.
+Listen to four slow strums.
+score = Score("am-c-change", [change, hear1, hear2, hear3])
+hear1 = Listen(1, 1)
+Now the diamonds show C.
+c = Chord("C")
+hear2 = Listen(2, 2)
+Two fretted notes are in the same place in both chords, so they are ringed.
+stay = Shared("Am", "C", "stays down")
+That means only one finger has to move, while the other two stay pressed down.
+Watch the ringed notes stay lit across the change.
+hear3 = Listen(1, 4)
+Now try it yourself.
+change = Bars(1, 2, "the change")
+tip = Tip("Press Loop beside bars 1 to 2, then Play, and slow it down with -10%. Keep the two ringed fingers down and move only the third. Step the speed back up once the change lands on the beat.")

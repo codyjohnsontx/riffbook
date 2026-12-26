@@ -32,6 +32,7 @@ const alphaTabApi = vi.hoisted(() => {
     soundFontLoad = emitter<{ loaded: number; total: number }>();
     playerReady = emitter();
     playerStateChanged = emitter<{ state: number; stopped: boolean }>();
+    playerFinished = emitter();
     playerPositionChanged = emitter<{ currentTick: number; isSeek: boolean; originalTempo?: number }>();
     midiEventsPlayed = emitter<{ events: unknown[] }>();
     /** What alphaTab made of the tab for the player, just before the player gets it. */
@@ -1465,4 +1466,159 @@ test('the count-in before a grace note that opens a tune counts the beats of the
   clicksHeard(0);
   vi.advanceTimersByTime(10_000);
   expect(events.onCountIn.mock.calls).toEqual([[1], [2], [3]]);
+});
+
+const playerState = (state: alphaTab.synth.PlayerState, stopped = false) =>
+  alphaTabApi.made.playerStateChanged.trigger({ state, stopped });
+/** The range of ticks the player has now. */
+const rangeNow = () => alphaTabApi.made.ranges.at(-1);
+
+test('bars are played once, as the ticks of those bars without a loop, and their end is told once', () => {
+  playerIsReady();
+  const ended = vi.fn();
+
+  sheet.playBars({ from: 1, to: 2 }, ended);
+  expect(rangeNow()).toEqual({ startTick: BAR, endTick: 3 * BAR });
+  expect(alphaTabApi.made.isLooping).toBe(false);
+  expect(alphaTabApi.made.play).toHaveBeenCalledOnce();
+  playerState(alphaTab.synth.PlayerState.Playing);
+  expect(ended).not.toHaveBeenCalled();
+
+  // alphaTab reports the end twice: that it finished, then that it stopped.
+  alphaTabApi.made.playerFinished.trigger();
+  expect(ended).toHaveBeenCalledExactlyOnceWith(true);
+  expect(rangeNow()).toBeNull();
+  playerState(alphaTab.synth.PlayerState.Paused, true);
+  expect(ended).toHaveBeenCalledOnce();
+});
+
+test('the second report of an end does not end the bars asked for after the first', () => {
+  playerIsReady();
+  const first = vi.fn();
+  const second = vi.fn();
+
+  sheet.playBars({ from: 0, to: 0 }, first);
+  playerState(alphaTab.synth.PlayerState.Playing);
+  alphaTabApi.made.playerFinished.trigger();
+  expect(first).toHaveBeenCalledExactlyOnceWith(true);
+
+  // The next bars are asked for at once. The report left over from the first ones arrives after that.
+  sheet.playBars({ from: 1, to: 2 }, second);
+  playerState(alphaTab.synth.PlayerState.Paused, true);
+  expect(second).not.toHaveBeenCalled();
+  expect(rangeNow()).toEqual({ startTick: BAR, endTick: 3 * BAR });
+
+  playerState(alphaTab.synth.PlayerState.Playing);
+  playerState(alphaTab.synth.PlayerState.Paused, true);
+  expect(second).toHaveBeenCalledExactlyOnceWith(true);
+  expect(first).toHaveBeenCalledOnce();
+});
+
+test('a pause holds the bars that are played once, and Play carries on with them', () => {
+  playerIsReady();
+  const ended = vi.fn();
+  sheet.playBars({ from: 1, to: 2 }, ended);
+  playerState(alphaTab.synth.PlayerState.Playing);
+
+  sheet.pause();
+  playerState(alphaTab.synth.PlayerState.Paused);
+  expect(ended).not.toHaveBeenCalled();
+  expect(rangeNow()).toEqual({ startTick: BAR, endTick: 3 * BAR });
+
+  sheet.play();
+  playerState(alphaTab.synth.PlayerState.Playing);
+  alphaTabApi.made.playerFinished.trigger();
+  expect(ended).toHaveBeenCalledExactlyOnceWith(true);
+});
+
+test('a bar outside the bars played once goes to the first of them, and their end is still told once', () => {
+  playerIsReady();
+  const ended = vi.fn();
+  const { made } = alphaTabApi;
+  sheet.playBars({ from: 2, to: 3 }, ended);
+  made.playerStateChanged.trigger({ state: 1, stopped: false });
+  playerAt(2 * BAR, true);
+  playerAt(3 * BAR + 100);
+  made.playerStateChanged.trigger({ state: 0, stopped: false });
+
+  sheet.seekBar(0);
+  expect(made.sought.at(-1)).toBe(2 * BAR);
+  sheet.seekBar(3);
+  expect(made.sought.at(-1)).toBe(3 * BAR);
+  sheet.seekBar(4);
+  expect(made.sought.at(-1)).toBe(2 * BAR);
+  sheet.seekBar(3);
+  sheet.restart();
+  expect(made.sought.at(-1)).toBe(2 * BAR);
+  expect(ended).not.toHaveBeenCalled();
+
+  sheet.play();
+  made.playerStateChanged.trigger({ state: 1, stopped: false });
+  made.playerFinished.trigger();
+  made.playerStateChanged.trigger({ state: 0, stopped: true });
+  expect(ended).toHaveBeenCalledExactlyOnceWith(true);
+  // After them every bar can be gone to again.
+  sheet.seekBar(0);
+  expect(made.sought.at(-1)).toBe(0);
+});
+
+test('a pause at the very end of bars played once stays inside them', () => {
+  playerIsReady();
+  const { made } = alphaTabApi;
+  sheet.playBars({ from: 1, to: 2 }, vi.fn());
+  made.playerStateChanged.trigger({ state: 1, stopped: false });
+  playerAt(BAR, true);
+  playerAt(2 * BAR + 100);
+  playerAt(3 * BAR);
+  made.playerStateChanged.trigger({ state: 0, stopped: false });
+  expect(made.sought.at(-1)).toBe(2 * BAR);
+  expect(events.onPosition).not.toHaveBeenCalledWith(3, expect.anything(), expect.anything());
+});
+
+test('bars the tune does not have, or asked for before the sounds are ready, are not played', () => {
+  const early = vi.fn();
+  sheet.playBars({ from: 0, to: 1 }, early);
+  expect(early).toHaveBeenCalledExactlyOnceWith(false);
+
+  playerIsReady();
+  const outside = vi.fn();
+  sheet.playBars({ from: 3, to: 7 }, outside);
+  sheet.playBars({ from: 2, to: 1 }, outside);
+  expect(outside.mock.calls).toEqual([[false], [false]]);
+  expect(alphaTabApi.made.play).not.toHaveBeenCalled();
+});
+
+test('bars given up are told so, the player is paused and nothing more is told at their end', () => {
+  playerIsReady();
+  const ended = vi.fn();
+  sheet.playBars({ from: 1, to: 2 }, ended);
+  playerState(alphaTab.synth.PlayerState.Playing);
+
+  sheet.stopBars();
+  expect(ended).toHaveBeenCalledExactlyOnceWith(false);
+  expect(alphaTabApi.made.pause).toHaveBeenCalled();
+  expect(rangeNow()).toBeNull();
+  alphaTabApi.made.playerFinished.trigger();
+  expect(ended).toHaveBeenCalledOnce();
+});
+
+test('the loop of the practice settings waits for bars played once, and comes back after them', () => {
+  playerIsReady();
+  sheet.setPractice(practice({ loop: { from: 3, to: 4 } }));
+  expect(alphaTabApi.made.isLooping).toBe(true);
+  const ended = vi.fn();
+
+  sheet.playBars({ from: 0, to: 1 }, ended);
+  expect(alphaTabApi.made.isLooping).toBe(false);
+  expect(rangeNow()).toEqual({ startTick: 0, endTick: 2 * BAR });
+
+  // A setting changed meanwhile does not take the player away from the bars.
+  sheet.setPractice(practice({ loop: { from: 3, to: 4 }, speed: 80 }));
+  expect(rangeNow()).toEqual({ startTick: 0, endTick: 2 * BAR });
+
+  playerState(alphaTab.synth.PlayerState.Playing);
+  alphaTabApi.made.playerFinished.trigger();
+  expect(ended).toHaveBeenCalledExactlyOnceWith(true);
+  expect(rangeNow()).toEqual({ startTick: 3 * BAR, endTick: 5 * BAR });
+  expect(alphaTabApi.made.isLooping).toBe(true);
 });

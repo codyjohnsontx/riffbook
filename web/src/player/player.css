@@ -218,6 +218,15 @@
   pointer-events: none;
 }
 
+/* The bars a lesson points at: a dashed line round them, behind the sheet. */
+.sheet-pointed {
+  position: absolute;
+  z-index: 0;
+  border: var(--loop-line) dashed var(--fret-ring-colour);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
 /* alphaTab measures its lettering as written, so the plate's capitals and spacing must not reach it. */
 .sheet-surface {
   position: relative;

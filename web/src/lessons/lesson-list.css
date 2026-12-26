@@ -1,0 +1,54 @@
+/*
+ * The list of lessons in its window. It is part of the first page load, so
+ * it is kept apart from the styles of an open lesson (lessons.css). Colours
+ * and lettering come from ../look/tokens.css.
+ */
+/* The name of the screen on the plate, as an open tab's is. */
+.screen-title {
+  margin: 0;
+  font-size: var(--type-brand);
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.lesson-list-window > .glass-body {
+  padding: 0;
+}
+
+.lesson-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lesson-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--row-gap);
+  padding: var(--row-pad) var(--glass-pad-side);
+  border-bottom: 1px solid var(--glass-rule);
+}
+
+/* The whole row opens the lesson, not only its name. */
+.lesson-link {
+  color: inherit;
+  font-size: var(--type-readout);
+  text-decoration: none;
+  text-shadow: var(--lamp-glow);
+  overflow-wrap: anywhere;
+}
+
+.lesson-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.lesson-link:hover {
+  text-decoration: underline;
+}
+
+.lesson-list-note {
+  padding: var(--glass-pad);
+}

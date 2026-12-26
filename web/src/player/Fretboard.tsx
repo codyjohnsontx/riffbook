@@ -1,11 +1,14 @@
 // The fretboard display: the neck of the shown track, with the notes under
 // the player's cursor lit on it, and a chord or scale drawn on it by name.
+// A lesson draws its own shapes on the same neck (see ../lessons).
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, FormEvent } from 'react';
+import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import { Field } from '../look/Field.tsx';
 import { SoftKey } from '../look/SoftKey.tsx';
 import { pitchClassName } from '../theory/pitch.ts';
+import type { Place } from '../theory/pitch.ts';
 import { namedShape, shapeInWords } from '../theory/shapes.ts';
+import type { ShapeNote } from '../theory/shapes.ts';
 import type { CursorNotes } from './cursorNotes.ts';
 import type { NoteMark, TrackInfo } from './notes.ts';
 import { stringColour } from './strings.ts';
@@ -58,38 +61,58 @@ function keepInView(neck: HTMLElement, lit: HTMLElement[]) {
   }
 }
 
-type FretboardProps = {
+/** One note of what is drawn on the neck. */
+export type NeckNote = ShapeNote & {
+  /**
+   * How the note is drawn when two shapes share the neck: a diamond for a note of the second
+   * shape, and `both` for a place the two have in common, which keeps the dot of the first and
+   * gets a small diamond beside it. Left out, it is the dot of a single shape.
+   */
+  sign?: 'diamond' | 'both';
+};
+
+/** What is drawn on the neck under the lit notes: one note for a place. */
+export type NeckDrawing = {
+  notes: NeckNote[];
+  /** The strings a chord does not play, highest first. */
+  muted: number[];
+  /** The places with a ring round them. */
+  rings?: Place[];
+  /** Whether the notes are spelled with flats. */
+  flats: boolean;
+};
+
+/** The frets of a tab are counted from the capo, so the capo is where each string starts. */
+export function tuningOf(track: TrackInfo) {
+  return track.strings.map((string) => string.midi + track.capo);
+}
+
+type NeckProps = {
   track: TrackInfo;
   /** Where the player says which notes are under its cursor. */
   cursor: CursorNotes;
+  drawing: NeckDrawing | null;
+  /** What is shown under the neck, or beside it in a wide window. */
+  children: ReactNode;
 };
 
 /**
- * The fretboard display: one row for each string of the track, highest at
- * the top as in tab, and one column for each fret from the open strings up.
- * The notes under the player's cursor are lit in the colour of their string.
- * They are switched on and off straight on the page when the player reports
- * them, without the screen being drawn again, so they change in the frame
- * the cursor moves. A chord or scale typed by name is drawn under them.
+ * The neck: one row for each string of the track, highest at the top as in
+ * tab, and one column for each fret from the open strings up. The notes
+ * under the player's cursor are lit in the colour of their string. They are
+ * switched on and off straight on the page when the player reports them,
+ * without the screen being drawn again, so they change in the frame the
+ * cursor moves. What `drawing` holds is drawn under them.
  */
-export function Fretboard({ track, cursor }: FretboardProps) {
+export function FretboardNeck({ track, cursor, drawing, children }: NeckProps) {
   const neck = useRef<HTMLDivElement>(null);
   const words = useRef<HTMLSpanElement>(null);
-  const field = useRef<HTMLInputElement>(null);
-  const fieldId = useId();
-  const [typed, setTyped] = useState('');
-  /** The name whose shape is asked for, or nothing. */
-  const [asked, setAsked] = useState('');
-
-  const { strings, capo } = track;
-  // The frets of a tab are counted from the capo, so the capo is where each string starts.
-  const tuning = useMemo(() => strings.map((string) => string.midi + capo), [strings, capo]);
-  const shape = useMemo(() => (asked ? namedShape(tuning, asked) : null), [tuning, asked]);
-  const drawn = shape?.ok ? shape : null;
-  const flats = drawn?.flats ?? false;
+  const { strings } = track;
+  const tuning = useMemo(() => tuningOf(track), [track]);
+  const flats = drawing?.flats ?? false;
   const lastFret = Math.min(
     MOST_FRETS,
-    Math.max(LEAST_FRETS, track.highestFret, ...(drawn?.notes.map((note) => note.fret) ?? [])),
+    Math.max(LEAST_FRETS, track.highestFret, ...(drawing?.notes.map((note) => note.fret) ?? [])),
   );
   const frets = Array.from({ length: lastFret }, (_, i) => i + 1);
 
@@ -127,25 +150,13 @@ export function Fretboard({ track, cursor }: FretboardProps) {
     };
   }, [cursor, tuning, flats, lastFret]);
 
-  if (strings.length === 0) {
-    return (
-      <section className="fretboard" aria-label="Fretboard">
-        <p className="fretboard-words quiet">This track has no tab, so there is no fretboard to show.</p>
-      </section>
-    );
-  }
-
-  function show(event: FormEvent) {
-    event.preventDefault();
-    setAsked(typed.trim());
-  }
-
-  function clear() {
-    setTyped('');
-    setAsked('');
-    // Clear goes dim once there is nothing to clear, which would leave the keyboard with no place.
-    field.current?.focus();
-  }
+  // A shape drawn further up the neck than the window shows is brought into view.
+  useLayoutEffect(() => {
+    const view = neck.current;
+    if (view && drawing) {
+      keepInView(view, [...view.querySelectorAll<HTMLElement>('.fretboard-dot:not(.muted)')]);
+    }
+  }, [drawing]);
 
   return (
     <section className="fretboard" aria-label="Fretboard">
@@ -184,19 +195,26 @@ export function Fretboard({ track, cursor }: FretboardProps) {
               </span>
             </Fragment>
           ))}
-          {drawn?.muted.map((string) => (
+          {drawing?.muted.map((string) => (
             <span key={`x${string}`} className="fretboard-dot muted" style={{ gridRow: string, gridColumn: 2 }}>
               X
             </span>
           ))}
-          {drawn?.notes.map((note) => (
+          {drawing?.notes.map((note) => (
             <span
               key={`${note.string}:${note.fret}`}
-              className={`fretboard-dot as-typed${note.isRoot ? ' root' : ''}`}
+              className={`fretboard-dot as-typed${note.isRoot ? ' root' : ''}${note.sign ? ` ${note.sign}` : ''}`}
               style={{ gridRow: note.string, gridColumn: note.fret + 2 }}
             >
               {note.name}
             </span>
+          ))}
+          {drawing?.rings?.map((place) => (
+            <span
+              key={`ring${place.string}:${place.fret}`}
+              className="fretboard-ring"
+              style={{ gridRow: place.string, gridColumn: place.fret + 2 }}
+            />
           ))}
           {/* One for each place on the neck, out of sight until the player's cursor is on a note there. */}
           {strings.flatMap((string) =>
@@ -211,43 +229,90 @@ export function Fretboard({ track, cursor }: FretboardProps) {
             )),
           )}
         </div>
-        <div className="fretboard-foot">
-          <form className="fretboard-shape" onSubmit={show}>
-            <label className="quiet" htmlFor={fieldId}>
-              Shape
-            </label>
-            <Field
-              ref={field}
-              id={fieldId}
-              value={typed}
-              onChange={setTyped}
-              placeholder="Am, or A blues at fret 5"
-              maxLength={60}
-            />
-            <SoftKey label="Show the shape">Show</SoftKey>
-            <SoftKey label="Clear the shape" disabled={!asked && !typed} onClick={clear}>
-              Clear
-            </SoftKey>
-          </form>
-          {shape && !shape.ok && (
-            <p className="fretboard-said as-typed" role="alert">
-              {shape.message}
-            </p>
-          )}
-          {drawn && (
-            <p className="fretboard-said" role="status">
-              <span className="as-typed" aria-hidden="true">
-                {drawn.title}.
-              </span>{' '}
-              <span className="quiet" aria-hidden="true">
-                {drawn.kind === 'scale' ? 'Square: the root.' : 'Square: the root. X: not played.'}
-              </span>
-              <span className="unseen">{shapeInWords(drawn, strings.length)}</span>
-            </p>
-          )}
-          {capo > 0 && <p className="fretboard-said quiet">Capo on fret {capo}. Frets are counted from it.</p>}
-        </div>
+        <div className="fretboard-foot">{children}</div>
       </div>
     </section>
+  );
+}
+
+type FretboardProps = {
+  track: TrackInfo;
+  /** Where the player says which notes are under its cursor. */
+  cursor: CursorNotes;
+};
+
+/**
+ * The fretboard display of the playing screen: the neck, and a field that
+ * takes the name of a chord or scale, which is then drawn on it.
+ */
+export function Fretboard({ track, cursor }: FretboardProps) {
+  const field = useRef<HTMLInputElement>(null);
+  const fieldId = useId();
+  const [typed, setTyped] = useState('');
+  /** The name whose shape is asked for, or nothing. */
+  const [asked, setAsked] = useState('');
+
+  const { strings, capo } = track;
+  const tuning = useMemo(() => tuningOf(track), [track]);
+  const shape = useMemo(() => (asked ? namedShape(tuning, asked) : null), [tuning, asked]);
+  const drawn = shape?.ok ? shape : null;
+
+  if (strings.length === 0) {
+    return (
+      <section className="fretboard" aria-label="Fretboard">
+        <p className="fretboard-words quiet">This track has no tab, so there is no fretboard to show.</p>
+      </section>
+    );
+  }
+
+  function show(event: FormEvent) {
+    event.preventDefault();
+    setAsked(typed.trim());
+  }
+
+  function clear() {
+    setTyped('');
+    setAsked('');
+    // Clear goes dim once there is nothing to clear, which would leave the keyboard with no place.
+    field.current?.focus();
+  }
+
+  return (
+    <FretboardNeck track={track} cursor={cursor} drawing={drawn}>
+      <form className="fretboard-shape" onSubmit={show}>
+        <label className="quiet" htmlFor={fieldId}>
+          Shape
+        </label>
+        <Field
+          ref={field}
+          id={fieldId}
+          value={typed}
+          onChange={setTyped}
+          placeholder="Am, or A blues at fret 5"
+          maxLength={60}
+        />
+        <SoftKey label="Show the shape">Show</SoftKey>
+        <SoftKey label="Clear the shape" disabled={!asked && !typed} onClick={clear}>
+          Clear
+        </SoftKey>
+      </form>
+      {shape && !shape.ok && (
+        <p className="fretboard-said as-typed" role="alert">
+          {shape.message}
+        </p>
+      )}
+      {drawn && (
+        <p className="fretboard-said" role="status">
+          <span className="as-typed" aria-hidden="true">
+            {drawn.title}.
+          </span>{' '}
+          <span className="quiet" aria-hidden="true">
+            {drawn.kind === 'scale' ? 'Square: the root.' : 'Square: the root. X: not played.'}
+          </span>
+          <span className="unseen">{shapeInWords(drawn, strings.length)}</span>
+        </p>
+      )}
+      {capo > 0 && <p className="fretboard-said quiet">Capo on fret {capo}. Frets are counted from it.</p>}
+    </FretboardNeck>
   );
 }

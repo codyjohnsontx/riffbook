@@ -5,6 +5,7 @@ import { GIVE_UP_AFTER_MS, RETRY_EVERY_MS, SLOW_AFTER_MS } from './api.ts';
 import { App } from './App.tsx';
 import appStyles from './App.css?raw';
 import libraryStyles from '../library/library.css?raw';
+import lessonStyles from '../lessons/lessons.css?raw';
 import { applyLayout as applyScreenLayout } from '../test-layout.ts';
 
 // The API is mocked at fetch. Each test says how it answers, by path.
@@ -81,6 +82,53 @@ test('the tab route opens the tab inside the frame, and the Riffbook link closes
 
   fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
   expect(screen.getByRole('main').textContent).toBe('No tab open.');
+});
+
+test('the Lessons key opens the list of saved lessons inside the frame', async () => {
+  answers['/api/me'] = signedIn;
+  renderAt('/');
+
+  const lessons = await screen.findByRole('link', { name: 'Lessons' });
+  expect(lessons.getAttribute('aria-current')).toBeNull();
+  fireEvent.click(lessons);
+
+  expect(screen.getByRole('heading', { name: 'Lessons' })).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Lessons' }).getAttribute('aria-current')).toBe('page');
+  const list = screen.getByRole('list', { name: 'Lessons' });
+  expect([...list.querySelectorAll('a')].map((link) => `${link.textContent} ${link.getAttribute('href')}`)).toEqual([
+    'The A minor pentatonic shape /lessons/pentatonic-shape',
+    'Changing from A minor to C /lessons/am-to-c',
+    'Gravel Road riff /lessons/gravel-road',
+  ]);
+  expect(screen.getByRole('complementary', { name: 'Library' })).toBeDefined();
+});
+
+test('a saved lesson opens at its own address', async () => {
+  answers['/api/me'] = signedIn;
+  answers['/lesson-files/am-to-c.lesson.txt'] = () => new Response('One sentence.\nroot = Lesson([])', { status: 200 });
+  answers['/voices/voices.json'] = status(404);
+  renderAt('/lessons/am-to-c');
+
+  expect(await screen.findByRole('heading', { name: 'Changing from A minor to C' })).toBeDefined();
+  expect(await screen.findByRole('button', { name: 'Start' })).toBeDefined();
+  expect(screen.getByRole('link', { name: 'Lessons' }).getAttribute('aria-current')).toBe('page');
+});
+
+test('a lesson that does not exist says so and leads back to the lessons', async () => {
+  answers['/api/me'] = signedIn;
+  renderAt('/lessons/nowhere');
+
+  expect((await screen.findByRole('alert')).textContent).toBe('This lesson does not exist.');
+  fireEvent.click(screen.getByRole('link', { name: 'All lessons' }));
+  expect(screen.getByRole('list', { name: 'Lessons' })).toBeDefined();
+});
+
+test('the lessons are behind sign-in, as the rest of the app is', async () => {
+  answers['/api/me'] = status(401);
+  renderAt('/lessons/am-to-c');
+
+  expect(await screen.findByRole('link', { name: 'Sign in with Google' })).toBeDefined();
+  expect(screen.queryByRole('heading', { name: 'Changing from A minor to C' })).toBeNull();
 });
 
 test('a signed-in user who opens the sign-in screen is sent to the library', async () => {
@@ -238,4 +286,27 @@ test.each([
   expect(await layoutAt('/')).toEqual({ library: true, tab: true, backKey: false, listMayShrink: true });
   cleanup();
   expect(await layoutAt('/tabs/1')).toEqual({ library: true, tab: true, backKey: false, listMayShrink: true });
+});
+
+test.each([
+  [390, 844, false],
+  [812, 375, true],
+  [844, 390, true],
+  [932, 430, true],
+])('on a %i by %i screen an open lesson keeps to the height of the screen', async (width, height, sideways) => {
+  answers['/api/me'] = signedIn;
+  answers['/lesson-files/am-to-c.lesson.txt'] = () => new Response('One sentence.\nroot = Lesson([])', { status: 200 });
+  answers['/voices/voices.json'] = status(404);
+  applyScreenLayout(appStyles + libraryStyles + lessonStyles, width, height);
+  renderAt('/lessons/am-to-c');
+  await screen.findByRole('button', { name: 'Start' });
+  const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+
+  // What is in the frame may shrink to the screen, so the parts scroll under the sentence.
+  expect(['.columns', '.stage', '.lesson', '.lesson-window'].map((part) => style(part).minHeight)).toEqual(Array(4).fill('0px'));
+  expect(style('.lesson-caption').position).toBe('sticky');
+  // Held sideways, the keys stand in a column beside the window and take none of its height.
+  expect(style('.stage').display).toBe(sideways ? 'grid' : 'flex');
+  const row = sideways ? '2' : 'auto';
+  expect(['.lesson-window', '.lesson-transport'].map((part) => style(part).getPropertyValue('grid-row'))).toEqual([row, row]);
 });

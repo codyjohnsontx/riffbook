@@ -11,7 +11,7 @@ import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url';
 import { notesUnderCursor } from './notes.ts';
 import type { NoteMark, PlayedTimes, Score } from './notes.ts';
 import { DEFAULT_PRACTICE, loopSpan } from './practice.ts';
-import type { Practice } from './practice.ts';
+import type { Loop, Practice } from './practice.ts';
 
 /** How much earlier than written the player is given a change of tempo, in milliseconds. Too short to hear. */
 export const TEMPO_AHEAD_MS = 5;
@@ -151,7 +151,7 @@ export type Sheet = {
   /**
    * Moves the player to the start of a bar. If it is playing, it plays on from there.
    * A bar that is played more than once is gone to at the nearest time it is played, forward for a later bar and back for an earlier one.
-   * A bar outside the loop is not gone to. During a count-in the player goes there once the count is over.
+   * A bar outside the loop is not gone to. While `playBars` has bars in hand, a bar outside them goes to the first of them. During a count-in the player goes there once the count is over.
    */
   seekBar(barIndex: number): void;
   /** Moves the player to the start of the tune, or of the loop when there is one. */
@@ -163,6 +163,15 @@ export type Sheet = {
   setPractice(practice: Practice): void;
   /** Fetches the sounds, and the code that plays them, again after they failed to load. The player stays at its bar. */
   loadSound(): void;
+  /**
+   * Plays a range of bars once, from its first bar, and then tells `ended`: true when the bars were heard
+   * to their end, false when they could not be played or were given up. Both ends are counted from 0 and
+   * are part of the range. A pause holds the bars and `play` carries on with them. While they play, the
+   * loop of the practice settings waits.
+   */
+  playBars(range: Loop, ended: (heard: boolean) => void): void;
+  /** Gives up the bars `playBars` is playing and pauses the player. Their `ended` is told false. */
+  stopBars(): void;
   /**
    * Where a bar was drawn, measured from the top left of the element. Null until it has been drawn.
    * Bars of rest that alphaTab draws as one all give the place of that one.
@@ -349,6 +358,14 @@ export function createSheet(
   /** The beats of the count-in still to be shown. */
   let countTimers: ReturnType<typeof setTimeout>[] = [];
 
+  /** The bars `playBars` is playing once: where they start and end, whether the player has started on them, and who to tell at their end. */
+  let once: {
+    first: alphaTab.midi.MasterBarTickLookup;
+    end: number;
+    started: boolean;
+    ended: (heard: boolean) => void;
+  } | null = null;
+
   // During its count-in alphaTab loses its place when it is sent somewhere, and setting a speed or a loop sends it too.
   function canBeSent() {
     return api.isReadyForPlayback && counted === null;
@@ -383,12 +400,14 @@ export function createSheet(
     }
     waitingBar = null;
     const from = current?.start ?? 0;
+    const range = once ?? loop;
     const times = cache.masterBars.filter(
-      (bar) => bar.masterBar.index === barIndex && (!loop || (bar.start >= loop.first.start && bar.start < loop.end)),
+      (bar) => bar.masterBar.index === barIndex && (!range || (bar.start >= range.first.start && bar.start < range.end)),
     );
     const before = times.findLast((bar) => bar.start <= from);
     const after = times.find((bar) => bar.start > from);
-    const target = barIndex > (current?.masterBar.index ?? 0) ? (after ?? before) : (before ?? after);
+    const nearest = barIndex > (current?.masterBar.index ?? 0) ? (after ?? before) : (before ?? after);
+    const target = nearest ?? once?.first;
     if (target) {
       sendTo(target, lowestOffset(target));
     }
@@ -410,7 +429,8 @@ export function createSheet(
   // alphaTab plays a range of ticks over and over. Giving it a range also sends the player to its start.
   function applyLoop() {
     const cache = api.tickCache;
-    if (!cache || !canBeSent() || loopKey(practice.loop) === (loop?.key ?? '')) {
+    // Bars that are being played once have the player's range until they end.
+    if (!cache || !canBeSent() || once || loopKey(practice.loop) === (loop?.key ?? '')) {
       return;
     }
     const span = practice.loop && loopSpan(cache.masterBars, practice.loop);
@@ -549,6 +569,27 @@ export function createSheet(
     }
   }
 
+  // The bars played once are over, or given up. The player gets back the loop of the practice settings.
+  function endOnce(heard: boolean) {
+    const run = once;
+    if (!run) {
+      return;
+    }
+    once = null;
+    api.playbackRange = null;
+    applyLoop();
+    run.ended(heard);
+  }
+
+  // alphaTab reports the end of what it played twice: that it finished, then that it stopped. The first
+  // report ends the bars. The second finds none, or finds bars asked for since, which the player has not
+  // started on, and those are left alone.
+  function onceReachedEnd() {
+    if (once?.started) {
+      endOnce(true);
+    }
+  }
+
   // The context alphaTab plays through. It is not part of alphaTab's public types, so it may be missing.
   function audioContext() {
     try {
@@ -578,14 +619,21 @@ export function createSheet(
     catchUp();
   });
   api.playerStateChanged.on((change) => {
-    if (change.state !== alphaTab.synth.PlayerState.Playing) {
+    const playing = change.state === alphaTab.synth.PlayerState.Playing;
+    if (!playing) {
       stopWaitingForSound();
       if (!change.stopped) {
         settleAfterPause();
       }
     }
-    events.onPlaying(change.state === alphaTab.synth.PlayerState.Playing);
+    events.onPlaying(playing);
+    if (playing && once) {
+      once.started = true;
+    } else if (change.stopped) {
+      onceReachedEnd();
+    }
   });
+  api.playerFinished.on(onceReachedEnd);
   // The first click reported after Play, before the player moves, starts the count shown on the screen.
   api.midiEventsPlayedFilter = [alphaTab.midi.MidiEventType.AlphaTabMetronome];
   api.midiEventsPlayed.on((played) => {
@@ -605,8 +653,9 @@ export function createSheet(
       endCountIn();
       catchUp();
     }
-    // alphaTab reports the end of a loop, where the bar after it starts, before it goes back to the loop's start.
-    if (waitingBar !== null || (loop && position.currentTick >= loop.end)) {
+    // alphaTab reports the end of a loop or of bars played once, where the bar after them starts, before it goes back to their start.
+    const range = once ?? loop;
+    if (waitingBar !== null || (range && position.currentTick >= range.end)) {
       return;
     }
     const bar = barAtTick(position.currentTick);
@@ -631,6 +680,34 @@ export function createSheet(
     }
   });
 
+  function play() {
+    if (!api.isReadyForPlayback) {
+      return;
+    }
+    api.play();
+    counted = practice.countIn ? 0 : null;
+    // alphaTab counts itself as playing at once. A browser that has not been clicked yet keeps the
+    // sound back all the same, and then nothing moves. It gets a moment, then the screen is told.
+    const context = audioContext();
+    stopWaitingForSound();
+    if (context && context.state !== 'running') {
+      heldTimer = setTimeout(() => {
+        if (context.state !== 'running') {
+          stopWaitingForSound();
+          api.pause();
+          events.onHeld();
+        }
+      }, HELD_AFTER_MS);
+    }
+    // alphaTab fetches the code that makes the sound at the first Play. When that fails it says
+    // nothing and still counts itself as playing, so a player that never moves is taken for it.
+    stalledTimer = setTimeout(() => {
+      stalled = true;
+      api.pause();
+      events.onSound({ status: 'failed' });
+    }, STALLED_AFTER_MS);
+  }
+
   api.renderScore(score, [trackIndex]);
 
   const masterBars = () => api.renderer.boundsLookup?.staffSystems.flatMap((system) => system.bars) ?? [];
@@ -641,39 +718,39 @@ export function createSheet(
       events.onCursor([]);
       api.renderTracks([score.tracks[index]]);
     },
-    play() {
-      if (!api.isReadyForPlayback) {
-        return;
-      }
-      api.play();
-      counted = practice.countIn ? 0 : null;
-      // alphaTab counts itself as playing at once. A browser that has not been clicked yet keeps the
-      // sound back all the same, and then nothing moves. It gets a moment, then the screen is told.
-      const context = audioContext();
-      stopWaitingForSound();
-      if (context && context.state !== 'running') {
-        heldTimer = setTimeout(() => {
-          if (context.state !== 'running') {
-            stopWaitingForSound();
-            api.pause();
-            events.onHeld();
-          }
-        }, HELD_AFTER_MS);
-      }
-      // alphaTab fetches the code that makes the sound at the first Play. When that fails it says
-      // nothing and still counts itself as playing, so a player that never moves is taken for it.
-      stalledTimer = setTimeout(() => {
-        stalled = true;
-        api.pause();
-        events.onSound({ status: 'failed' });
-      }, STALLED_AFTER_MS);
-    },
+    play,
     pause() {
       api.pause();
     },
     seekBar,
     restart,
     setPractice,
+    playBars(range, ended) {
+      endOnce(false);
+      const cache = api.tickCache;
+      const inTune = range.from >= 0 && range.from <= range.to && range.to < score.masterBars.length;
+      const span = cache && inTune && canBeSent() ? loopSpan(cache.masterBars, range) : null;
+      if (!span) {
+        ended(false);
+        return;
+      }
+      dropLoop();
+      waitingBar = null;
+      once = { first: span.first, end: span.last.end, started: false, ended };
+      current = span.first;
+      sought = { start: span.first.start, until: Date.now() + JUMP_WAIT_MS };
+      const bars = new alphaTab.synth.PlaybackRange();
+      bars.startTick = span.first.start + lowestOffset(span.first);
+      bars.endTick = span.last.end;
+      api.playbackRange = bars;
+      play();
+    },
+    stopBars() {
+      if (once) {
+        api.pause();
+        endOnce(false);
+      }
+    },
     loadSound() {
       events.onSound({ status: 'loading', percent: null });
       // A browser remembers for each audio context that the code for the sound did not load, and does not
@@ -697,6 +774,7 @@ export function createSheet(
       return masterBars().find((bar) => contains(bar.realBounds, x, y))?.index ?? null;
     },
     destroy() {
+      once = null;
       stopWaitingForSound();
       countTimers.forEach(clearTimeout);
       answered();

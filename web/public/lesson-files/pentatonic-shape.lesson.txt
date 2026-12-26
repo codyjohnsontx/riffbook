@@ -1,0 +1,18 @@
+This is the A minor pentatonic scale in fifth position.
+root = Lesson([board, score, tip])
+board = Fretboard([shape, third], "A minor pentatonic, fifth position")
+shape = Scale("A", "minor pentatonic", 5)
+It has five notes, and every string gets two of them.
+The square notes are the root, A.
+The note C is what makes it sound minor, so it is ringed.
+third = Mark("C", "the minor third")
+Here it is as tab and as sheet music.
+score = Score("pentatonic-climb", [climb, hear1, back, hear2])
+Watch the fretboard while the first two bars climb the shape.
+climb = Bars(1, 2, "the climb")
+hear1 = Listen(1, 2)
+The last two bars come back down the same way and end on the root.
+back = Bars(3, 4, "the way back down")
+hear2 = Listen(3, 4)
+Now it is your turn: slow it down, loop two bars, and step the speed up each time you play it cleanly.
+tip = Tip("Press Loop beside a pair of bars, then Play. Press -10% until it feels easy and play along. Each time you play the bars cleanly, press +10%.")

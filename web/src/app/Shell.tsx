@@ -10,13 +10,14 @@ import { ServerNotice } from './ServerNotice.tsx';
 import { useSession } from './session.tsx';
 
 /**
- * The layout A frame: the library sidebar on the left and the open tab on the
- * right. On a phone they are two screens: the library, and the open tab with a
- * key that goes back to the library.
+ * The layout A frame: the library sidebar on the left and the open tab or the
+ * lessons on the right. On a phone they are two screens: the library, and the
+ * open tab or the lessons with a key that goes back to the library.
  */
 export function Shell() {
   const { state, signOut } = useSession();
   const openTabId = useMatch('/tabs/:tabId')?.params.tabId;
+  const onLessons = useMatch('/lessons/*') !== null;
   const [renamed, setRenamed] = useState<Tab | null>(null);
   /** When each tab played in this visit was played, by its id. */
   const [played, setPlayed] = useState<Record<string, string>>({});
@@ -34,11 +35,16 @@ export function Shell() {
   return (
     <Faceplate className="frame">
       <ServerNotice />
-      <div className={openTabId === undefined ? 'columns' : 'columns tab-open'}>
+      <div className={openTabId === undefined && !onLessons ? 'columns' : 'columns tab-open'}>
         <aside className="sidebar" aria-label="Library">
-          <h1 className="brand">
-            <Link to="/">Riffbook</Link>
-          </h1>
+          <div className="sidebar-top">
+            <h1 className="brand">
+              <Link to="/">Riffbook</Link>
+            </h1>
+            <LitButton to="/lessons" current={onLessons}>
+              Lessons
+            </LitButton>
+          </div>
           <Library openTabId={openTabId} onOpenTabRenamed={setRenamed} played={played} />
           <div className="account">
             {state.status === 'signedIn' && <span className="account-email as-typed">{state.email}</span>}

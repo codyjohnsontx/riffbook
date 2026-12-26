@@ -1,0 +1,14 @@
+This lesson asks for things Riffbook does not have, to show what it says instead of drawing something wrong.
+root = Lesson([board, noScore, score, piano])
+board = Fretboard([bebop, f, h, c7], "Unknown scale, chord and note")
+bebop = Scale("A", "bebop", 5)
+f = Chord("F")
+h = Mark("H", "not a note")
+c7 = Shared("Am", "C7")
+An exercise that is not stored, a level it does not have, and bars that do not exist each get a message too.
+noScore = Score("campfire-song")
+score = Score("pentatonic-climb", [far, hearFar], "Expert")
+far = Bars(3, 9, "too far")
+hearFar = Listen(7, 8)
+The last statement uses a part that is not in the library at all.
+piano = Piano("C4")

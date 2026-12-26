@@ -153,3 +153,10 @@ export function chordShape(tuning: Tuning, name: string): ChordResult {
   }
   return shape;
 }
+
+/** The fretted places two chord shapes have in common: the fingers that can stay down. */
+export function sharedPlaces(one: ChordShape, other: ChordShape): PlacedNote[] {
+  return one.notes
+    .filter((note) => note.fret > 0 && other.notes.some((each) => each.string === note.string && each.fret === note.fret))
+    .map(({ string, fret, midi, pitchClass }) => ({ string, fret, midi, pitchClass }));
+}
