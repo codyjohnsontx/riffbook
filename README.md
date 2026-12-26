@@ -56,7 +56,7 @@ The look is kept in `web/src/look/`. `tokens.css` is the one file that sets colo
 
 ### The playing screen
 
-Opening `/tabs/{id}` shows one tab. The app asks the API for `GET /api/tabs/{id}` (the title, artist and the instrument and tuning summaries) and `GET /api/tabs/{id}/content` (the file, with its format in the `X-Tab-Format` header), and alphaTab 1.9.0 reads the file in the browser. The code is in `web/src/player/`. Like the library's, those routes are not in this branch's API yet, so here an opened tab ends on "This tab does not exist".
+Opening `/tabs/{id}` shows one tab. The app asks the API for `GET /api/tabs/{id}` (the title, artist and the instrument and tuning summaries) and `GET /api/tabs/{id}/content` (the file, with its format in the `X-Tab-Format` header), and alphaTab 1.9.0 reads the file in the browser. The code is in `web/src/player/`. The API has neither route yet, and like the library this screen comes after sign-in, so for now only the tests and the development page described below show it.
 
 The window has two displays, each switched by its own key. The last one lit stays lit.
 
@@ -73,7 +73,7 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 15 kB | 6 kB |
+| The playing screen (`TabView`), code and styles | 16 kB | 6 kB |
 | alphaTab | 1,250 kB | 307 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |

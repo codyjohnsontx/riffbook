@@ -17,6 +17,7 @@ alphaTab includes these works, as its own notice lists:
 | --- | --- | --- |
 | TinySoundFont (https://github.com/schellingb/TinySoundFont) | Copyright (C) 2017, 2018 Bernhard Schelling | MIT |
 | SFZero (https://github.com/stevefolta/SFZero) | Copyright (C) 2012 Steve Folta | MIT |
+| Bravura (https://github.com/steinbergmedia/bravura), the outline of the note in the credit | Copyright (C) 2015, Steinberg Media Technologies GmbH | SIL Open Font License 1.1, `web/public/fonts/Bravura-OFL.txt` |
 
 ## Sonivox SoundFont
 
