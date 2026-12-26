@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { GIVE_UP_AFTER_MS, RETRY_EVERY_MS, SLOW_AFTER_MS } from './api.ts';
 import { App } from './App.tsx';
 import appStyles from './App.css?raw';
 import libraryStyles from '../library/library.css?raw';
+import { applyLayout as applyScreenLayout } from '../test-layout.ts';
 
 // The API is mocked at fetch. Each test says how it answers, by path.
 type Answer = () => Response | Promise<Response>;
@@ -172,32 +173,9 @@ test('a failed sign-out keeps the session and says so', async () => {
   expect(screen.getByText('player@example.com')).toBeDefined();
 });
 
-/** Whether a media query holds on a screen of this size. It knows the width and height limits, which is all these sheets use. */
-function holds(query: string, width: number, height: number) {
-  return query.split(',').some((part) => {
-    const limits = Array.from(part.matchAll(/\((min|max)-(width|height): (\d+)px\)/g));
-    return (
-      limits.length > 0 &&
-      limits.every(([, limit, side, px]) => {
-        const size = side === 'width' ? width : height;
-        return limit === 'min' ? size >= Number(px) : size <= Number(px);
-      })
-    );
-  });
-}
-
-/** Applies the layout of the app and the library as on a screen of this size. jsdom has no screen, so the media rules that hold are picked here. */
+/** Applies the layout of the app and the library as on a screen of this size. */
 function applyLayout(width: number, height: number) {
-  const style = document.head.appendChild(document.createElement('style'));
-  style.textContent = appStyles + libraryStyles;
-  const rules = Array.from(style.sheet!.cssRules).flatMap((rule) => {
-    if (!(rule instanceof CSSMediaRule)) {
-      return [rule.cssText];
-    }
-    return holds(rule.media.mediaText, width, height) ? Array.from(rule.cssRules, (inner) => inner.cssText) : [];
-  });
-  style.textContent = rules.join('\n');
-  onTestFinished(() => style.remove());
+  applyScreenLayout(appStyles + libraryStyles, width, height);
 }
 
 test('on a wide screen the right column fills all three rows, or leaves the last to the transport', async () => {
