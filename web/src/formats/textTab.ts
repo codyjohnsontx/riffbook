@@ -26,7 +26,7 @@ export type TextTabIssueKind =
   | 'symbol'
   /** String labels that disagree with the tuning used for the tab, or a tuning that had to be guessed. */
   | 'tuning'
-  /** A bar line that the other strings do not have, a bar that had to be split, or bars that not every track has. */
+  /** A bar line that the other strings do not have, a bar that had to be split, or bars that differ between the tracks. */
   | 'bar';
 
 export interface TextTabIssue {
@@ -1130,14 +1130,15 @@ class BarWriter {
 
     const split = [...grids.values()].map((grid) => ({ grid, pieces: this.splitGrid(grid) }));
     const count = split.reduce((most, { pieces }) => Math.max(most, pieces.length), 0);
-    if (split.length > 1 && count > 1) {
-      const { topLine, column } = split[1].grid;
+    const played = split.filter(({ grid }) => grid.notes.length > 0);
+    if (played.length > 1) {
+      const { topLine, column } = played[1].grid;
       this.issues.push({
         kind: 'bar',
         line: topLine.line + 1,
         column: topLine.columnOf(column) + 1,
         text: '',
-        message: 'The tracks no longer line up here, because this bar was split and is not equally wide in both.',
+        message: 'The tracks may not line up here, because this bar is not equally wide in both.',
       });
     }
     for (let i = 0; i < count; i++) {

@@ -501,6 +501,27 @@ describe('guitar and bass in one tab', () => {
   test('fills up the shorter track when bars are not equally wide', () => {
     const result = read(tab(guitar('-0-1-2-3-'), '', bass('-3-5-7-')));
     expect(loadTracks(result)).toEqual({ Guitar: ['1:0/4 1:1/4 1:2/4 1:3/4'], Bass: ['1:3/4 1:5/4 1:7/4 r/4'] });
+    expect(result.issues).toMatchObject([{ kind: 'bar', line: 8, column: 3 }]);
+    expect(result.issues[0].message).toContain('may not line up');
+  });
+
+  test('says which bar may not line up when one dash is missing', () => {
+    const top = ['-0-1-2-3-4-5-', '-0-1-2-3-4-5-'];
+    const even = read(tab(guitar(...top), '', bass('-3-----5-----', '-3-----5-----')));
+    expect(even.issues).toEqual([]);
+    const uneven = read(tab(guitar(...top), '', bass('-3-----5-----', '-3-----5----')));
+    loadTracks(uneven);
+    expect(uneven.issues).toMatchObject([{ kind: 'bar', line: 8, column: 17 }]);
+  });
+
+  test.each([
+    ['a short', '-0-1-2-3-', 1],
+    ['a split', `${'-1-2-3-4'.repeat(10)}-`, 3],
+  ])('does not say that %s bar may not line up when the other track only rests', (_, bar, bars) => {
+    const result = read(tab(guitar(bar, '-1---'), '', bass('---', '-2---')));
+    expect(loadTracks(result).Bass).toEqual([...Array<string>(bars).fill('r/1'), '1:2/1']);
+    expect(result.issues.filter(({ line }) => line >= 8)).toEqual([]);
+    expect(result.issues).toHaveLength(bars > 1 ? 1 : 0);
   });
 
   test('splits a very long bar for both tracks in the same place', () => {
@@ -519,7 +540,7 @@ describe('guitar and bass in one tab', () => {
       { kind: 'bar', line: 1, column: 3 },
       { kind: 'bar', line: 8, column: 3 },
     ]);
-    expect(result.issues[1].message).toContain('no longer line up');
+    expect(result.issues[1].message).toContain('may not line up');
   });
 
   test('keeps techniques inside their own track', () => {
