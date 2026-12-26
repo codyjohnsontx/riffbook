@@ -228,6 +228,47 @@ test('a Guitar Pro 7 file has the strings of a transposed part tuned as they sou
   expect(back.tracks[2].staves[0].tuningName).toBe(score.tracks[2].staves[0].tuningName);
 });
 
+// The menu says these are lost. When a later alphaTab keeps one, its test fails and the menu's note has to change.
+describe('a Guitar Pro 7 file leaves out what the menu says it loses', () => {
+  const firstBeat = (score: Score) => score.tracks[0].staves[0].bars[0].voices[0].beats[0];
+  const exported = (score: Score) => readScore(format('gp7').write(score), 'gp');
+
+  test.each([
+    ['(0 4)', [0, 4], [0, 4]],
+    ['(0 4 0 4 0)', [0, 4, 0, 4, 0], undefined],
+  ])('a bend of %s', (points, before, after) => {
+    const bendOf = (score: Score) => firstBeat(score).notes[0].bendPoints?.map((point) => point.value);
+    const score = read(`5.3{b ${points}}.1`);
+
+    expect(bendOf(score)).toEqual(before);
+    expect(bendOf(exported(score))).toEqual(after);
+  });
+
+  test.each([
+    ['(0 -4)', [0, -4], [0, -4]],
+    ['(0 -4 0 -4 0)', [0, -4, 0, -4, 0], undefined],
+  ])('a whammy bar move of %s', (points, before, after) => {
+    const whammyOf = (score: Score) => firstBeat(score).whammyBarPoints?.map((point) => point.value);
+    const score = read(`5.3.1{tb ${points}}`);
+
+    expect(whammyOf(score)).toEqual(before);
+    expect(whammyOf(exported(score))).toEqual(after);
+  });
+
+  test('changes of volume and balance', () => {
+    const { Volume, Balance } = alphaTab.model.AutomationType;
+    const changesOf = (score: Score) => {
+      const types: alphaTab.model.AutomationType[] = [];
+      everyBeat(score, (beat) => types.push(...beat.automations.map(({ type }) => type).filter((type) => type === Volume || type === Balance)));
+      return types;
+    };
+    const score = read('5.3.2 5.3.2{volume 8 balance 4}');
+
+    expect(changesOf(score)).toEqual([Volume, Balance]);
+    expect(changesOf(exported(score))).toEqual([]);
+  });
+});
+
 test('a Guitar Pro 7 file is a zip archive, as Guitar Pro 7 writes them', () => {
   const bytes = format('gp7').write(read(porchSteps));
   expect(new TextDecoder().decode(bytes.slice(0, 2))).toBe('PK');
@@ -384,6 +425,18 @@ test.each(FIXTURES.slice(0, 4))('the MIDI file of %s has every pitch at its time
   expect(file.format).toBe(1);
   expect(file.tracks).toHaveLength(score.tracks.length);
   expect(file.tracks.map(startsAndPitches)).toEqual(soundedNotes(score));
+});
+
+test.each([
+  ['as written', '', 43, 45],
+  ['two semitones higher', '\\transpose 2', 45, 47],
+  ['three semitones lower', '\\transpose -3', 40, 42],
+])('a MIDI file has both pitches of a trill in a part that sounds %s', (_name, transpose, low, high) => {
+  // The sixth string, open at E2 (40), trilled between frets 3 and 5.
+  const [notes] = midi(`\\tuning (E4 B3 G3 D3 A2 E2) ${transpose} . 3.6{tr 5 16}.1`).tracks;
+
+  expect(notes.length).toBeGreaterThan(2);
+  expect(notes.map((note) => note.pitch)).toEqual(notes.map((_note, i) => (i % 2 === 0 ? low : high)));
 });
 
 test('a MIDI file has a tied note once and the capo in its pitches', () => {

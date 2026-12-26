@@ -84,6 +84,20 @@ function copyOf(score: Score): Score {
   return JsonConverter.jsObjectToScore(JsonConverter.scoreToJsObject(score), new alphaTab.Settings());
 }
 
+/** The staves that sound higher or lower than they are written, which alphaTex sets with `\transpose`. Drums have no pitch to move. */
+const transposedStaves = (score: Score) =>
+  score.tracks.flatMap((track) => track.staves).filter((staff) => staff.transpositionPitch !== 0 && !staff.isPercussion);
+
+const notesOf = (staff: alphaTab.model.Staff) =>
+  staff.bars.flatMap((bar) => bar.voices.flatMap((voice) => voice.beats.flatMap((beat) => beat.notes)));
+
+/** Moves the pitch each trill of a staff goes to, which alphaTab keeps apart from the note's own, by a number of semitones. */
+function moveTrills(staff: alphaTab.model.Staff, semitones: number) {
+  for (const note of notesOf(staff).filter((each) => each.isTrill)) {
+    note.trillValue += semitones;
+  }
+}
+
 /**
  * Writes the events of a standard MIDI file. A tune that opens with a grace
  * note is moved later by the grace note's length, and alphaTab 1.9.0 moves a
@@ -101,9 +115,13 @@ class StandardMidiFileHandler extends alphaTab.midi.AlphaSynthMidiFileHandler {
 }
 
 function writeMidi(openScore: Score) {
-  // The channels are set on a copy, so the open tab keeps its own.
+  // The channels and trills are changed on a copy, so the open tab keeps its own.
   const score = copyOf(openScore);
   assignChannels(score);
+  // alphaTab plays the note of a trill as it sounds, but the pitch it goes to as it is written.
+  for (const staff of transposedStaves(score)) {
+    moveTrills(staff, -staff.transpositionPitch);
+  }
 
   const file = new alphaTab.midi.MidiFile();
   // One MIDI track for each track of the tab, so a program that opens the file keeps the parts apart.
@@ -111,13 +129,6 @@ function writeMidi(openScore: Score) {
   new alphaTab.midi.MidiFileGenerator(score, new alphaTab.Settings(), new StandardMidiFileHandler(file)).generate();
   return file.toBinary();
 }
-
-/** The staves that sound higher or lower than they are written, which alphaTex sets with `\transpose`. Drums have no pitch to move. */
-const transposedStaves = (score: Score) =>
-  score.tracks.flatMap((track) => track.staves).filter((staff) => staff.transpositionPitch !== 0 && !staff.isPercussion);
-
-const notesOf = (staff: alphaTab.model.Staff) =>
-  staff.bars.flatMap((bar) => bar.voices.flatMap((voice) => voice.beats.flatMap((beat) => beat.notes)));
 
 /** Moves the notes of a staff that are written as pitches, not as frets, by a number of semitones. */
 function moveWrittenPitches(staff: alphaTab.model.Staff, semitones: number) {
@@ -149,9 +160,7 @@ function writeGuitarPro(openScore: Score) {
       staff.stringTuning.name = alphaTab.model.Tuning.findTuning(strings)?.name ?? '';
       moveWrittenPitches(staff, higher);
       // A trill is kept as the pitch it goes to, so it moves with its note and stays on its fret.
-      for (const note of notesOf(staff).filter((each) => each.isTrill)) {
-        note.trillValue += higher;
-      }
+      moveTrills(staff, higher);
       staff.transpositionPitch = 0;
     }
   }
@@ -189,7 +198,8 @@ export const EXPORT_FORMATS: ExportFormat[] = [
     name: 'Guitar Pro 7',
     extension: 'gp',
     mime: 'application/octet-stream',
-    about: 'The whole tab.',
+    about: 'The tab, for Guitar Pro 7 and later.',
+    loses: 'Loses bends and whammy bar moves with more than four points, and changes of volume and balance during the tune.',
     write: writeGuitarPro,
   },
   {

@@ -63,15 +63,17 @@ test('the formats are not offered until the Export key is pressed', () => {
   expect(isOpen()).toBe(false);
 });
 
-test('each format says what its file is, and MIDI says what it loses', () => {
+test('each format says what its file is, and Guitar Pro 7 and MIDI say what they lose', () => {
   show();
   fireEvent.click(exportKey());
 
-  expect(about(formatKey('Guitar Pro 7'))).toBe('The whole tab. .gp');
+  expect(about(formatKey('Guitar Pro 7'))).toBe(
+    'The tab, for Guitar Pro 7 and later. .gpLoses bends and whammy bar moves with more than four points, and changes of volume and balance during the tune.',
+  );
   expect(about(formatKey('alphaTex'))).toBe('The whole tab, as text. .alphatex');
   expect(about(formatKey('MIDI'))).toBe('Sound only. .midLoses strings, frets and tab marks. Repeats are written out.');
   // Only a format that loses something says so.
-  expect(screen.getAllByText(/loses/i)).toHaveLength(1);
+  expect(screen.getAllByText(/loses/i)).toHaveLength(2);
 });
 
 test.each([
