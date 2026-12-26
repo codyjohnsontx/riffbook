@@ -153,7 +153,7 @@ export function PracticeTools({
 export function CountIn({ beat }: { beat: number }) {
   return (
     <p className="count-in" role="timer" aria-label="Count-in">
-      {beat}
+      <span>{beat}</span>
     </p>
   );
 }
