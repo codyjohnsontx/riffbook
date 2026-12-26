@@ -1,7 +1,7 @@
 // The practice settings of one tab: how fast it plays, which bars are looped,
 // the metronome and count-in, which tracks are muted or soloed, and whether
-// the fretboard display is shown. Nothing
-// here uses alphaTab or React, so it is tested on its own.
+// the fretboard display is shown. Nothing here uses alphaTab or React, so it
+// is tested on its own.
 
 /** The slowest and fastest speed, in percent of the tab's own tempo, and how far one step of the knob goes. */
 export const SPEED_MIN = 25;

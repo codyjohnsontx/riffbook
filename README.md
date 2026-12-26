@@ -93,7 +93,6 @@ A file with more than one track gets a track selector. A track the file has no t
 - A neck wider than the window scrolls sideways, and follows the lit notes.
 - **Shape** takes the name of a chord or a scale and draws it under the lit notes, with the root as a square. A root alone, or with `m`, `min`, `minor`, `maj` or `major`, is a chord: `C`, `Am`, `E minor`. Anything longer is a scale: `A minor pentatonic`, `C major scale`, `E blues at fret 12`. A scale with no fret is drawn from the open strings to fret 12, and with one it is the four frets from there. A name that cannot be read, or a shape that is not known, gets a message that says what is. The shape is not kept when the tab is closed.
 - Scales are major, natural minor, major pentatonic, minor pentatonic and blues, in any tuning. Chords are the eight open shapes C, D, Dm, E, Em, G, A and Am, for a six-string guitar in standard tuning without a capo.
-- Whether the fretboard is shown is kept for each tab with the practice settings.
 - A screen reader gets the notes under the cursor and the drawn shape in words. The words for the cursor are not announced as they change.
 
 The scale and chord code is in `web/src/theory/` (`pitch.ts`, `scales.ts`, `chords.ts`, `shapes.ts`). It uses neither React nor alphaTab: a tuning is a list of MIDI notes, highest string first.

@@ -55,8 +55,8 @@
   --count-in-glow: 0 0 24px rgba(255, 233, 184, 0.7);
 
   /*
-   * One colour for each string, counted from the highest. Fret numbers take the
-   * colour of their string in both displays. Seven and eight are for
+   * One colour for each string, counted from the highest. Fret numbers and the
+   * lit notes of the fretboard take the colour of their string. Seven and eight are for
    * extended-range instruments; an instrument with more starts again at one.
    */
   --string-1: #f4f1ea;
