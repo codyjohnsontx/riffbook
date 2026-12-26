@@ -43,12 +43,12 @@ The app calls the API on its own origin. `npm run dev` and `npm run preview` for
 
 ### The library
 
-Once signed in, the sidebar lists the person's tabs from `GET /api/tabs`: the title, instruments, tunings, file format, when the tab was last played, and a draft mark. Those routes are not in this branch's API yet, so here the list ends on "Riffbook could not load your tabs".
+Once signed in, the sidebar lists the person's tabs from `GET /api/tabs`: the title with the artist beside it, instruments, tunings, file format, when the tab was last played, and a draft mark. The API has none of the tab routes yet, and without the sign-in routes the app stops before this screen, so for now only the tests show it.
 
 - Search looks in the title and the artist. The instrument keys narrow the list to Guitar, Bass or Ukulele. Both work on the list already loaded, without another request.
 - Import sends the chosen files to `POST /api/tabs` one at a time and names the file being imported. A file the API refuses is listed with the API's own reason. A file over 10 MB is refused before it is sent.
 - The three-dot key on a row renames the tab (`PATCH /api/tabs/{id}`) or deletes it (`DELETE /api/tabs/{id}`). Delete asks first.
-- At phone width the library and the open tab are separate screens, and the tab screen has a Library key that goes back.
+- At phone width, and on a screen less than 500 px high such as a phone held sideways, the library and the open tab are separate screens, and the tab screen has a Library key that goes back.
 
 ### The look
 
@@ -56,14 +56,14 @@ The look is kept in `web/src/look/`. `tokens.css` is the one file that sets colo
 
 ### The playing screen
 
-Opening `/tabs/{id}` shows one tab and plays it. The app asks the API for `GET /api/tabs/{id}` (the title, artist and the instrument and tuning summaries) and `GET /api/tabs/{id}/content` (the file, with its format in the `X-Tab-Format` header), and alphaTab 1.9.0 reads the file in the browser. The code is in `web/src/player/`. Like the library's, those routes are not in this branch's API yet, so here an opened tab ends on "This tab does not exist".
+Opening `/tabs/{id}` shows one tab and plays it. The app asks the API for `GET /api/tabs/{id}` (the title, artist and the instrument and tuning summaries) and `GET /api/tabs/{id}/content` (the file, with its format in the `X-Tab-Format` header), and alphaTab 1.9.0 reads the file in the browser. The code is in `web/src/player/`. The API has neither route yet, and like the library this screen comes after sign-in, so for now only the tests and the development page described below show it.
 
 The window has two displays, each switched by its own key. The last one lit stays lit.
 
 - **Notes** shows the chosen bar of the chosen track as strings and frets, highest string at the top. Fret numbers take the colour of their string. A screen reader gets the same notes as a list.
 - **Sheet** is alphaTab's own drawing of the track: tab, with standard notation when the file has it. The chosen bar is marked. Click a bar to choose it.
 
-A file with more than one track gets a track selector. A track the file has no tab for (a piano part, say) still shows its sheet, and the notes display says there are no frets to show. A file that cannot be read shows a message in place of the displays. At phone width the window takes the height the screen has left between the tab's name and the keys.
+A file with more than one track gets a track selector. A track the file has no tab for (a piano part, say) still shows its sheet, and the notes display says there are no frets to show. A bar with a repeat sign shows the notes of the bar or the two bars it repeats. A file that cannot be read shows a message in place of the displays, and a sheet that is not drawn within 30 seconds says so. At phone width, and on a phone held sideways, the window takes the height the screen has left between the tab's name and the keys, and never less than 460 px, so on a low screen the page scrolls.
 
 **The transport** is the row of keys under the window. alphaTab's synthesizer plays every track of the file with the Sonivox SoundFont.
 
@@ -73,6 +73,7 @@ A file with more than one track gets a track selector. A track the file has no t
 - Auto-scroll keeps the bar being played in view in the sheet. Switched off, the sheet stays where it was scrolled to until a bar is chosen by hand.
 - The sounds are fetched when the tab opens. Until they have arrived the play key is off and the title line says "Loading sounds". If they do not arrive it says so, with a key that fetches them again. The bars can be looked through either way.
 - A browser gives no sound until the page has been clicked or a key pressed. If Play is asked for and the sound does not start, the player is paused again and the title line says "The browser is holding the sound back. Press Play again."
+- alphaTab fetches the code that makes the sound at the first Play. If the player has not moved five seconds after Play, that fetch is taken to have failed: the player is paused and the title line says the sounds did not load, with the key that fetches them again.
 - The first time a tab is heard after it was opened, the app sends `POST /api/tabs/{id}/last-played`, and the tab's row in the library says "Played today". It is sent once for each time the tab is opened. If it fails, nothing is shown.
 
 Speed, loop, metronome, count-in, mute and solo are not here yet.
@@ -83,7 +84,7 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 21 kB | 8 kB |
+| The playing screen (`TabView`), code and styles | 22 kB | 9 kB |
 | alphaTab | 1,250 kB | 307 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |

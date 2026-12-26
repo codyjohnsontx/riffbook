@@ -11,7 +11,7 @@ import { SoftKey } from '../look/SoftKey.tsx';
 import { readScore } from './engine.ts';
 import type { Sound } from './engine.ts';
 import { barMoments, momentAt, trackInfos } from './notes.ts';
-import type { Score } from './notes.ts';
+import type { PlayedTimes, Score } from './notes.ts';
 import { NotesDisplay } from './NotesDisplay.tsx';
 import { SheetDisplay } from './SheetDisplay.tsx';
 import type { Transport } from './SheetDisplay.tsx';
@@ -98,8 +98,11 @@ function Player({
   /** Whether the player last said it was playing. Its reports can arrive faster than the screen is drawn. */
   const playingNow = useRef(false);
   const heard = useRef(false);
+  /** How far into the chosen bar the player last said it was. On a track with no tab, `place` does not keep up with it. */
+  const reached = useRef(0);
+  const [times, setTimes] = useState<PlayedTimes | null>(null);
   const bar = place.bar;
-  const moments = useMemo(() => barMoments(score, trackIndex, bar), [score, trackIndex, bar]);
+  const moments = useMemo(() => barMoments(score, trackIndex, bar, times), [score, trackIndex, bar, times]);
   const ready = sound.status === 'ready';
 
   /** What is on the screen now, for the reports of the player, which arrive between renders. */
@@ -110,10 +113,11 @@ function Player({
 
   // The player reports its place many times a second. The screen changes only
   // on another bar, or on another moment of the bar it shows.
-  function follow(toBar: number, tick: number) {
+  function follow(toBar: number, tick: number, jumped: boolean) {
     const now = latest.current;
-    if (playingNow.current && !heard.current) {
-      // The place moves only while sound comes out, so this is the first of it since the tab was opened.
+    reached.current = tick;
+    if (playingNow.current && !jumped && !heard.current) {
+      // Unless it is sent somewhere, the place moves only while sound comes out, so this is the first of it since the tab was opened.
       heard.current = true;
       onPlayed?.();
     }
@@ -125,6 +129,7 @@ function Player({
   }
 
   function showChosen(chosen: number) {
+    reached.current = 0;
     setPlace({ bar: chosen, tick: 0 });
     setChoices((was) => was + 1);
   }
@@ -184,7 +189,11 @@ function Player({
             name="Track"
             value={String(trackIndex)}
             options={tracks.map((track) => ({ value: String(track.index), label: track.name }))}
-            onChange={(value) => setTrackIndex(Number(value))}
+            onChange={(value) => {
+              const tick = reached.current;
+              setTrackIndex(Number(value));
+              setPlace((was) => ({ bar: was.bar, tick }));
+            }}
           />
         )}
       </div>
@@ -224,6 +233,7 @@ function Player({
               setPlaying(now);
             },
             onPosition: follow,
+            onTimes: setTimes,
             onHeld: () => setHeld(true),
           }}
           hidden={!shown.sheet}

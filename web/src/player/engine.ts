@@ -8,7 +8,7 @@
 import * as alphaTab from '@coderline/alphatab';
 import musicFontUrl from '@coderline/alphatab/font/Bravura.woff2?url';
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url';
-import type { Score } from './notes.ts';
+import type { PlayedTimes, Score } from './notes.ts';
 
 /** The file could not be read as a tab. */
 export class TabFileError extends Error {
@@ -44,6 +44,9 @@ export function readScore(bytes: Uint8Array, format: string | null): Score {
   return score;
 }
 
+/** A first drawing that has not finished after this long counts as failed. */
+export const DRAWING_GIVE_UP_AFTER_MS = 30_000;
+
 export type Rect = { x: number; y: number; width: number; height: number };
 
 /** What the sounds are doing: still on their way, ready to play, or failed to load. */
@@ -60,14 +63,22 @@ export type SheetEvents = {
   onError: () => void;
   onSound: (sound: Sound) => void;
   onPlaying: (playing: boolean) => void;
-  /** Where the player is: the bar, counted from 0, and how many of alphaTab's ticks into it. */
-  onPosition: (bar: number, tick: number) => void;
+  /**
+   * Where the player is: the bar, counted from 0, and how many of alphaTab's ticks into it.
+   * `jumped` says it was sent there. Otherwise it got there by playing, so sound came out.
+   */
+  onPosition: (bar: number, tick: number, jumped: boolean) => void;
+  /** When each beat is played, once the player has worked it out. */
+  onTimes: (times: PlayedTimes) => void;
   /** Play was pressed, but the browser gives no sound until the page has been clicked or a key pressed. */
   onHeld: () => void;
 };
 
 /** How long the browser gets to start the sound after Play before the screen says it is held back. */
 export const HELD_AFTER_MS = 600;
+
+/** How long the player gets to start moving after Play before the sounds count as not loaded. */
+export const STALLED_AFTER_MS = 5000;
 
 /** How long positions from before a jump are dropped while the player has not reported the jump. */
 export const JUMP_WAIT_MS = 1000;
@@ -97,7 +108,7 @@ export type Sheet = {
   seekBar(barIndex: number): void;
   /** Moves the player to the start of the tune. */
   restart(): void;
-  /** Fetches the sounds again after they failed to load. */
+  /** Fetches the sounds, and the code that plays them, again after they failed to load. The player stays at its bar. */
   loadSound(): void;
   /**
    * Where a bar was drawn, measured from the top left of the element. Null until it has been drawn.
@@ -154,6 +165,7 @@ export function prefersReducedMotion() {
 /**
  * Starts alphaTab drawing one track of a score into `host`, and gets its
  * player ready to play the whole score. The sounds are fetched straight away.
+ * A first drawing that takes too long is reported through `onError`.
  */
 export function createSheet(
   host: HTMLElement,
@@ -209,6 +221,11 @@ export function createSheet(
   settings.player.scrollMode = alphaTab.ScrollMode.Off;
 
   const api = new alphaTab.AlphaTabApi(host, settings);
+  // alphaTab draws in a worker file and says nothing when that file does not load, so the wait for the first drawing has an end.
+  const givingUp = setTimeout(events.onError, DRAWING_GIVE_UP_AFTER_MS);
+  const answered = () => clearTimeout(givingUp);
+  api.postRenderFinished.on(answered);
+  api.renderer.error.on(answered);
   api.postRenderFinished.on(events.onDrawn);
   api.renderer.error.on(events.onError);
 
@@ -222,10 +239,23 @@ export function createSheet(
   /** The bar the player is at or was last sent to, and which time of playing it. */
   let current: alphaTab.midi.MasterBarTickLookup | null = null;
   let heldTimer: ReturnType<typeof setTimeout> | undefined;
+  let stalledTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function stopWaitingForSound() {
+    clearTimeout(heldTimer);
+    clearTimeout(stalledTimer);
+  }
 
   // With repeats a bar is played more than once, so the bar is looked up by the tick being played.
+  // A tune that opens with a grace note starts a little before tick 0, and that is still its first bar.
   function barAtTick(tick: number) {
-    return api.tickCache?.masterBars.findLast((bar) => bar.start <= tick) ?? null;
+    const bars = api.tickCache?.masterBars;
+    return bars?.findLast((bar) => bar.start <= tick) ?? bars?.[0] ?? null;
+  }
+
+  /** The start of the tune is where its opening grace note is, if it has one. Every other bar starts at 0. */
+  function lowestOffset(bar: alphaTab.midi.MasterBarTickLookup) {
+    return bar === api.tickCache?.masterBars[0] ? -api.midiTickShift : 0;
   }
 
   function sendTo(bar: alphaTab.midi.MasterBarTickLookup, offset: number) {
@@ -250,7 +280,7 @@ export function createSheet(
     const after = times.find((bar) => bar.start > from);
     const target = barIndex > (current?.masterBar.index ?? 0) ? (after ?? before) : (before ?? after);
     if (target) {
-      sendTo(target, 0);
+      sendTo(target, lowestOffset(target));
     }
   }
 
@@ -266,8 +296,9 @@ export function createSheet(
       return;
     }
     const offset = api.tickPosition - api.tickCache.getMasterBarStart(current.masterBar);
-    const inBar = sought === null && offset >= 0 && offset < current.end - current.start;
-    sendTo(current, inBar ? offset : 0);
+    const lowest = lowestOffset(current);
+    const inBar = sought === null && offset >= lowest && offset < current.end - current.start;
+    sendTo(current, inBar ? offset : lowest);
   }
 
   // The context alphaTab plays through. It is not part of alphaTab's public types, so it may be missing.
@@ -290,13 +321,16 @@ export function createSheet(
   api.player?.midiLoadFailed.on(() => events.onSound({ status: 'failed' }));
   api.playerReady.on(() => {
     events.onSound({ status: 'ready' });
+    if (api.tickCache) {
+      events.onTimes(api.tickCache);
+    }
     if (waitingBar !== null) {
       seekBar(waitingBar);
     }
   });
   api.playerStateChanged.on((change) => {
     if (change.state !== alphaTab.synth.PlayerState.Playing) {
-      clearTimeout(heldTimer);
+      stopWaitingForSound();
       if (!change.stopped) {
         stayInRepeat();
       }
@@ -304,6 +338,9 @@ export function createSheet(
     events.onPlaying(change.state === alphaTab.synth.PlayerState.Playing);
   });
   api.playerPositionChanged.on((position) => {
+    if (!position.isSeek) {
+      clearTimeout(stalledTimer);
+    }
     if (waitingBar !== null) {
       return;
     }
@@ -319,7 +356,7 @@ export function createSheet(
       sought = null;
     }
     current = bar;
-    events.onPosition(bar.masterBar.index, position.currentTick - bar.start);
+    events.onPosition(bar.masterBar.index, position.currentTick - bar.start, position.isSeek);
   });
 
   api.renderScore(score, [trackIndex]);
@@ -338,15 +375,22 @@ export function createSheet(
       // alphaTab counts itself as playing at once. A browser that has not been clicked yet keeps the
       // sound back all the same, and then nothing moves. It gets a moment, then the screen is told.
       const context = audioContext();
-      clearTimeout(heldTimer);
+      stopWaitingForSound();
       if (context && context.state !== 'running') {
         heldTimer = setTimeout(() => {
           if (context.state !== 'running') {
+            stopWaitingForSound();
             api.pause();
             events.onHeld();
           }
         }, HELD_AFTER_MS);
       }
+      // alphaTab fetches the code that makes the sound at the first Play. When that fails it says
+      // nothing and still counts itself as playing, so a player that never moves is taken for it.
+      stalledTimer = setTimeout(() => {
+        api.pause();
+        events.onSound({ status: 'failed' });
+      }, STALLED_AFTER_MS);
     },
     pause() {
       api.pause();
@@ -355,7 +399,14 @@ export function createSheet(
     restart,
     loadSound() {
       events.onSound({ status: 'loading', percent: null });
-      api.loadSoundFontFromUrl(soundFontUrl, false);
+      // A browser remembers for each audio context that the code for the sound did not load, and does not
+      // ask for it again. Off and on again, alphaTab makes a new player with a new context, and that
+      // fetches the sounds itself. The sheet stays drawn. The new player starts at bar 1, so it is sent back.
+      waitingBar ??= current?.masterBar.index ?? 0;
+      settings.player.playerMode = alphaTab.PlayerMode.Disabled;
+      api.updateSettings();
+      settings.player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
+      api.updateSettings();
     },
     barRect(barIndex) {
       const bounds = masterBars().findLast((bar) => bar.index <= barIndex)?.visualBounds;
@@ -365,7 +416,8 @@ export function createSheet(
       return masterBars().find((bar) => contains(bar.realBounds, x, y))?.index ?? null;
     },
     destroy() {
-      clearTimeout(heldTimer);
+      stopWaitingForSound();
+      answered();
       api.destroy();
     },
   };

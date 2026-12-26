@@ -160,7 +160,7 @@ test('the keys play the shared tab, and playing it saves nothing', async () => {
   expect(sheet.play).toHaveBeenCalledTimes(1);
   act(() => {
     player().onPlaying(true);
-    player().onPosition(2, 0);
+    player().onPosition(2, 0, false);
   });
   expect(key('Pause')).toBeDefined();
   expect(screen.getByText('Bar 3 of 8')).toBeDefined();

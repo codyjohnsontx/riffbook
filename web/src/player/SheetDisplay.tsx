@@ -27,7 +27,7 @@ function readLook(element: HTMLElement): SheetLook {
 export type Transport = Pick<Sheet, 'play' | 'pause' | 'seekBar' | 'restart' | 'loadSound'>;
 
 /** What the player reports while the sheet is on the screen. */
-export type PlayerEvents = Pick<SheetEvents, 'onSound' | 'onPlaying' | 'onPosition' | 'onHeld'>;
+export type PlayerEvents = Pick<SheetEvents, 'onSound' | 'onPlaying' | 'onPosition' | 'onTimes' | 'onHeld'>;
 
 type SheetDisplayProps = {
   score: Score;
@@ -93,7 +93,8 @@ export function SheetDisplay({ score, trackIndex, bar, autoScroll, choices, onPi
       },
       onSound: (sound) => made.sheet && latest.current.onSound(sound),
       onPlaying: (playing) => made.sheet && latest.current.onPlaying(playing),
-      onPosition: (at, tick) => made.sheet && latest.current.onPosition(at, tick),
+      onPosition: (at, tick, jumped) => made.sheet && latest.current.onPosition(at, tick, jumped),
+      onTimes: (times) => made.sheet && latest.current.onTimes(times),
       onHeld: () => made.sheet && latest.current.onHeld(),
     });
     player.current = made.sheet;
