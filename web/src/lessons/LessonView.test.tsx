@@ -204,6 +204,36 @@ test('the bars a sentence asks for are played on the tab before the next sentenc
   expect(screen.getByText(/^Speed 100%/)).toBeDefined();
 });
 
+test('while the lesson is paused in its bars, the keys of the tab are the learner\'s', async () => {
+  const { narrator, endSentence } = fakeNarrator();
+  await open(narrator);
+  fireEvent.click(key('Start'));
+  await waitFor(() => expect(sentence().textContent).toBe('This is A minor.'));
+  await endSentence();
+  await waitFor(() => expect(createSheet).toHaveBeenCalled());
+  await endSentence();
+  act(() => events.onSound({ status: 'ready' }));
+  await waitFor(() => expect(sheet.playBars).toHaveBeenCalledTimes(1));
+  act(() => events.onPlaying(true));
+  expect(screen.getByText(/The lesson is playing bars 1 to 2\./)).toBeDefined();
+  expect(key('Play').disabled).toBe(true);
+
+  fireEvent.click(key('Pause'));
+  act(() => events.onPlaying(false));
+  expect(screen.queryByText(/The lesson is playing/)).toBeNull();
+  expect(screen.getByText(/^Bar 1 of 4\./)).toBeDefined();
+  fireEvent.click(key('Play'));
+  act(() => events.onPlaying(true));
+  sheet.pause.mockClear();
+  fireEvent.click(key('Pause'));
+  expect(sheet.pause).toHaveBeenCalledTimes(1);
+  act(() => events.onPlaying(false));
+
+  fireEvent.click(key('Resume'));
+  expect(screen.getByText(/The lesson is playing bars 1 to 2\./)).toBeDefined();
+  expect(key('Play').disabled).toBe(true);
+});
+
 test('sounds that do not load leave a note and the lesson goes on', async () => {
   const { narrator, endSentence } = fakeNarrator();
   await open(narrator);

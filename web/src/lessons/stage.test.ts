@@ -89,6 +89,7 @@ test('a pause holds the bars and a resume carries on with them', async () => {
   const got = waitFor(stage.listen({ key: 'a', from: 1, to: 2 }));
   await settled();
 
+  vi.mocked(desk.pause).mockClear();
   stage.pause();
   expect(desk.pause).toHaveBeenCalledTimes(1);
   stage.resume();
@@ -111,10 +112,84 @@ test('bars that come up while the lesson is paused start when it goes on', async
   expect(desk.pause).not.toHaveBeenCalled();
 
   stage.resume();
+  await settled();
   expect(played).toHaveLength(1);
   expect(desk.play).not.toHaveBeenCalled();
   played[0].ended(true);
   await settled();
+  expect(got.value).toBeNull();
+});
+
+/** A tab the learner is playing. It is still once `stopped` is called, some time after it was asked to pause. */
+function playingDesk() {
+  const { desk, played } = fakeDesk();
+  let playing = true;
+  let waiters: ((ready: boolean) => void)[] = [];
+  desk.ready = () =>
+    new Promise((resolve) => {
+      if (playing) {
+        waiters.push(resolve);
+      } else {
+        resolve(true);
+      }
+    });
+  const stopped = () => {
+    playing = false;
+    waiters.forEach((tell) => tell(true));
+    waiters = [];
+  };
+  return { desk, played, stopped, start: () => (playing = true) };
+}
+
+test('a tab the learner plays during a pause is made still before the lesson plays its bars', async () => {
+  const { stage, setDesk } = createLessonStage();
+  const { desk, played, stopped, start } = playingDesk();
+  setDesk(desk);
+  const got = waitFor(stage.listen({ key: 'a', from: 1, to: 2 }));
+  // The sounds are ready only once the lesson is paused, and then the learner plays the tab.
+  stage.pause();
+  stopped();
+  await settled();
+  start();
+  vi.mocked(desk.pause).mockClear();
+
+  stage.resume();
+  await settled();
+  expect(desk.pause).toHaveBeenCalledTimes(1);
+  expect(played).toEqual([]);
+
+  stopped();
+  await settled();
+  expect(played.map((each) => each.range)).toEqual([{ from: 0, to: 1 }]);
+  played[0].ended(true);
+  await settled();
+  expect(got.value).toBeNull();
+});
+
+test('a tab that is already playing when bars are asked for is made still first', async () => {
+  const { stage, setDesk } = createLessonStage();
+  const { desk, played, stopped } = playingDesk();
+  setDesk(desk);
+  void stage.listen({ key: 'a', from: 1, to: 2 });
+  await settled();
+  expect(desk.pause).toHaveBeenCalledTimes(1);
+  expect(played).toEqual([]);
+  stopped();
+  await settled();
+  expect(played).toHaveLength(1);
+});
+
+test('bars given up while the tab is made still are not started', async () => {
+  const { stage, setDesk } = createLessonStage();
+  const { desk, played, stopped } = playingDesk();
+  setDesk(desk);
+  stage.pause();
+  const got = waitFor(stage.listen({ key: 'a', from: 1, to: 2 }));
+  stage.resume();
+  stage.stop();
+  stopped();
+  await settled();
+  expect(played).toEqual([]);
   expect(got.value).toBeNull();
 });
 

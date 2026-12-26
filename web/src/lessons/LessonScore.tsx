@@ -217,7 +217,8 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
   }, [score, setDesk, showTrack, cursor]);
 
   // When the lesson starts to be read, a tab the learner left playing is paused.
-  const lessonPlays = listening !== null;
+  const lessonBars = busy ? listening : null;
+  const lessonPlays = lessonBars !== null;
   useEffect(() => {
     if (busy && !lessonPlays && now.current.playing) {
       transport.current?.pause();
@@ -317,13 +318,13 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
         {sound.status === 'loading' && `Loading sounds${sound.percent === null ? '' : ` ${sound.percent}%`}. `}
         {sound.status === 'failed' && 'The sounds did not load. '}
         {held && 'The browser is holding the sound back. Press Play again. '}
-        {listening && `The lesson is playing ${barsInWords(listening.from, listening.to)}. `}
-        {ready && !listening && !held && `Bar ${bar + 1} of ${barCount}. `}
+        {lessonBars && `The lesson is playing ${barsInWords(lessonBars.from, lessonBars.to)}. `}
+        {ready && !lessonPlays && !held && `Bar ${bar + 1} of ${barCount}. `}
       </p>
       <div className="lesson-score-keys">
         <div className="lesson-keys" role="group" aria-label="Play the tab">
           <SoftKey disabled={!ready || busy} onClick={playOrPause}>
-            {playing && !listening ? 'Pause' : 'Play'}
+            {playing && !lessonPlays ? 'Pause' : 'Play'}
           </SoftKey>
           <SoftKey label="Go back to the start" disabled={!ready || busy} onClick={() => goTo(practice.loop?.from ?? 0)}>
             To start

@@ -31,13 +31,13 @@ export function createLessonStage(): LessonStage {
   let desk: Desk | null = null;
   /**
    * The bars being waited for: the Score that plays them, how to end the wait, whether they have
-   * started, and how to start them once the lesson goes on, when they came up while it was paused.
+   * started, and how to start them, which is done again when the lesson goes on before they have.
    */
   let waiting: {
     desk: Desk;
     finish: (problem: string | null) => void;
     playing: boolean;
-    start: (() => void) | null;
+    begin: () => void;
   } | null = null;
   let paused = false;
 
@@ -64,37 +64,37 @@ export function createLessonStage(): LessonStage {
         }
         finish(notPlayed, true);
         return new Promise((resolve) => {
-          const mine: NonNullable<typeof waiting> = { desk: at, finish: resolve, playing: false, start: null };
-          waiting = mine;
-          void at.ready().then((ready) => {
-            if (waiting !== mine) {
-              return;
-            }
-            if (!ready) {
-              finish(`The sounds did not load, so ${bars} could not be played.`);
-              return;
-            }
-            const count = at.barCount();
-            const whole = Number.isInteger(part.from) && Number.isInteger(part.to);
-            if (!whole || part.from < 1 || part.from > part.to || part.to > count) {
-              finish(`The lesson asked to play ${bars}: this exercise only has bars 1 to ${count}.`);
-              return;
-            }
-            const start = () => {
+          const begin = () => {
+            // The learner may have left the tab playing, and bars are only started on a player that is still.
+            at.pause();
+            void at.ready().then((ready) => {
+              // While the lesson is paused nothing starts: these bars begin again when it goes on.
+              if (waiting !== mine || mine.playing || paused) {
+                return;
+              }
+              if (!ready) {
+                finish(`The sounds did not load, so ${bars} could not be played.`);
+                return;
+              }
+              const count = at.barCount();
+              const whole = Number.isInteger(part.from) && Number.isInteger(part.to);
+              if (!whole || part.from < 1 || part.from > part.to || part.to > count) {
+                finish(`The lesson asked to play ${bars}: this exercise only has bars 1 to ${count}.`);
+                return;
+              }
               mine.playing = true;
               at.playBars({ from: part.from - 1, to: part.to - 1 }, (heard) => {
                 if (waiting === mine) {
                   finish(heard ? null : notPlayed);
                 }
               });
-            };
-            // Bars that come up while the lesson is paused start when it goes on.
-            if (paused) {
-              mine.start = start;
-            } else {
-              start();
-            }
-          });
+            });
+          };
+          const mine: NonNullable<typeof waiting> = { desk: at, finish: resolve, playing: false, begin };
+          waiting = mine;
+          if (!paused) {
+            begin();
+          }
         });
       },
 
@@ -107,12 +107,10 @@ export function createLessonStage(): LessonStage {
 
       resume() {
         paused = false;
-        const start = waiting?.start;
-        if (waiting && start) {
-          waiting.start = null;
-          start();
-        } else if (waiting?.playing) {
+        if (waiting?.playing) {
           waiting.desk.play();
+        } else {
+          waiting?.begin();
         }
       },
 
