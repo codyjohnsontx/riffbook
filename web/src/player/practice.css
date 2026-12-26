@@ -25,12 +25,12 @@
   min-width: 0;
 }
 
+/* Never narrower than its widest key: where that does not fit beside the knob, the rows go under it. */
 .practice-rows {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
   gap: var(--gap-small);
-  min-width: 0;
 }
 
 .practice-row {
