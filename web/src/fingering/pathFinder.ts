@@ -23,9 +23,6 @@ interface Hold {
 // they are usually taught: moving or stretching the hand costs most, crossing strings costs a
 // little, and open strings save a finger near the nut. Height on the neck counts for each note, so
 // a full chord on its own takes its low shape, while a line of single notes can stay in a high position.
-// A skipped string is an unplayed one between the lowest and highest played strings. It counts for
-// three or more notes within an octave, so that power chords keep their usual shape, which can be
-// strummed. Wider chords are usually picked, and skip strings to stay in open position.
 const costs = {
   shift: 1,
   shiftPerFret: 0.5,
@@ -38,13 +35,11 @@ const costs = {
   shortBarre: 100,
   openAwayFromNut: 1,
   heightPerNote: 0.02,
-  skippedString: 3,
 };
 
 /** Frets between the index finger and the highest note. 3 is one finger per fret, 4 a stretch. */
 const maxReach = 4;
 const maxFingers = 4;
-const octave = 12;
 /** From this fret up, an open string no longer belongs to the position the hand is in. */
 const awayFromNut = 5;
 /** The cheapest voicings kept for each beat, which bounds the time per beat. */
@@ -83,7 +78,7 @@ function fingerCost(positions: readonly Position[], lowestFret: number): number 
 }
 
 /** The hand placements that can hold these positions. Empty when none can. */
-function holdsFor(positions: readonly Position[], highestFret: number, avoidSkips: boolean): Hold[] {
+function holdsFor(positions: readonly Position[], highestFret: number): Hold[] {
   const frets = positions.map(({ fret }) => fret).filter((fret) => fret > 0);
   const lowest = frets.length > 0 ? Math.min(...frets) : Math.max(1, highestFret);
   const highest = frets.length > 0 ? Math.max(...frets) : 1;
@@ -91,9 +86,7 @@ function holdsFor(positions: readonly Position[], highestFret: number, avoidSkip
   if (fingers === undefined || (frets.length > 0 && highest - lowest > maxReach)) {
     return [];
   }
-  const strings = positions.map(({ string }) => string);
-  const centre = strings.reduce((sum, string) => sum + string, 0) / strings.length;
-  const skipped = avoidSkips ? Math.max(...strings) - Math.min(...strings) + 1 - strings.length : 0;
+  const centre = positions.reduce((sum, { string }) => sum + string, 0) / positions.length;
   const open = positions.length - frets.length;
   const holds: Hold[] = [];
   // With a barre, the index finger plays the lowest fret. With only open strings, the hand can be anywhere.
@@ -101,7 +94,6 @@ function holdsFor(positions: readonly Position[], highestFret: number, avoidSkip
   for (let hand = firstHand; hand <= lowest; hand++) {
     const cost =
       fingers +
-      skipped * costs.skippedString +
       (frets.length > 0 ? (highest - lowest) * costs.spanPerFret : 0) +
       (highest - hand >= maxReach ? costs.stretch : 0) +
       (hand >= awayFromNut ? open * costs.openAwayFromNut : 0) +
@@ -112,12 +104,7 @@ function holdsFor(positions: readonly Position[], highestFret: number, avoidSkip
 }
 
 /** Every playable way to put the notes on different strings, cut to the cheapest `maxVoicings`. */
-function holdsOf(
-  choices: readonly (readonly Position[])[],
-  highestFret: number,
-  strings: number,
-  avoidSkips: boolean,
-): Hold[] {
+function holdsOf(choices: readonly (readonly Position[])[], highestFret: number, strings: number): Hold[] {
   if (choices.length === 0 || choices.length > strings) {
     return [];
   }
@@ -125,7 +112,7 @@ function holdsOf(
   const chosen: Position[] = [];
   const choose = (lowest: number, highest: number) => {
     if (chosen.length === choices.length) {
-      const holds = holdsFor([...chosen], highestFret, avoidSkips);
+      const holds = holdsFor([...chosen], highestFret);
       if (holds.length > 0) voicings.push(holds);
       return;
     }
@@ -180,11 +167,8 @@ export function findFingering(beats: readonly Beat[], tuning: Tuning, capo = 0):
     let found = known.get(key);
     if (!found) {
       const choices = beat.map(positionsOf);
-      const inRange = choices.map(({ length }) => length > 0);
-      const played = beat.filter((_, note) => inRange[note]);
-      const avoidSkips = played.length > 2 && played[0] - played[played.length - 1] <= octave;
-      const holds = holdsOf(choices.filter((_, note) => inRange[note]), highestFret, tuning.strings.length, avoidSkips);
-      found = { inRange, holds };
+      const holds = holdsOf(choices.filter(({ length }) => length > 0), highestFret, tuning.strings.length);
+      found = { inRange: choices.map(({ length }) => length > 0), holds };
       known.set(key, found);
     }
     return found;

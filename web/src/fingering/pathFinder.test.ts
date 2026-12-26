@@ -9,7 +9,6 @@ function tuning(id: string) {
 }
 
 const guitar = tuning('guitar-6-standard');
-const dropD = tuning('guitar-6-drop-d');
 const ukulele = tuning('ukulele-soprano-standard');
 
 /** Chords as frets from the bottom tab line to the top one, x for a string that is not played. */
@@ -73,8 +72,6 @@ describe('chords', () => {
     ['an index finger barre that stops short of an open string', [42, 45, 52, 57, 61, 66], '2 0 2 2 2 2'],
     // 2 5 0 4 2 2 has lower frets, but needs a barre that stops short.
     ['a shape without a short barre where there is one', [42, 50, 50, 59, 61, 66], '2 5 0 6 0 2'],
-    ['G5 power chord', [43, 50, 55], '3 5 5 x x x'],
-    ['C5 power chord', [48, 55, 60], 'x 3 5 5 x x'],
     ['open A5 with skipped strings', [45, 52, 64], 'x 0 2 x x 0'],
     ['open E minor with skipped strings', [40, 55, 59, 64], '0 x x 0 0 0'],
     ['open E with two skipped strings', [40, 56, 59, 64], '0 x x 1 0 0'],
@@ -83,19 +80,6 @@ describe('chords', () => {
     ['two notes with skipped strings between them', [43, 55], '3 x x 0 x x'],
   ])('guitar %s', (_, notes, expected) => {
     expect(shape(findFingering([notes], guitar)[0], guitar)).toBe(expected);
-  });
-
-  test('power chords keep one hand shape through a riff', () => {
-    const fingerings = findFingering([[43, 50, 55], [46, 53, 58], [48, 55, 60]], guitar);
-    expect(fingerings.map((fingering) => shape(fingering, guitar))).toEqual([
-      '3 5 5 x x x',
-      'x 1 3 3 x x',
-      'x 3 5 5 x x',
-    ]);
-  });
-
-  test('a drop D power chord lies on one fret', () => {
-    expect(shape(findFingering([[43, 50, 55]], dropD)[0], dropD)).toBe('5 5 5 x x x');
   });
 
   test('a picked pattern over an open chord stays in open position', () => {
