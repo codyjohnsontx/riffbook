@@ -58,6 +58,9 @@
    * One colour for each string, counted from the highest. Fret numbers and the
    * lit notes of the fretboard take the colour of their string. Seven and eight are for
    * extended-range instruments; an instrument with more starts again at one.
+   * Those two are paler and duller than the rest so that they stay apart from
+   * each other and from the other six with red-green or blue-yellow colour
+   * blindness too.
    */
   --string-1: #f4f1ea;
   --string-2: #f2643c;
@@ -65,8 +68,8 @@
   --string-4: #f3e04a;
   --string-5: #d9549f;
   --string-6: #7d8cf8;
-  --string-7: #5fd39b;
-  --string-8: #c9a06a;
+  --string-7: #a2cc99;
+  --string-8: #997c73;
 
   /* Keys: a metal bezel round a dark cap that lights when the key is on. */
   --bezel-surface: linear-gradient(180deg, #f2f3f3, #8a8d91);
@@ -95,6 +98,8 @@
   /* Lettering. Never under 14 pixels; grows with the reader's own text size. */
   --font-legend: 'Michroma', 'Eurostile', 'Arial', sans-serif;
   --font-seg7: 'DSEG7', monospace;
+  /* For lists: a face of the device itself, much narrower than the legend face, so a row holds more. */
+  --font-list: 'Arial', 'Helvetica Neue', 'Helvetica', sans-serif;
   --type-legend: max(14px, 0.875rem);
   --type-readout: max(20px, 1.25rem);
   /* The sentence of a lesson where its window is narrow. */
@@ -113,6 +118,7 @@
   --track-legend: 0.1em;
   --line-legend: 1.5;
   --line-tight: 1.2;
+  --line-list: 1.3;
 
   /* Measures. */
   --cabinet-margin: 16px;
@@ -141,8 +147,9 @@
   --more-dots: 22px;
   --field-rim: 3px;
   --field-height: calc(var(--key-height) - 2 * var(--field-rim));
-  --row-pad: 12px;
-  --row-gap: 4px;
+  --row-pad: 8px;
+  --row-gap: 2px;
+  --row-key-reach: 6px;
   --play-key: 70px;
   --play-key-pad: 7px;
   --play-sign: 22px;
@@ -197,13 +204,32 @@
   /* How much taller a phone's window is while the fretboard is shown. */
   --fretboard-room: 240px;
   --loop-line: 2px;
-  /* The greatest height of the practice tools beside the library, so the tab keeps some of the screen. */
-  --tools-tall: 35dvh;
+  /*
+   * The greatest height of the practice tools beside the library, so the tab keeps some of the screen:
+   * what is left of the screen's height after --tools-leave, but no less than --tools-least of it and
+   * no more than --tools-most.
+   */
+  --tools-most: 35dvh;
+  --tools-least: 22dvh;
+  --tools-leave: 650px;
+  --tools-tall: min(var(--tools-most), max(var(--tools-least), 100dvh - var(--tools-leave)));
+  /* In a low window beside the library the keys under the tab, their gaps, the play key and the knob are smaller. */
+  --low-key-height: 40px;
+  --low-gap-small: 6px;
+  --low-play-key: 58px;
+  --low-knob: 38px;
   /* The least height of the playing window on a phone. */
   --window-tall: 460px;
   --focus-width: 3px;
   --focus-gap: 4px;
   --turn: 0.12s;
+}
+
+/* A narrow window beside the library: the tab's name and the transport keys wrap, so the tools leave them more. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  :root {
+    --tools-leave: 760px;
+  }
 }
 
 /* Phone width: a little tighter. */

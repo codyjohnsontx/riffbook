@@ -1,6 +1,13 @@
 import * as alphaTab from '@coderline/alphatab';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createSheet, HELD_AFTER_MS, JUMP_WAIT_MS, readScore, STALLED_AFTER_MS } from './engine.ts';
+import {
+  createSheet,
+  DRAWING_GIVE_UP_AFTER_MS,
+  HELD_AFTER_MS,
+  JUMP_WAIT_MS,
+  readScore,
+  STALLED_AFTER_MS,
+} from './engine.ts';
 import type { Sheet, SheetEvents, SheetLook } from './engine.ts';
 import type { Score } from './notes.ts';
 import { DEFAULT_PRACTICE } from './practice.ts';
@@ -28,6 +35,8 @@ const alphaTabApi = vi.hoisted(() => {
     playerFinished = emitter();
     playerPositionChanged = emitter<{ currentTick: number; isSeek: boolean; originalTempo?: number }>();
     midiEventsPlayed = emitter<{ events: unknown[] }>();
+    /** What alphaTab made of the tab for the player, just before the player gets it. */
+    midiLoad = emitter<alphaTab.midi.MidiFile>();
     midiEventsPlayedFilter: number[] = [];
     /** Every speed and every range of ticks the player was given, in order. A range also sends alphaTab's player to its start. */
     speeds: number[] = [];
@@ -124,6 +133,9 @@ const alphaTabApi = vi.hoisted(() => {
       }
     }
     renderTracks() {}
+    drawingFinishes() {
+      this.postRenderFinished.trigger();
+    }
     soundFontLoadFails() {
       this.error.trigger();
       this.player.soundFontLoadFailed.trigger();
@@ -187,6 +199,7 @@ const playerAt = (currentTick: number, isSeek = false, originalTempo?: number) =
   alphaTabApi.made.playerPositionChanged.trigger({ currentTick, isSeek, originalTempo });
 
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.clearAllMocks();
   open('3.3.4 5.3 7.3 8.3 | r.1 | r.1 | r.1 | 3.3.1');
 });
@@ -233,6 +246,24 @@ test('the notes under the cursor are told in the call in which alphaTab places i
   // A rest has nothing under it.
   handler.placeBarCursor(barCursor, boundsOf(score.tracks[0].staves[0].bars[1].voices[0].beats[0], 420));
   expect(events.onCursor).toHaveBeenLastCalledWith([]);
+});
+
+test('with swing, the notes under the cursor are those sounding when alphaTab plays its beat', () => {
+  // Swung eighth notes on the lowest string under sixteenth notes on the highest. The second eighth is
+  // written where the third sixteenth starts, and played a sixth of a beat later.
+  open(
+    '\\tf triplet-8th \\voice :8 3.6 5.6 3.6 5.6 3.6 5.6 3.6 5.6 ' +
+      '\\voice :16 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1',
+  );
+  playerIsReady();
+  const handler = alphaTabApi.made.customCursorHandler!;
+  const thirdSixteenth = score.tracks[0].staves[0].bars[0].voices[1].beats[2];
+
+  handler.placeBarCursor(cursorPiece(), boundsOf(thirdSixteenth, 150));
+  expect(events.onCursor).toHaveBeenLastCalledWith([
+    { string: 1, fret: 2, dead: false, tied: false },
+    { string: 6, fret: 3, dead: false, tied: true },
+  ]);
 });
 
 test('a change of track puts the old notes out, and only the new track is told from then on', () => {
@@ -296,6 +327,26 @@ test('a SoundFont that does not load is not reported as a failed drawing', () =>
 test('a drawing that fails is reported once', () => {
   alphaTabApi.made.drawingFails();
   expect(onError).toHaveBeenCalledTimes(1);
+});
+
+test('a first drawing that never finishes is reported as failed, once', () => {
+  // alphaTab says nothing when its worker file does not load.
+  vi.advanceTimersByTime(DRAWING_GIVE_UP_AFTER_MS - 1);
+  expect(onError).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(onError).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(DRAWING_GIVE_UP_AFTER_MS);
+  expect(onError).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['finished', () => alphaTabApi.made.drawingFinishes(), 0],
+  ['failed', () => alphaTabApi.made.drawingFails(), 1],
+  ['was closed', () => sheet.destroy(), 0],
+])('a drawing that %s in time is not reported again later', (_, happens, reports) => {
+  happens();
+  vi.advanceTimersByTime(DRAWING_GIVE_UP_AFTER_MS);
+  expect(onError).toHaveBeenCalledTimes(reports);
 });
 
 test('the sounds are reported on their way with how much has arrived, then ready', () => {
@@ -898,6 +949,26 @@ test('the end of a loop is not reported as the bar after it, and a pause there s
   expect(alphaTabApi.made.tickPosition).toBe(2 * BAR);
 });
 
+test('the tempo of the bar after a loop, which reaches the player just before the loop ends, is not reported', () => {
+  playerIsReady();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  sheet.setPractice(practice({ loop: { from: 1, to: 2 } }));
+  playerAt(BAR, true, 96);
+  events.onTempo.mockClear();
+
+  // A change of tempo is given to the player 5 milliseconds early: 8 ticks at 96 beats a minute.
+  playerAt(3 * BAR - 9, false, 96);
+  playerAt(3 * BAR - 8, false, 132);
+  playerAt(3 * BAR - 1, false, 132);
+  expect(events.onTempo).not.toHaveBeenCalled();
+  expect(events.onPosition).toHaveBeenLastCalledWith(2, BAR - 1, false);
+
+  // Without a loop the player goes on into that bar, and its tempo is reported.
+  sheet.setPractice(practice({}));
+  playerAt(3 * BAR - 1, false, 132);
+  expect(events.onTempo).toHaveBeenCalledExactlyOnceWith(132);
+});
+
 test('a speed changed while playing leaves the player where it is', () => {
   playerIsReady();
   changeState(alphaTab.synth.PlayerState.Playing);
@@ -1012,6 +1083,25 @@ test("the tab's tempo where the player is gets reported each time it changes", (
   playerAt(0, true, 96);
   expect(events.onTempo).toHaveBeenLastCalledWith(96);
   expect(events.onTempo).toHaveBeenCalledTimes(3);
+});
+
+test('a change of tempo reaches the player a moment early, so that a count-in at its bar has the new tempo', () => {
+  const file = new alphaTab.midi.MidiFile();
+  const tempos = [
+    [0, 96],
+    [2 * BAR, 132],
+  ].map(([tick, beatsPerMinute]) => Object.assign(new alphaTab.midi.TempoChangeEvent(tick, 0), { beatsPerMinute }));
+  tempos.forEach((tempo) => file.addEvent(tempo));
+  file.addEvent(new alphaTab.midi.NoteOnEvent(0, 2 * BAR, 0, 60, 100));
+
+  alphaTabApi.made.midiLoad.trigger(file);
+
+  // 5 milliseconds at 96 beats a minute is 8 ticks. The first tempo and the notes stay where they are.
+  expect(file.events.map((event) => [event.type, event.tick])).toEqual([
+    [alphaTab.midi.MidiEventType.TempoChange, 0],
+    [alphaTab.midi.MidiEventType.TempoChange, 2 * BAR - 8],
+    [alphaTab.midi.MidiEventType.NoteOn, 2 * BAR],
+  ]);
 });
 
 const click = (beat: number) => new alphaTab.midi.AlphaTabMetronomeEvent(0, beat * 960, beat, 960, 500);

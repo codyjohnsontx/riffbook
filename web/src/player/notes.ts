@@ -53,6 +53,10 @@ export type Moment = {
   notes: NoteMark[];
 };
 
+// alphaTab's marks for a bar that repeats earlier ones, kept as types so nothing of alphaTab is loaded here.
+const NO_SIMILE: model.SimileMark.None = 0;
+const SIMPLE_SIMILE: model.SimileMark.Simple = 1;
+
 /**
  * The staff whose strings and frets a track is shown by: its first that the
  * file shows as tab. A Guitar Pro file gives every track a tuning, a piano's
@@ -92,6 +96,20 @@ function highestFret(staff: model.Staff) {
   return highest;
 }
 
+/**
+ * The bar whose written notes a bar plays. A bar with a repeat sign has none
+ * of its own: a simple sign plays the bar before, a two-bar sign the bar two
+ * before, and that bar can carry a sign too.
+ */
+function writtenBar(staff: model.Staff, barIndex: number) {
+  let index = barIndex;
+  while (index >= 0 && staff.bars[index].simileMark !== NO_SIMILE) {
+    index -= staff.bars[index].simileMark === SIMPLE_SIMILE ? 1 : 2;
+  }
+  // A sign with nothing before it to repeat leaves the bar as it is written.
+  return index >= 0 ? index : barIndex;
+}
+
 export function trackInfos(score: Score): TrackInfo[] {
   return score.tracks.map((track, index) => {
     const staff = frettedStaff(track);
@@ -119,11 +137,12 @@ export function trackInfos(score: Score): TrackInfo[] {
 export function barMoments(score: Score, trackIndex: number, barIndex: number, times?: PlayedTimes | null): Moment[] {
   const track = score.tracks[trackIndex];
   const staff = track && frettedStaff(track);
-  const bar = staff?.bars[barIndex];
-  const masterBar = score.masterBars[barIndex];
-  if (!staff || !bar || !masterBar) {
+  if (!staff || !staff.bars[barIndex] || !score.masterBars[barIndex]) {
     return [];
   }
+  const written = writtenBar(staff, barIndex);
+  const bar = staff.bars[written];
+  const masterBar = score.masterBars[written];
 
   const stringCount = staff.tuning.length;
   const byStart = new Map<number, NoteMark[]>();
@@ -172,19 +191,23 @@ export function momentAt(moments: Moment[], tick: number) {
  * the notes of that beat, and those of the bar's other voices that started
  * earlier and are still held, marked as tied. From the highest string to the
  * lowest, with one note for a string. Empty for a rest, and for a track that
- * has no tab.
+ * has no tab. A beat starts and ends when alphaTab plays it, which with swing
+ * is not where it is written. Until `times` is known, it is where it is written.
  */
-export function notesUnderCursor(beat: model.Beat): NoteMark[] {
+export function notesUnderCursor(beat: model.Beat, times?: PlayedTimes | null): NoteMark[] {
   const staff = frettedStaff(beat.voice.bar.staff.track);
   const bar = staff?.bars[beat.voice.bar.index];
   if (!staff || !bar) {
     return [];
   }
-  const at = beat.playbackStart;
+  const startOf = (each: model.Beat) => times?.getRelativeBeatPlaybackRange(each)?.startTick ?? each.playbackStart;
+  const endOf = (each: model.Beat) =>
+    times?.getRelativeBeatPlaybackRange(each)?.endTick ?? each.playbackStart + each.playbackDuration;
+  const at = startOf(beat);
   const byString = new Map<number, NoteMark>();
   for (const voice of bar.voices) {
     for (const each of voice.beats) {
-      const sounding = each === beat || (each.playbackStart <= at && at < each.playbackStart + each.playbackDuration);
+      const sounding = each === beat || (startOf(each) <= at && at < endOf(each));
       if (!sounding || each.isEmpty) {
         continue;
       }
@@ -193,7 +216,7 @@ export function notesUnderCursor(beat: model.Beat): NoteMark[] {
         // The cursor's own beat comes first where two voices are on one string.
         if (mark && (each === beat || !byString.has(mark.string))) {
           // A note that started before the cursor's beat is not struck now.
-          byString.set(mark.string, each.playbackStart < at ? { ...mark, tied: true } : mark);
+          byString.set(mark.string, startOf(each) < at ? { ...mark, tied: true } : mark);
         }
       }
     }

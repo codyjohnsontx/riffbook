@@ -187,11 +187,14 @@
 /*
  * ---- A note under the cursor: lit in the colour of its string, over
  * whatever else is at that place. It is out of sight until the player
- * switches it on.
+ * switches it on. Its note is lettered as written, as on the dot of a shape:
+ * in the page's capitals a B flat would read "BB".
  */
 .fretboard-lit {
   z-index: 2;
   visibility: hidden;
+  letter-spacing: normal;
+  text-transform: none;
   border: var(--fret-lit-rim) solid var(--string);
   background: var(--string);
   color: var(--lit-legend);
@@ -306,8 +309,11 @@
   }
 }
 
-/* Phone width: the field has a row with its name, and the two keys share the row under it. */
-@media (max-width: 640px) {
+/*
+ * A narrow fretboard, on a phone or in a narrow window beside the library: the
+ * field has a row with its name, and the two keys share the row under it.
+ */
+@container (max-width: 560px) {
   .fretboard-shape {
     flex: 1 1 100%;
     flex-wrap: wrap;

@@ -189,7 +189,7 @@ output {
   white-space: nowrap;
 }
 
-.key:hover:enabled:not([aria-pressed='true']) .key-cap,
+.key:not([aria-pressed='true']):hover:enabled .key-cap,
 a.key:hover:not([aria-current='page']) .key-cap {
   color: var(--lit);
 }

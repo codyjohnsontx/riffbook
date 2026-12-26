@@ -55,7 +55,8 @@ export function scaleShape(tuning: Tuning, root: string, kind: string, position:
     return { ok: false, message: `"${root}" is not a note name. Use a letter from A to G, with # or b if needed.` };
   }
   const key = kind.trim().toLowerCase().replace(/\s+/g, ' ');
-  const steps = SCALES[key];
+  // Looked up among the scales themselves: every object answers to "constructor", which is no scale.
+  const steps = Object.hasOwn(SCALES, key) ? SCALES[key] : undefined;
   if (!steps) {
     return { ok: false, message: `Unknown scale "${kind.trim()}". Riffbook knows: ${Object.keys(SCALES).join(', ')}.` };
   }
