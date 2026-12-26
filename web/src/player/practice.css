@@ -71,9 +71,14 @@
  * are kept from taking it all: they have a greatest height and scroll past
  * it, and of a file with many tracks two rows show and the rest are scrolled
  * to. On a phone, and on a phone held sideways, the page scrolls instead.
+ *
+ * Both boxes are placed, so that the unseen names inside the track keys are
+ * placed from them and scroll with them. Placed from the page, those names
+ * would lie below its end and make it longer.
  */
 @media (min-width: 641px) and (min-height: 500px) {
   .player-keys > .practice {
+    position: relative;
     max-height: var(--tools-tall);
     /* Room for the edges of the keys, which a scrolling box would cut off. */
     margin-inline: calc(-1 * var(--key-pad));
@@ -82,9 +87,25 @@
   }
 
   .practice-tracks {
+    position: relative;
     max-height: calc(2 * var(--key-height) + 3 * var(--gap-small));
     padding-bottom: var(--gap-small);
     overflow-y: auto;
+  }
+}
+
+/*
+ * A low window beside the library, a laptop's for one: three rows of keys
+ * under the transport would leave the tab's window less than the strings and
+ * the sheet need. So every key under the tab is a little smaller there, and
+ * the knob with them.
+ */
+@media (min-width: 641px) and (min-height: 500px) and (max-height: 800px) {
+  .player-keys {
+    --key-height: var(--low-key-height);
+    --gap-small: var(--low-gap-small);
+    --play-key: var(--low-play-key);
+    --knob: var(--low-knob);
   }
 }
 

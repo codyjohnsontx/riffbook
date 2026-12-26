@@ -162,14 +162,35 @@
   --note-pad: 10px;
   --note-gap: 0.3em;
   --now-line: 2px;
+  /* The least height of the sheet while it is shown. */
+  --sheet-least: 120px;
   --loop-line: 2px;
-  /* The greatest height of the practice tools beside the library, so the tab keeps some of the screen. */
-  --tools-tall: 35dvh;
+  /*
+   * The greatest height of the practice tools beside the library, so the tab keeps some of the screen:
+   * what is left of the screen's height after --tools-leave, but no less than --tools-least of it and
+   * no more than --tools-most.
+   */
+  --tools-most: 35dvh;
+  --tools-least: 22dvh;
+  --tools-leave: 650px;
+  --tools-tall: min(var(--tools-most), max(var(--tools-least), 100dvh - var(--tools-leave)));
+  /* In a low window beside the library the keys under the tab, their gaps, the play key and the knob are smaller. */
+  --low-key-height: 40px;
+  --low-gap-small: 6px;
+  --low-play-key: 58px;
+  --low-knob: 38px;
   /* The least height of the playing window on a phone. */
   --window-tall: 460px;
   --focus-width: 3px;
   --focus-gap: 4px;
   --turn: 0.12s;
+}
+
+/* A narrow window beside the library: the tab's name and the transport keys wrap, so the tools leave them more. */
+@media (min-width: 641px) and (max-width: 1100px) {
+  :root {
+    --tools-leave: 760px;
+  }
 }
 
 /* Phone width: a little tighter. */
