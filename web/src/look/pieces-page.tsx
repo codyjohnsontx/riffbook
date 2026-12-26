@@ -35,6 +35,9 @@ function Pieces() {
             <SoftKey label="More" onClick={() => setPresses(presses + 1)}>
               <span className="more-dots" aria-hidden="true" />
             </SoftKey>
+            <SoftKey pressed={notes} onClick={() => setNotes(!notes)}>
+              Toggle
+            </SoftKey>
             <SoftKey disabled onClick={() => {}}>
               Off
             </SoftKey>

@@ -85,6 +85,15 @@
   min-height: var(--window-min);
 }
 
+/* The app's name, with the key that opens the lessons at the other end of its row. */
+.sidebar-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-small);
+}
+
 /* The keys under the open tab's window, level with the last key of the library column. */
 .player-keys {
   display: flex;
@@ -154,7 +163,8 @@
   }
 
   /* The app's name sits level with the open tab's name beside it. */
-  .sidebar > .brand {
+  .sidebar > .brand,
+  .sidebar > .sidebar-top {
     align-self: center;
   }
 

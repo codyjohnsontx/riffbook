@@ -97,6 +97,8 @@
   --font-seg7: 'DSEG7', monospace;
   --type-legend: max(14px, 0.875rem);
   --type-readout: max(20px, 1.25rem);
+  /* The sentence of a lesson where its window is narrow. */
+  --type-sentence-small: max(16px, 1rem);
   --type-brand: max(22px, 1.375rem);
   --type-brand-large: max(30px, 1.875rem);
   /* Fret digits in the notes display: never smaller or larger than these, and this share of a row between. */
@@ -170,6 +172,24 @@
   --fret-inlay: 7px;
   --fret-strike-size: 1.35;
   --fret-strike: 0.18s;
+  /*
+   * What a lesson adds to the neck: the diamond of a second shape, the small one beside a note two
+   * shapes share, and the ring round a note that is pointed at.
+   */
+  --fret-diamond: 17px;
+  --fret-diamond-small: 7px;
+  --fret-ring: 30px;
+  --fret-ring-line: 2px;
+  --fret-ring-colour: #7cc8f5;
+  /*
+   * A lesson: the height of a string's row on its neck, the width of the voice selector, the most
+   * of the window its sheet takes, the width its words keep to, and how long a part takes to appear.
+   */
+  --lesson-fret-row: 30px;
+  --lesson-voice-width: 21em;
+  --lesson-sheet-tall: 46dvh;
+  --lesson-measure: 70ch;
+  --lesson-appear: 0.25s;
   /* The least height of the sheet while it is shown. */
   --sheet-least: 120px;
   /* The width of the column beside the neck that holds the shape's field in a wide window. */

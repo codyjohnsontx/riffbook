@@ -68,6 +68,8 @@ type SheetDisplayProps = {
   practice: Practice;
   /** The bars to draw as a loop. While a loop is being chosen this is its first end. */
   loop: Loop | null;
+  /** Ranges of bars a lesson points at. Each is drawn with a line round it. */
+  pointed?: Loop[];
   events: PlayerEvents;
   /** Gives the keys of the screen the player. Before the sheet is made, and after it is gone, they do nothing. */
   ref?: Ref<Transport>;
@@ -85,6 +87,7 @@ export function SheetDisplay({
   onPickBar,
   practice,
   loop,
+  pointed,
   events,
   hidden,
   ref,
@@ -174,6 +177,18 @@ export function SheetDisplay({
     () => (drawing && loopFrom !== undefined && loopTo !== undefined ? loopMarks(drawing.sheet, { from: loopFrom, to: loopTo }) : []),
     [drawing, loopFrom, loopTo],
   );
+  // The ranges as words, so that the marks are placed again only when the ranges themselves change.
+  const pointedKey = (pointed ?? []).map((range) => `${range.from}-${range.to}`).join(' ');
+  const pointedMarks = useMemo(
+    () =>
+      drawing && pointedKey
+        ? pointedKey.split(' ').flatMap((range) => {
+            const [from, to] = range.split('-').map(Number);
+            return loopMarks(drawing.sheet, { from, to });
+          })
+        : [],
+    [drawing, pointedKey],
+  );
 
   useEffect(() => {
     const view = scroller.current;
@@ -211,6 +226,13 @@ export function SheetDisplay({
           <span
             key={i}
             className={`sheet-loop${i === 0 ? ' starts' : ''}${i === looped.length - 1 ? ' ends' : ''}`}
+            style={{ left: line.x, top: line.y, width: line.width, height: line.height }}
+          />
+        ))}
+        {pointedMarks.map((line, i) => (
+          <span
+            key={`pointed${i}`}
+            className="sheet-pointed"
             style={{ left: line.x, top: line.y, width: line.width, height: line.height }}
           />
         ))}

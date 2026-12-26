@@ -32,6 +32,8 @@ npm run build     # type check and production build into dist/
 npm run preview   # serve the production build
 ```
 
+`web/.npmrc` sets `ignore-scripts`, so `npm ci` and `npm install` run no package's install script, and CI passes `--ignore-scripts` as well. This is because `@openuidev/lang-core`, which the lessons use, has an install script that sends installation telemetry. Keep the setting when adding packages; nothing Riffbook depends on needs an install script.
+
 The service worker and web app manifest are only produced by `npm run build`, so check installation with `npm run preview` and open the printed URL in Chrome or Edge.
 
 The app calls the API on its own origin. `npm run dev` and `npm run preview` forward `/api` to http://localhost:5010. The API has no sign-in routes yet, so today the app ends on "Riffbook could not load your account":
@@ -39,7 +41,7 @@ The app calls the API on its own origin. `npm run dev` and `npm run preview` for
 - With the API running, `GET /api/me` answers 404 and the message shows at once.
 - Without it, the proxy answers 502, and the app shows "Waking the server" and retries for 90 seconds first.
 
-`npm test` covers the sign-in screen, the signed-in layout, the library, the shared pieces and the playing screen with its practice tools and fretboard against a mocked API, and the scale and chord shapes against known answers.
+`npm test` covers the sign-in screen, the signed-in layout, the library, the shared pieces, the playing screen with its practice tools and fretboard, and the lessons with their reader, voice and saved files, against a mocked API, and the scale and chord shapes against known answers.
 
 ### The library
 
@@ -103,15 +105,52 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 51 kB | 17 kB |
+| The playing screen (`TabView`) and the sheet it shares with the lessons, code and styles | 54 kB | 19 kB |
 | alphaTab | 1,250 kB | 308 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
 
-alphaTab's worker and audio worklet are two more files of about 1 kB each that reuse the alphaTab file. The first page load, before any tab opens, is 285 kB of code (89 kB compressed).
+alphaTab's worker and audio worklet are two more files of about 1 kB each that reuse the alphaTab file. The first page load, before any tab or lesson opens, is 289 kB of code (90 kB compressed).
 
 To see and hear the screen without an API or a sign-in, run `npm run dev` and open `/player.html`. It opens the self-written test files in `web/src/player/fixtures/` (several tracks, four to eight strings, a 180-bar file, a Guitar Pro file and a damaged file) in the same frame the app uses. At phone width it shows the tab alone, as the app does; add `#0` to `#4` to the address to pick the file there. Each test file keeps its practice settings like a tab of its own. Like `/pieces.html`, it is for development and is not part of `npm run build`.
 
+### Lessons
+
+The Lessons key in the sidebar opens the saved lessons at `/lessons`, and each lesson has its own address, `/lessons/<id>`. Like the rest of the app they are behind sign-in. A lesson is read one sentence at a time. While a sentence is said it is shown at the top of the window, and the fretboard, tab and sheet music that belong to it appear under it. When a sentence asks for bars to be heard, the lesson plays them once on the tab and lights their notes on the fretboard, then goes on. The keys under the window are Start (then Pause and Resume), Restart and Mute, and the voice is chosen beside the lesson's name. After the last sentence the tab stays: it has Play, a speed in steps of 10%, a Loop key for each group of bars the lesson pointed at, and a key for each level when the exercise has easier versions.
+
+**What a lesson is.** A lesson is a text file in `web/public/lesson-files/`, listed in `web/src/lessons/catalog.ts`. A line is either a sentence to say or, under it, a statement that draws something while that sentence is said:
+
+```
+The round dots are A minor.
+board = Fretboard([am, c, stay], "A minor to C")
+am = Chord("Am")
+```
+
+The statements are [OpenUI Lang](https://www.openui.com), and OpenUI's renderer draws them with the parts in `web/src/lessons/library.tsx`: `Lesson`, `Fretboard`, `Scale`, `Chord`, `Mark`, `Shared`, `Score`, `Bars`, `Listen` and `Tip`. A lesson names things and never gives a fret or a note of tab. `Scale("A", "minor pentatonic", 5)` and `Chord("Am")` are worked out by `web/src/theory/`, `Shared("Am", "C")` rings the fretted notes two chords have in common, and `Score("gravel-road", [...], "Outline")` asks for an exercise and a level by name. The exercises are alphaTex files in `web/src/lessons/exercises/`, listed in `exercises.ts`, and are drawn and played by the same alphaTab player as an open tab. Every lesson and exercise was written for Riffbook; none is taken from a song. No model writes or changes a lesson, and nothing here needs a key or an account.
+
+A lesson whose file is missing shows "Riffbook could not load this lesson" with a Try again key. A scale, chord, note, exercise, level or bar that does not exist, and a part that is not in the list above, each get a message in the place where they would have been drawn, and the rest of the lesson is still read and drawn.
+
+**The voice.** The lesson page knows the voice only as the `Narrator` in `web/src/lessons/voice.ts`: load the sentences, say one, pause, resume, mute, stop. The narrator that ships plays recordings. `web/public/voices/voices.json` lists the voices, and each voice is a folder with a `recordings.json` beside its sound files:
+
+```
+web/public/voices/voices.json             {"voices": [{"id": "...", "name": "...", "accent": "...", "recordings": "<folder>/recordings.json"}]}
+web/public/voices/<folder>/recordings.json  {"sentences": {"<the sentence, exactly as the lesson has it>": {"file": "<file>.mp3", "seconds": 3.07}}}
+```
+
+So a voice is replaced, added or taken away by changing those files, and no code changes: put the new files in a folder, and add, change or remove its entry in `voices.json`. The first voice in the list is used until a person picks another, and the choice is kept on the device. Only the chosen voice is fetched, and of it only the sentences of the lesson that is open. A sentence is found by its exact text, so a sentence that is reworded has no recording until it is recorded again. A sentence without a recording, a missing sound file, a missing list, or a browser that does not start the sound: each is shown as timed text at reading speed, and the title line of the window says why. The browser's own speech is never used, and the app contains no speech model and no text-to-phoneme code. To speak in another way, write another `Narrator` and hand it to `LessonView`.
+
+**Nothing leaves the app.** OpenUI is used only to read and draw the statements: there is no model call. In a development build OpenUI's React package adds a debugging widget that it downloads from a public CDN. `web/src/lessons/no-devtools.ts` switches the widget off, and `vite.config.ts` replaces the widget's package with an empty one, so neither `npm run dev` nor the built app asks another site for anything. The package's optional runtime telemetry is off unless an environment variable turns it on, and its code is not in the built app.
+
+**What a lesson adds to the download.** Nothing below is fetched until a lesson opens, and the service worker does not fetch it ahead of time.
+
+| File | Size | Compressed (gzip) |
+| --- | --- | --- |
+| The lesson page (`LessonView`) with OpenUI, code and styles | 225 kB | 71 kB |
+| The sheet it shares with the playing screen, alphaTab, the music font and the SoundFont | as in the table above | |
+| A lesson's text | 1 to 2 kB | |
+
+To see and hear the lessons without an API or a sign-in, run `npm run dev` and open `/lessons.html`. It opens the saved lessons in the same frame the app uses, and two checks: a lesson that names things Riffbook does not have, and one whose file is missing. At phone width it shows the lesson alone; add `#0` to `#4` to the address to pick one. It is for development and is not part of `npm run build`.
+
 ## License
 
-MIT, see `LICENSE`. alphaTab, the SoundFont and the fonts have their own licences, listed in `THIRD_PARTY_NOTICES.md`.
+MIT, see `LICENSE`. alphaTab, the SoundFont, the fonts and the packages that read and draw the lessons have their own licences, listed in `THIRD_PARTY_NOTICES.md`.

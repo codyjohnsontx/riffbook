@@ -190,11 +190,12 @@ output {
 }
 
 .key:hover:enabled:not([aria-pressed='true']) .key-cap,
-a.key:hover .key-cap {
+a.key:hover:not([aria-current='page']) .key-cap {
   color: var(--lit);
 }
 
-.key[aria-pressed='true'] .key-cap {
+.key[aria-pressed='true'] .key-cap,
+.key[aria-current='page'] .key-cap {
   background: var(--lit);
   box-shadow: var(--lit-edge);
   color: var(--lit-legend);
@@ -300,6 +301,14 @@ a.key:hover .key-cap {
 .soft-key:hover:enabled {
   border-color: var(--lamp);
   text-shadow: var(--lamp-glow);
+}
+
+/* A soft key that is switched on is lit like a key on the faceplate. */
+.soft-key[aria-pressed='true'] {
+  border-color: var(--lit);
+  background: var(--lit);
+  color: var(--lit-legend);
+  text-shadow: none;
 }
 
 /* ---- Field: a place to type, itself a small glass window. */

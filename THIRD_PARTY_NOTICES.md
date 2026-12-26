@@ -18,6 +18,17 @@ alphaTab includes these works, as its own notice lists:
 | TinySoundFont (https://github.com/schellingb/TinySoundFont) | Copyright (C) 2017, 2018 Bernhard Schelling | MIT |
 | SFZero (https://github.com/stevefolta/SFZero) | Copyright (C) 2012 Steve Folta | MIT |
 
+## OpenUI and Zod
+
+The lessons are read and drawn with these packages, used unmodified and built into the app. They read the statements of a saved lesson and draw them. No model is called.
+
+| Package | Copyright | Licence |
+| --- | --- | --- |
+| `@openuidev/react-lang` 1.4.2, with `@openuidev/lang-core` 1.4.2 and `@openuidev/observability` 0.0.4 (https://github.com/thesysdev/openui) | Copyright (c) 2011-2024 Thesys Inc. | MIT |
+| `zod` 4.6.7 (https://github.com/colinhacks/zod) | Copyright (c) 2025 Colin McDonnell | MIT |
+
+`@openuidev/lang-core` has an install script that sends installation telemetry. Riffbook installs packages without running install scripts (`web/.npmrc`). The debugging widget `@openuidev/devtools` is replaced by an empty file and is not in the app.
+
 ## Sonivox SoundFont
 
 The instrument sounds are `sonivox.sf2`, taken unmodified from the alphaTab package and served with the app.

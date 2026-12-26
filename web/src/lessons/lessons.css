@@ -1,0 +1,224 @@
+/*
+ * Where things sit on the page of an open lesson: its name and the voice
+ * selector, the window with the sentence being said and the parts the lesson
+ * has shown, and the keys under it. Colours, typefaces, letter sizes and
+ * measures all come from ../look/tokens.css.
+ */
+
+/* A voice is shown with where its accent is from, which needs more room than a track's name. */
+.lesson .selector select {
+  max-width: min(100%, var(--lesson-voice-width));
+}
+
+/* ---- The window: a title line, the sentence, then the parts in a column that scrolls. */
+.lesson-window > .glass-status {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--gap);
+}
+
+.lesson-window > .glass-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.lesson-window .lesson-count {
+  flex: none;
+  margin-left: auto;
+}
+
+.lesson-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+
+/* The sentence stays at the top of the window while the parts scroll under it. */
+.lesson-caption {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: var(--glass-pad);
+  border-bottom: 1px solid var(--glass-rule);
+  background: var(--glass);
+}
+
+.lesson-sentence {
+  max-width: var(--lesson-measure);
+  font-size: var(--type-readout);
+  line-height: var(--line-tight);
+  text-shadow: var(--lamp-glow);
+}
+
+/* In a narrow window the sentence is set smaller, so that the parts keep most of the window. */
+@container (max-width: 520px) {
+  .lesson-sentence {
+    font-size: var(--type-sentence-small);
+  }
+}
+
+.lesson-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap-small);
+}
+
+/* ---- A part of the lesson: its name, then what it shows. */
+.lesson-column {
+  display: flex;
+  flex-direction: column;
+}
+
+.lesson-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--status-pad);
+  min-width: 0;
+  padding-block: var(--note-pad);
+  border-bottom: 1px solid var(--glass-rule);
+}
+
+.lesson-card-title {
+  margin: 0;
+  padding: 0 var(--glass-pad-side);
+  font-size: var(--type-legend);
+  font-weight: 400;
+  text-shadow: var(--lamp-glow);
+}
+
+.lesson-problem,
+.lesson-tip > p {
+  max-width: var(--lesson-measure);
+  padding: 0 var(--glass-pad-side);
+}
+
+.lesson-problems > ul {
+  margin: 0;
+  padding: 0 var(--glass-pad-side) 0 calc(var(--glass-pad-side) + 1.2em);
+}
+
+@keyframes lesson-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lesson-card {
+    animation: lesson-appear var(--lesson-appear) ease-out;
+  }
+}
+
+/* ---- The fretboard of a lesson: the app's neck with taller rows, and the key to its signs. */
+.lesson-board {
+  --fret-row: var(--lesson-fret-row);
+}
+
+.lesson-board .fretboard {
+  border-top: 0;
+}
+
+.lesson-legend {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: var(--status-pad) var(--gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lesson-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-small);
+}
+
+/* A sign in the key is drawn as on the neck, at the size of a note. */
+.lesson-sign {
+  flex: none;
+}
+
+.lesson-sign.fretboard-ring {
+  width: var(--fret-dot);
+  height: var(--fret-dot);
+  margin: 0;
+}
+
+/* ---- The tab of a lesson: the sheet, what the player says, and the keys that play it. */
+.lesson-sheet {
+  border-block: 1px solid var(--glass-rule);
+}
+
+/* The sheet is as tall as its lines, up to a share of the screen, and scrolls past that. */
+.lesson-sheet .sheet {
+  flex: none;
+  min-height: 0;
+  max-height: var(--lesson-sheet-tall);
+}
+
+.lesson-score-status {
+  padding: 0 var(--glass-pad-side);
+}
+
+.lesson-keys,
+.lesson-score-keys,
+.lesson-pointers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.lesson-keys {
+  gap: var(--gap-small);
+}
+
+.lesson-score > .lesson-keys,
+.lesson-score-keys,
+.lesson-pointers {
+  padding: 0 var(--glass-pad-side);
+}
+
+.lesson-score-keys,
+.lesson-pointers {
+  gap: var(--gap-small) var(--gap-wide);
+}
+
+.lesson-pointers {
+  margin: 0;
+  list-style: none;
+}
+
+.lesson-pointers li {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-small);
+}
+
+/*
+ * Phone width: the lesson is a screen of its own, as high as the screen, so
+ * the sentence and the keys that read the lesson stay on it while the parts
+ * scroll in the window between them.
+ */
+@media (max-width: 640px) {
+  .frame:has(.lesson) {
+    height: calc(100dvh - 2 * var(--cabinet-margin));
+  }
+
+  .frame:has(.lesson) :is(.columns, .stage, .lesson) {
+    min-height: 0;
+  }
+
+  .lesson > .glass.lesson-window {
+    min-height: 0;
+  }
+
+  .lesson-transport > .key-group > .key {
+    flex: 1 1 auto;
+  }
+}

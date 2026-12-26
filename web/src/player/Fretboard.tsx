@@ -139,6 +139,14 @@ export function FretboardNeck({ track, cursor, drawing, children }: NeckProps) {
     };
   }, [cursor, tuning, flats, lastFret]);
 
+  // A shape drawn further up the neck than the window shows is brought into view.
+  useLayoutEffect(() => {
+    const view = neck.current;
+    if (view && drawing) {
+      keepInView(view, [...view.querySelectorAll<HTMLElement>('.fretboard-dot:not(.muted)')]);
+    }
+  }, [drawing]);
+
   return (
     <section className="fretboard" aria-label="Fretboard">
       {/* Not read out as it changes, which is on every note. It is there to be read when wanted. */}
@@ -261,39 +269,39 @@ export function Fretboard({ track, cursor }: FretboardProps) {
   return (
     <FretboardNeck track={track} cursor={cursor} drawing={drawn}>
       <form className="fretboard-shape" onSubmit={show}>
-            <label className="quiet" htmlFor={fieldId}>
-              Shape
-            </label>
-            <Field
-              ref={field}
-              id={fieldId}
-              value={typed}
-              onChange={setTyped}
-              placeholder="Am, or A blues at fret 5"
-              maxLength={60}
-            />
-            <SoftKey label="Show the shape">Show</SoftKey>
-            <SoftKey label="Clear the shape" disabled={!asked && !typed} onClick={clear}>
-              Clear
-            </SoftKey>
-          </form>
-          {shape && !shape.ok && (
-            <p className="fretboard-said as-typed" role="alert">
-              {shape.message}
-            </p>
-          )}
-          {drawn && (
-            <p className="fretboard-said" role="status">
-              <span className="as-typed" aria-hidden="true">
-                {drawn.title}.
-              </span>{' '}
-              <span className="quiet" aria-hidden="true">
-                {drawn.kind === 'scale' ? 'Square: the root.' : 'Square: the root. X: not played.'}
-              </span>
-              <span className="unseen">{shapeInWords(drawn, strings.length)}</span>
-            </p>
-          )}
-          {capo > 0 && <p className="fretboard-said quiet">Capo on fret {capo}. Frets are counted from it.</p>}
+        <label className="quiet" htmlFor={fieldId}>
+          Shape
+        </label>
+        <Field
+          ref={field}
+          id={fieldId}
+          value={typed}
+          onChange={setTyped}
+          placeholder="Am, or A blues at fret 5"
+          maxLength={60}
+        />
+        <SoftKey label="Show the shape">Show</SoftKey>
+        <SoftKey label="Clear the shape" disabled={!asked && !typed} onClick={clear}>
+          Clear
+        </SoftKey>
+      </form>
+      {shape && !shape.ok && (
+        <p className="fretboard-said as-typed" role="alert">
+          {shape.message}
+        </p>
+      )}
+      {drawn && (
+        <p className="fretboard-said" role="status">
+          <span className="as-typed" aria-hidden="true">
+            {drawn.title}.
+          </span>{' '}
+          <span className="quiet" aria-hidden="true">
+            {drawn.kind === 'scale' ? 'Square: the root.' : 'Square: the root. X: not played.'}
+          </span>
+          <span className="unseen">{shapeInWords(drawn, strings.length)}</span>
+        </p>
+      )}
+      {capo > 0 && <p className="fretboard-said quiet">Capo on fret {capo}. Frets are counted from it.</p>}
     </FretboardNeck>
   );
 }

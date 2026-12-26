@@ -22,8 +22,8 @@ export type LessonState = {
   muted: boolean;
   /** Why that sentence is shown as timed text and not read out: it has no recording, or the browser gives no sound. */
   silent: 'missing' | 'blocked' | null;
-  /** Bars the lesson asked for are being played. */
-  listening: boolean;
+  /** The bars the lesson asked for that are being played, counted from 1, or null. */
+  listening: { from: number; to: number } | null;
   /** Why bars the lesson asked for were not played, when they were not. */
   notice: string | null;
 };
@@ -150,7 +150,7 @@ export function createLessonRunner(
     sentenceCount: steps.length,
     muted: false,
     silent: null,
-    listening: false,
+    listening: null,
     notice: null,
   };
   let state = idle;
@@ -270,12 +270,12 @@ export function createLessonRunner(
       if (mine !== run) {
         return;
       }
-      set({ listening: true });
+      set({ listening: { from: part.from, to: part.to } });
       const problem = await stage.listen(part);
       if (mine !== run) {
         return;
       }
-      set({ listening: false, notice: problem ?? state.notice });
+      set({ listening: null, notice: problem ?? state.notice });
     }
     proceed(() => {
       if (mine !== run) {

@@ -116,6 +116,22 @@ test('a key with an address is a link to it', () => {
   expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('/tabs/7');
 });
 
+test('a key that links to the open route says so', () => {
+  render(
+    <MemoryRouter>
+      <LitButton to="/lessons" current>
+        Lessons
+      </LitButton>
+      <LitButton to="/tabs/7" current={false}>
+        Open
+      </LitButton>
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByRole('link', { name: 'Lessons' }).getAttribute('aria-current')).toBe('page');
+  expect(screen.getByRole('link', { name: 'Open' }).getAttribute('aria-current')).toBeNull();
+});
+
 test('a glass display shows its title line and what is put in it', () => {
   render(
     <GlassDisplay status="Gravel Road riff">
@@ -166,6 +182,25 @@ test('a soft key is a button, with a fuller name when given', () => {
 
   expect(key.type).toBe('button');
   expect(onClick).toHaveBeenCalledTimes(1);
+});
+
+test('a soft key that switches something says whether it is on', () => {
+  const { rerender } = render(
+    <SoftKey pressed={true} onClick={() => {}}>
+      Loop
+    </SoftKey>,
+  );
+  expect(screen.getByRole('button', { name: 'Loop', pressed: true })).toBeDefined();
+
+  rerender(
+    <SoftKey pressed={false} onClick={() => {}}>
+      Loop
+    </SoftKey>,
+  );
+  expect(screen.getByRole('button', { name: 'Loop', pressed: false })).toBeDefined();
+
+  rerender(<SoftKey onClick={() => {}}>Loop</SoftKey>);
+  expect(screen.getByRole('button', { name: 'Loop' }).getAttribute('aria-pressed')).toBeNull();
 });
 
 test('a soft key without onClick sends the form it is in', () => {
