@@ -29,6 +29,14 @@ The lessons are read and drawn with these packages, used unmodified and built in
 
 `@openuidev/lang-core` has an install script that sends installation telemetry. Riffbook installs packages without running install scripts (`web/.npmrc`). The debugging widget `@openuidev/devtools` is replaced by an empty file and is not in the app.
 
+## Lesson voice recordings
+
+The MP3 files in `web/public/voices/` are speech made ahead of time with the Kokoro-82M model, from the sentences of Riffbook's own lessons. Only the recordings are served with the app. The model, its voice files and the software that ran it are not part of the app.
+
+- Model: `onnx-community/Kokoro-82M-v1.0-ONNX` (https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX), revision `1939ad2a8e416c0acfeecc08a694d14ef25f2231`, an ONNX export of Kokoro-82M by hexgrad (https://huggingface.co/hexgrad/Kokoro-82M).
+- Voices of the model used: `af_heart`, `af_bella`, `am_michael`, `am_fenrir`, `bf_emma`.
+- Licence of the model and its voices: Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0.
+
 ## Sonivox SoundFont
 
 The instrument sounds are `sonivox.sf2`, taken unmodified from the alphaTab package and served with the app.
