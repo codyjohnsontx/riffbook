@@ -4,6 +4,8 @@
  * The input is untrusted, so every pass over it is linear, its size is capped, and none of its text is
  * copied into the alphaTex. Anything that is not understood ends up in `issues` with its position.
  *
+ * Blocks for different instruments, such as a guitar and a bass, become tracks of one tab.
+ *
  * Plain-text tabs are ambiguous. The reader reports most of what it guessed, but not every guess, and odd
  * layouts can still be misread without an issue.
  */
@@ -23,7 +25,7 @@ export type TextTabIssueKind =
   | 'symbol'
   /** String labels that disagree with the tuning used for the tab, or a tuning that had to be guessed. */
   | 'tuning'
-  /** A bar line that the other strings do not have, or a bar that had to be split. */
+  /** A bar line that the other strings do not have, a bar that had to be split, or bars that not every track has. */
   | 'bar';
 
 export interface TextTabIssue {
@@ -37,13 +39,25 @@ export interface TextTabIssue {
   message: string;
 }
 
+export interface TextTabTrack {
+  /** Taken from the strings, for example `Bass`. It is never text from the input. */
+  name: string;
+  /** MIDI program, from 0. */
+  instrument: number;
+  /** Open strings from the top line down, for example `E4`. */
+  tuning: string[];
+}
+
 export type TextTabResult =
   | {
       status: 'ok';
       alphaTex: string;
-      /** Open strings from the top line down, for example `E4`. */
+      /** One for each kind of block, in the order they first appear. */
+      tracks: TextTabTrack[];
+      /** The tuning of the first track. */
       tuning: string[];
       barCount: number;
+      /** Notes of all tracks together. */
       noteCount: number;
       issues: TextTabIssue[];
     }
@@ -62,19 +76,21 @@ const maxUnitsPerBar = 32;
 const splitBarBeats = 16;
 /** The most semitones that labels are taken to be below a standard tuning. */
 const maxLowering = 8;
+/** Every track is as long as the whole tab, so their number has to be limited. */
+const maxTracks = 8;
 
 /** Tunings from the top line down. The first one for a string count is used when there are no labels. */
 const knownTunings = [
-  'G2 D2 A1 E1', // bass
-  'A4 E4 C4 G4', // ukulele
-  'E4 B3 G3 D3', // baritone ukulele
-  'E5 A4 D4 G3', // mandolin
-  'G2 D2 A1 E1 B0', // 5-string bass
-  'D4 B3 G3 D3 G4', // 5-string banjo
-  'E4 B3 G3 D3 A2 E2',
-  'E4 B3 G3 D3 A2 E2 B1',
-  'E4 B3 G3 D3 A2 E2 B1 F#1',
-].map((tuning) => tuning.split(' '));
+  { name: 'Bass', instrument: 33, strings: 'G2 D2 A1 E1' },
+  { name: 'Ukulele', instrument: 24, strings: 'A4 E4 C4 G4' },
+  { name: 'Baritone ukulele', instrument: 24, strings: 'E4 B3 G3 D3' },
+  { name: 'Mandolin', instrument: 25, strings: 'E5 A4 D4 G3' },
+  { name: 'Bass', instrument: 33, strings: 'G2 D2 A1 E1 B0' },
+  { name: 'Banjo', instrument: 105, strings: 'D4 B3 G3 D3 G4' },
+  { name: 'Guitar', instrument: 25, strings: 'E4 B3 G3 D3 A2 E2' },
+  { name: 'Guitar', instrument: 25, strings: 'E4 B3 G3 D3 A2 E2 B1' },
+  { name: 'Guitar', instrument: 25, strings: 'E4 B3 G3 D3 A2 E2 B1 F#1' },
+].map(({ strings, ...rest }) => ({ ...rest, tuning: strings.split(' ') }));
 
 interface Label {
   /** 0 (C) to 11 (B). */
@@ -107,7 +123,54 @@ interface StringLine {
 
 type System = StringLine[];
 
+/** Blocks for one instrument, in the order of the text. */
+interface Part {
+  systems: System[];
+  /** From the first block with names, or all null. */
+  labels: (Label | null)[];
+}
+
+/** A block whose bars have been read. */
+interface Block {
+  track: number;
+  topLine: StringLine;
+  bars: Bar[];
+}
+
+/** Blocks of one track with no other track between them. */
+interface Run {
+  track: number;
+  blocks: Block[];
+  barCount: number;
+}
+
+interface PlacedBar {
+  bar: Bar;
+  topLine: StringLine;
+}
+
+/** Bars of several tracks that share their columns. */
+interface Grid {
+  width: number;
+  notes: Note[];
+  tracks: { track: number; notes: Set<Note> }[];
+  topLine: StringLine;
+  /** Where the bar starts in the top line. */
+  column: number;
+}
+
+/** A part of a grid that fits in one written bar. */
+interface Piece {
+  beats: Beat[];
+  width: number;
+}
+
+/** Finished text, or notes with their length. */
+type BarItem = string | { notes: Note[]; duration: string };
+
 interface Note {
+  /** Tells the notes of different tracks apart. */
+  part: number;
   /** 1 is the top line. */
   string: number;
   fret: number | 'x';
@@ -161,26 +224,49 @@ export function readTextTab(text: string): TextTabResult {
   }
 
   const issues: TextTabIssue[] = [];
-  const systems = chooseStringCount(findSystems(text, issues), issues);
-  const tuning = chooseTuning(systems, issues);
+  const parts = sortIntoParts(findSystems(text, issues), issues);
+  const read = parts
+    .map(({ systems }, part) => ({
+      ...chooseTuning(systems, issues),
+      blocks: systems.map((system) => ({ topLine: system[0], bars: readSystem(system, part, issues) })),
+    }))
+    // Frets that could not be read have been reported, and a track needs at least one note.
+    .filter(({ blocks }) => blocks.some(({ bars }) => bars.some(({ notes }) => notes.length > 0)));
 
-  const writer = new BarWriter(issues);
-  for (const system of systems) {
-    readSystem(system, writer, issues);
+  const tracks = nameTracks(read);
+  const writer = new BarWriter(tracks.length, issues);
+  const blocks = read.flatMap(({ blocks }, track) => blocks.map((block) => ({ ...block, track })));
+  for (const bars of lineUpBlocks(blocks, tracks, issues)) {
+    writer.addBar(bars);
   }
+  const written = writer.finish();
 
   issues.sort((a, b) => a.line - b.line || a.column - b.column);
-  if (writer.noteCount === 0) {
+  if (tracks.length === 0) {
     return { status: 'no-tab', issues };
   }
   return {
     status: 'ok',
-    alphaTex: `\\tuning (${tuning.join(' ')})\n${writer.finish()}\n`,
-    tuning,
+    alphaTex: tracks
+      .map(({ name, instrument, tuning }, i) => {
+        const head = tracks.length > 1 ? `\\track "${name}"\n\\instrument ${instrument}\n` : '';
+        return `${head}\\tuning (${tuning.join(' ')})\n${written[i]}\n`;
+      })
+      .join(''),
+    tracks,
+    tuning: tracks[0].tuning,
     barCount: writer.barCount,
     noteCount: writer.noteCount,
     issues,
   };
+}
+
+/** Numbers the tracks that would have the same name. */
+function nameTracks(tracks: TextTabTrack[]): TextTabTrack[] {
+  return tracks.map(({ name, instrument, tuning }, i) => {
+    const before = tracks.slice(0, i).filter((other) => other.name === name).length;
+    return { name: before ? `${name} ${before + 1}` : name, instrument, tuning };
+  });
 }
 
 // Finding the string lines
@@ -421,24 +507,105 @@ function splitRepeats(group: StringLine[]): StringLine[][] {
       names.every((name, i) => name !== null && (i < size || name === names[i - size]));
     if (repeats) return chunk(group, size);
   }
+  if (group.length > maxStrings) {
+    const blocks = splitGuitarAndBass(group);
+    if (blocks) return blocks;
+  }
   return group.length > maxStrings && group.length % 6 === 0 ? chunk(group, 6) : [group];
 }
 
-/** One staff has one string count, so the most common one is read and other blocks are reported. */
-function chooseStringCount(systems: System[], issues: TextTabIssue[]): System[] {
-  const counts = new Map<number, number>();
-  for (const { length } of systems) {
-    counts.set(length, (counts.get(length) ?? 0) + 1);
+/** Splits named strings into blocks of 6 for a guitar and 4 for a bass, or gives null if that leaves any over. */
+function splitGuitarAndBass(group: StringLine[]): StringLine[][] | null {
+  const blocks: StringLine[][] = [];
+  for (let start = 0; start < group.length; start += blocks[blocks.length - 1].length) {
+    const block = [6, 4]
+      .map((size) => group.slice(start, start + size))
+      .find((lines) => (lines.length === 6 || lines.length === 4) && hasUsualTuning(lines, true));
+    if (!block) return null;
+    blocks.push(block);
   }
-  let strings = 0;
-  for (const [length, count] of counts) {
-    if (count > (counts.get(strings) ?? 0)) strings = length;
+  return blocks;
+}
+
+/** Whether every string is named and the names are a known tuning, or the first one for the count lowered. */
+function hasUsualTuning(system: System, onlyFirst = false): boolean {
+  const labels = system.map(({ label }) => label);
+  const candidates = knownTunings.filter(({ tuning }) => tuning.length === labels.length);
+  return (
+    labels.every((label) => label) &&
+    (loweredShifts(labels, candidates[0].tuning) !== null ||
+      (!onlyFirst && candidates.some(({ tuning }) => hasNames(labels, tuning))))
+  );
+}
+
+/**
+ * Sorts the blocks by instrument. The string count and the names of the strings tell which one a block is for.
+ * Blocks that are more likely a damaged block of another instrument, or have no notes, are reported instead.
+ */
+function sortIntoParts(systems: System[], issues: TextTabIssue[]): Part[] {
+  const known: Part[] = [];
+  const partOf = systems.map((system) => {
+    const labels = system.map(({ label }) => label);
+    if (labels.every((label) => !label)) return undefined;
+    let part = known.find((other) => other.labels.length === labels.length && isSameInstrument(other.labels, labels));
+    if (!part && known.length < maxTracks) {
+      part = { systems: [], labels };
+      known.push(part);
+    }
+    return part ?? null;
+  });
+
+  // Strings without names go with the closest earlier block that has as many, or else with the first later one.
+  const closest = new Map<number, Part>();
+  for (const part of known) {
+    if (!closest.has(part.labels.length)) closest.set(part.labels.length, part);
   }
-  return systems.filter((system) => {
-    if (system.length === strings) return true;
-    reportLines(system, issues, `Not read: this block has ${system.length} strings and the tab has ${strings}.`);
+  const parts = new Set<Part>();
+  systems.forEach((system, i) => {
+    let part = partOf[i];
+    if (part === undefined) {
+      part = closest.get(system.length) ?? { systems: [], labels: system.map(() => null) };
+    }
+    if (!part || (!parts.has(part) && parts.size === maxTracks)) {
+      reportLines(system, issues, `Not read: the tab has blocks for more than ${maxTracks} instruments.`);
+      return;
+    }
+    closest.set(system.length, part);
+    parts.add(part);
+    part.systems.push(system);
+  });
+
+  const all = [...parts];
+  const withNotes = all.filter((part) => part.systems.some((system) => system.some(({ hasNotes }) => hasNotes)));
+  if (withNotes.length === 0) return all.slice(0, 1);
+  return all.filter((part) => {
+    const [first] = part.systems;
+    const main = withNotes.find(
+      ({ systems: others }) => others.length > 1 && Math.abs(others[0].length - first.length) === 1,
+    );
+    if (main && part.systems.length === 1 && !hasUsualTuning(first)) {
+      reportLines(
+        first,
+        issues,
+        `Not read: this block has ${first.length} strings and the tab has ${main.systems[0].length}.`,
+      );
+      return false;
+    }
+    if (withNotes.includes(part)) return true;
+    for (const system of part.systems) {
+      reportLines(system, issues, `Not read: the blocks with these ${first.length} strings have no notes.`);
+    }
     return false;
   });
+}
+
+/** One or two retuned strings do not make another instrument, but names that differ on half of the strings do. */
+function isSameInstrument(a: (Label | null)[], b: (Label | null)[]): boolean {
+  const different = a.filter((label, i) => {
+    const other = b[i];
+    return label && other && !sameString(label, other);
+  });
+  return different.length * 2 < a.length;
 }
 
 function reportLines(lines: StringLine[], issues: TextTabIssue[], message: string) {
@@ -475,13 +642,11 @@ function pitchOf(name: string): number {
   return naturalPitch(name[0]) + sharp + 12 * Number(name.at(-1));
 }
 
-function chooseTuning(systems: System[], issues: TextTabIssue[]): string[] {
-  if (systems.length === 0) return [];
-
+function chooseTuning(systems: System[], issues: TextTabIssue[]): TextTabTrack {
   const strings = systems[0].length;
   const labelled = systems.find((system) => system.some(({ label }) => label));
-  const candidates = knownTunings.filter(({ length }) => length === strings);
-  const labels = labelled?.map(({ label }) => label) ?? candidates[0].map(() => null);
+  const candidates = knownTunings.filter(({ tuning }) => tuning.length === strings);
+  const labels = labelled?.map(({ label }) => label) ?? systems[0].map(() => null);
 
   const reportTuning = ([{ line, source, number }]: System, message: string) =>
     issues.push({
@@ -515,13 +680,15 @@ function chooseTuning(systems: System[], issues: TextTabIssue[]): string[] {
     });
   }
 
-  const exact = candidates.find((tuning) => tuning.every((name, i) => labels[i]?.pitchClass === pitchOf(name) % 12));
-  const lowered = exact ? null : loweredShifts(labels, candidates[0]);
-  const base =
+  const exact = candidates.find(({ tuning }) => hasNames(labels, tuning));
+  const lowered = exact ? null : loweredShifts(labels, candidates[0].tuning);
+  const { name, instrument, tuning: base } =
     exact ??
     (lowered
       ? candidates[0]
-      : candidates.reduce((best, tuning) => (distance(labels, tuning) < distance(labels, best) ? tuning : best)));
+      : candidates.reduce((best, other) =>
+          distance(labels, other.tuning) < distance(labels, best.tuning) ? other : best,
+        ));
   const shifts = lowered ?? nearestShifts(labels, base);
   const tuning = labels.map((label, i) => {
     if (!label) return base[i];
@@ -554,7 +721,11 @@ function chooseTuning(systems: System[], issues: TextTabIssue[]): string[] {
       }
     }
   }
-  return tuning;
+  return { name, instrument, tuning };
+}
+
+function hasNames(labels: (Label | null)[], tuning: string[]): boolean {
+  return tuning.every((name, i) => labels[i]?.pitchClass === pitchOf(name) % 12);
 }
 
 /** Semitones from each usual string to the closest pitch with the name in the label. */
@@ -581,10 +752,10 @@ function sameString(a: Label, b: Label): boolean {
 
 // Reading one system
 
-function readSystem(uncut: System, writer: BarWriter, issues: TextTabIssue[]) {
+function readSystem(uncut: System, part: number, issues: TextTabIssue[]): Bar[] {
   const system = cutTails(uncut);
   const { bars, sharedBarLines } = findBars(system);
-  system.forEach((line, i) => readString(line, i + 1, bars, sharedBarLines, issues));
+  system.forEach((line, i) => readString(line, part, i + 1, bars, sharedBarLines, issues));
 
   for (const line of system) {
     for (const { 0: text, index } of line.body.matchAll(/(?<![^|\s])(?:x ?\d+|\d+ ?x)(?![^|\s])/gi)) {
@@ -607,10 +778,7 @@ function readSystem(uncut: System, writer: BarWriter, issues: TextTabIssue[]) {
       });
     }
   }
-  for (const bar of bars) {
-    writer.addBar(bar, system[0]);
-  }
-  writer.endSystem();
+  return bars;
 }
 
 /** Moves what does not look like music after the part that all strings have, such as "x2 |", to the tail. */
@@ -712,6 +880,7 @@ function numberStarts(body: string): number[] {
 
 function readString(
   line: StringLine,
+  part: number,
   string: number,
   bars: Bar[],
   sharedBarLines: Set<number> | null,
@@ -729,6 +898,7 @@ function readString(
 
   const addNote = (bar: number, index: number, width: number, fret: number | 'x') => {
     const note: Note = {
+      part,
       string,
       fret,
       column: Math.max(0, index - bars[bar].segments[string - 1].origin),
@@ -874,82 +1044,187 @@ function readString(
   }
 }
 
+// Lining up tracks
+
+/**
+ * Gives the bars that are played together, with one place for each track.
+ *
+ * Blocks of one track in a row are a run. The run of another track after it stands for the same bars if it has as
+ * many, whether the tracks take turns or are written out one after the other.
+ */
+function lineUpBlocks(blocks: Block[], tracks: TextTabTrack[], issues: TextTabIssue[]): (PlacedBar | undefined)[][] {
+  const sections: Run[][] = [];
+  for (const block of [...blocks].sort((a, b) => a.topLine.line - b.topLine.line)) {
+    let section = sections.at(-1);
+    let run = section?.at(-1);
+    if (!section || !run || run.track !== block.track) {
+      if (!section || section.some(({ track }) => track === block.track)) sections.push((section = []));
+      section.push((run = { track: block.track, blocks: [], barCount: 0 }));
+    }
+    run.blocks.push(block);
+    run.barCount += block.bars.length;
+  }
+
+  const report = ({ line, source }: StringLine, message: string) =>
+    issues.push({
+      kind: 'bar',
+      line: line + 1,
+      column: source.length - source.trimStart().length + 1,
+      text: shorten(source.trim()),
+      message,
+    });
+  const resting = new Set<number>();
+  const reportRest = (track: number, topLine: StringLine) => {
+    if (resting.has(track)) return;
+    resting.add(track);
+    const { name } = tracks[track];
+    report(
+      topLine,
+      `The ${name} track rests here, and wherever else it has no block. Its blocks were taken to go with the block above them.`,
+    );
+  };
+
+  const rows: (PlacedBar | undefined)[][] = [];
+  for (const section of sections) {
+    const [first, ...others] = section;
+    const start = rows.length;
+    const place = ({ track, blocks: placed }: Run, offset: number) => {
+      let row = start + offset;
+      for (const { bars, topLine } of placed) {
+        for (const bar of bars) {
+          rows[row] ??= tracks.map(() => undefined);
+          rows[row++][track] = { bar, topLine };
+        }
+      }
+    };
+
+    place(first, 0);
+    for (const run of others) {
+      const isBelowLast =
+        sections.length > 1 && run.blocks.length === 1 && first.blocks.at(-1)?.bars.length === run.barCount;
+      if (run.barCount === first.barCount) {
+        place(run, 0);
+      } else if (isBelowLast) {
+        place(run, first.barCount - run.barCount);
+        reportRest(run.track, first.blocks[0].topLine);
+      } else {
+        place(run, 0);
+        report(
+          run.blocks[0].topLine,
+          `It is unclear which bars of the ${tracks[first.track].name} track these go with, because there are ${run.barCount} here and ${first.barCount} there. Both start at the same bar.`,
+        );
+      }
+    }
+    tracks.forEach((_, track) => {
+      if (section.every((run) => run.track !== track)) reportRest(track, first.blocks[0].topLine);
+    });
+  }
+  return rows;
+}
+
 // Writing alphaTex
 
 class BarWriter {
   noteCount = 0;
   barCount = 0;
-  private readonly bars: string[] = [];
+  /**
+   * What each bar holds, for each track: finished text, or notes with their length. Whether a slide or hammer-on
+   * reaches its target is only known at the end.
+   */
+  private readonly tracks: BarItem[][][];
   private readonly issues: TextTabIssue[];
-  /** Bars of the current system. Whether a slide or hammer-on reaches its target is only known at the end. */
-  private pending: { beats: Beat[]; head: string; durations: string[] }[] = [];
   private timeSignature = '';
 
-  constructor(issues: TextTabIssue[]) {
+  constructor(trackCount: number, issues: TextTabIssue[]) {
+    this.tracks = Array.from({ length: trackCount }, () => []);
     this.issues = issues;
   }
 
-  addBar({ notes, segments }: Bar, topLine: StringLine) {
-    const width = segments.reduce((widest, { end, origin }) => Math.max(widest, end - origin), 0);
-    const beats = toBeats(notes);
-    if (beats.length <= maxUnitsPerBar) {
-      this.addBeats(beats, width);
-      return;
+  /** Adds what the tracks play together. It is more than one bar if there are too many notes for one. */
+  addBar(row: (PlacedBar | undefined)[]) {
+    // Bars that are equally wide have the same columns, so one grid of beats gives the lengths for all of them.
+    const grids = new Map<number, Grid>();
+    row.forEach((placed, track) => {
+      if (!placed) return;
+      const { bar, topLine } = placed;
+      const width = bar.segments.reduce((widest, { end, origin }) => Math.max(widest, end - origin), 0);
+      const grid = grids.get(width) ?? { width, notes: [], tracks: [], topLine, column: bar.segments[0].origin };
+      grids.set(width, grid);
+      for (const note of bar.notes) grid.notes.push(note);
+      grid.tracks.push({ track, notes: new Set(bar.notes) });
+    });
+
+    const split = [...grids.values()].map((grid) => ({ grid, pieces: this.splitGrid(grid) }));
+    const count = split.reduce((most, { pieces }) => Math.max(most, pieces.length), 0);
+    for (let i = 0; i < count; i++) {
+      this.addPieces(split.flatMap(({ grid, pieces }) => (pieces[i] ? [{ grid, ...pieces[i] }] : [])));
     }
+  }
+
+  private splitGrid({ notes, width, topLine, column }: Grid): Piece[] {
+    const beats = toBeats(notes);
+    if (beats.length <= maxUnitsPerBar) return [{ beats, width }];
     this.issues.push({
       kind: 'bar',
       line: topLine.line + 1,
-      column: topLine.columnOf(segments[0].origin) + 1,
+      column: topLine.columnOf(column) + 1,
       text: '',
       message: `This bar has ${beats.length} notes in a row, so it was split into bars of ${splitBarBeats}.`,
     });
     const parts = chunk(beats, splitBarBeats);
-    parts.forEach((part, i) => {
+    return parts.map((part, i) => {
       const shift = i === 0 ? 0 : part[0].column;
       const end = parts[i + 1]?.[0].column ?? width;
-      this.addBeats(
-        part.map((beat) => ({ ...beat, column: beat.column - shift })),
-        end - shift,
-      );
+      return { beats: part.map((beat) => ({ ...beat, column: beat.column - shift })), width: end - shift };
     });
   }
 
-  private addBeats(beats: Beat[], width: number) {
-    const { rests, lengths } = beatLengths(beats, width);
-    const units = rests + lengths.reduce((sum, length) => sum + length, 0);
-    let head: string;
-    let durations: string[] = [];
-    if (beats.length === 0) {
-      // A lone whole rest fills its bar whatever the time signature is.
-      head = 'r.1';
-    } else {
-      const unit = [1, 2, 4, 8, 16].find((note) => units < note * 1.5) ?? 32;
-      head = [...restLengths(rests).map((length) => `r.${toDuration(length, unit)}`)].join(' ');
-      durations = lengths.map((length) => toDuration(length, unit));
-      const timeSignature = toTimeSignature(units, unit);
+  private addPieces(pieces: (Piece & { grid: Grid })[]) {
+    const timed = pieces
+      .filter(({ beats }) => beats.length > 0)
+      .map(({ grid, beats, width }) => {
+        const { rests, lengths } = beatLengths(beats, width);
+        const units = rests + lengths.reduce((sum, length) => sum + length, 0);
+        const unit = [1, 2, 4, 8, 16].find((note) => units < note * 1.5) ?? 32;
+        return { grid, beats, rests, lengths, units, unit };
+      });
+    // A lone whole rest fills its bar whatever the time signature is.
+    const bars: BarItem[][] = this.tracks.map(() => ['r.1']);
+
+    if (timed.length > 0) {
+      const longest = timed.reduce((a, b) => (b.units / b.unit > a.units / a.unit ? b : a));
+      for (const { grid, beats, rests, lengths, units, unit } of timed) {
+        const missing = (longest.units / longest.unit - units / unit) * 32;
+        for (const { track, notes } of grid.tracks) {
+          const own = beats.map((beat) => beat.notes.filter((note) => notes.has(note)));
+          if (own.every(({ length }) => length === 0)) continue;
+          bars[track] = [...writeBeats(own, rests, lengths, unit), ...writeRests(missing, 32)];
+        }
+      }
+      const timeSignature = toTimeSignature(longest.units, longest.unit);
       if (timeSignature !== this.timeSignature) {
         this.timeSignature = timeSignature;
-        head = `\\ts ${timeSignature} ${head}`.trimEnd();
+        bars[0].unshift(`\\ts ${timeSignature}`);
       }
     }
-    for (const { notes } of beats) {
+
+    for (const { notes } of pieces.flatMap(({ beats }) => beats)) {
       for (const note of notes) note.outputBar = this.barCount;
       this.noteCount += notes.length;
     }
     this.barCount++;
-    this.pending.push({ beats, head, durations });
+    bars.forEach((bar, track) => this.tracks[track].push(bar));
   }
 
-  /** Ends a system: drops marks that lead nowhere, then writes its bars. */
-  endSystem() {
-    for (const { beats, head, durations } of this.pending) {
-      const written = beats.map(({ notes }, i) => {
-        const texts = notes.map((note) => this.writeNote(note));
-        return `${texts.length === 1 ? texts[0] : `(${texts.join(' ')})`}.${durations[i]}`;
-      });
-      this.bars.push([head, ...written].filter(Boolean).join(' '));
-    }
-    this.pending = [];
+  /** Drops marks that lead nowhere and gives the bars of each track. */
+  finish(): string[] {
+    return this.tracks.map((bars) => bars.map((bar) => bar.map((item) => this.writeItem(item)).join(' ')).join(' |\n'));
+  }
+
+  private writeItem(item: BarItem): string {
+    if (typeof item === 'string') return item;
+    const texts = item.notes.map((note) => this.writeNote(note));
+    return `${texts.length === 1 ? texts[0] : `(${texts.join(' ')})`}.${item.duration}`;
   }
 
   private writeNote(note: Note): string {
@@ -977,10 +1252,36 @@ class BarWriter {
     });
     return false;
   }
+}
 
-  finish(): string {
-    return this.bars.join(' |\n');
-  }
+/** Writes one track of a grid. A note lasts until the track's next one, also past beats that only others have. */
+function writeBeats(beats: Note[][], rests: number, lengths: number[], unit: number): BarItem[] {
+  const items: BarItem[] = [];
+  let waiting: Note[] = [];
+  let units = rests;
+  const write = () => {
+    if (waiting.length === 0) {
+      items.push(...writeRests(units, unit));
+      return;
+    }
+    // What one plain or dotted note cannot fill is left to rests.
+    const length = writableLengths.findLast((writable) => writable <= units) ?? 1;
+    items.push({ notes: waiting, duration: toDuration(length, unit) }, ...writeRests(units - length, unit));
+  };
+  beats.forEach((notes, i) => {
+    if (notes.length > 0) {
+      write();
+      waiting = notes;
+      units = 0;
+    }
+    units += lengths[i];
+  });
+  write();
+  return items;
+}
+
+function writeRests(units: number, unit: number): string[] {
+  return restLengths(units).map((length) => `r.${toDuration(length, unit)}`);
 }
 
 /** Groups the notes of a bar that start together. */
@@ -995,7 +1296,7 @@ function toBeats(notes: Note[]): Beat[] {
         (note.column === beat.column + 1 &&
           note.width === 1 &&
           beat.notes.some(({ column, width }) => column === beat.column && width === 2))) &&
-      beat.notes.every(({ string }) => string !== note.string);
+      beat.notes.every(({ part, string }) => part !== note.part || string !== note.string);
     if (together) {
       beat.notes.push(note);
       beat.width = Math.max(beat.width, note.width);
@@ -1049,10 +1350,13 @@ function smallest(values: number[]): number {
   return values.reduce((least, value) => Math.min(least, value));
 }
 
+/** Lengths that are one plain or dotted note. */
+const writableLengths = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48];
+
 /** The nearest length that is one plain or dotted note. */
 function toWritableLength(units: number): number {
   let best = 1;
-  for (const length of [2, 3, 4, 6, 8, 12, 16, 24, 32, 48]) {
+  for (const length of writableLengths) {
     if (Math.abs(length - units) < Math.abs(best - units)) best = length;
   }
   return best;
