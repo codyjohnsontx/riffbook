@@ -58,7 +58,7 @@
   margin-bottom: var(--gap);
 }
 
-/* Stacked by default, which is what a phone gets: library above the tab. */
+/* One column by default, which is what a phone gets. */
 .columns {
   display: flex;
   flex: 1;
@@ -81,9 +81,21 @@
   flex: 1;
 }
 
-.sidebar-body,
 .tab-view > .glass {
   min-height: var(--window-min);
+}
+
+/*
+ * A phone shows one screen at a time: the library, or the open tab with a key
+ * back to the library. The library stays loaded behind the tab, so a search
+ * is still there on the way back. A phone held sideways is wide but too low
+ * for the two columns, so it gets the same.
+ */
+@media (max-width: 640px), (max-height: 499px) {
+  .columns.tab-open > .sidebar,
+  .columns:not(.tab-open) > .stage {
+    display: none;
+  }
 }
 
 .account {
@@ -110,11 +122,11 @@
 }
 
 /*
- * Wider than a phone: the frame fills the screen and the two columns share
- * three rows (name, window, controls), so the library window and the tab
- * window end on the same line.
+ * Wider than a phone, and high enough: the frame fills the screen and the two
+ * columns share three rows (name, window, controls), so the library window
+ * and the tab window end on the same line.
  */
-@media (min-width: 641px) {
+@media (min-width: 641px) and (min-height: 500px) {
   .frame {
     height: calc(100dvh - 2 * var(--cabinet-margin));
   }
@@ -134,9 +146,12 @@
     min-height: 0;
   }
 
-  .sidebar-body,
   .tab-view > .glass {
     min-height: 0;
+  }
+
+  .to-library {
+    display: none;
   }
 
   .tab-view {
@@ -144,7 +159,7 @@
     min-height: 0;
   }
 
-  .tab-view:only-child {
+  .tab-view:last-child {
     grid-row: 1 / -1;
   }
 

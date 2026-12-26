@@ -14,11 +14,14 @@ const NOT_READY = new Set([502, 503, 504]);
 /** The API answered with an error status. */
 export class ApiError extends Error {
   readonly status: number;
+  /** The API's own reason, written for the person, when it gave one. */
+  readonly detail?: string;
 
-  constructor(status: number) {
+  constructor(status: number, detail?: string) {
     super(`The API answered with status ${status}`);
     this.name = 'ApiError';
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -35,6 +38,11 @@ export type ApiOptions = {
   /** Sent as JSON, or as multipart when it is a FormData. */
   body?: unknown;
   signal?: AbortSignal;
+  /**
+   * A limit other than GIVE_UP_AFTER_MS, for a request that takes long by nature, such as
+   * sending a file. Being slow then does not mark the server as waking.
+   */
+  giveUpAfterMs?: number;
 };
 
 type Listener = () => void;
@@ -101,14 +109,24 @@ function wait(ms: number, signal: AbortSignal) {
   });
 }
 
+/** The `detail` of a problem details answer, which is how the API explains a refusal. */
+function reasonIn(answer: unknown) {
+  const detail = typeof answer === 'object' && answer !== null ? (answer as { detail?: unknown }).detail : undefined;
+  return typeof detail === 'string' && detail !== '' ? detail : undefined;
+}
+
 async function readAnswer(response: Response, caller?: AbortSignal): Promise<unknown> {
   if (response.status === 401) {
     unauthorizedListeners.forEach((listener) => listener());
   }
-  if (!response.ok) {
-    throw new ApiError(response.status);
-  }
   const type = response.headers.get('Content-Type') ?? '';
+  if (!response.ok) {
+    const answer: unknown = type.includes('json') ? await response.json().catch(() => undefined) : undefined;
+    if (caller?.aborted) {
+      throw caller.reason;
+    }
+    throw new ApiError(response.status, reasonIn(answer));
+  }
   if (!type.includes('json')) {
     return undefined;
   }
@@ -126,7 +144,7 @@ async function readAnswer(response: Response, caller?: AbortSignal): Promise<unk
  * Calls the API and returns the parsed JSON answer, or undefined when the
  * answer has no JSON body. The answer is untyped; callers check its shape.
  *
- * A GET is retried while the server is not ready, for up to GIVE_UP_AFTER_MS.
+ * A GET is retried while the server is not ready, until the give-up limit.
  * Other methods are sent once, because repeating them could apply a change twice.
  */
 export async function api(path: string, options: ApiOptions = {}): Promise<unknown> {
@@ -151,8 +169,8 @@ export async function api(path: string, options: ApiOptions = {}): Promise<unkno
     abort();
   }
   caller?.addEventListener('abort', abort);
-  const giveUpTimer = setTimeout(abort, GIVE_UP_AFTER_MS);
-  const slow = trackSlowRequest();
+  const giveUpTimer = setTimeout(abort, options.giveUpAfterMs ?? GIVE_UP_AFTER_MS);
+  const slow = options.giveUpAfterMs === undefined ? trackSlowRequest() : undefined;
 
   try {
     for (;;) {
@@ -172,7 +190,7 @@ export async function api(path: string, options: ApiOptions = {}): Promise<unkno
       if (controller.signal.aborted || method !== 'GET') {
         throw new ServerUnreachableError();
       }
-      slow.mark();
+      slow?.mark();
       await wait(RETRY_EVERY_MS, controller.signal);
       if (caller?.aborted) {
         throw caller.reason;
@@ -184,6 +202,6 @@ export async function api(path: string, options: ApiOptions = {}): Promise<unkno
   } finally {
     clearTimeout(giveUpTimer);
     caller?.removeEventListener('abort', abort);
-    slow.done();
+    slow?.done();
   }
 }

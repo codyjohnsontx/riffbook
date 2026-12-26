@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 type LitButtonProps = { children: ReactNode } & (
   | { href: string }
   | { to: string }
-  | { onClick: () => void; pressed?: boolean }
+  | { onClick: () => void; pressed?: boolean; disabled?: boolean }
 );
 
 /**
@@ -29,7 +29,7 @@ export function LitButton(props: LitButtonProps) {
     );
   }
   return (
-    <button type="button" className="key" aria-pressed={props.pressed} onClick={props.onClick}>
+    <button type="button" className="key" aria-pressed={props.pressed} disabled={props.disabled} onClick={props.onClick}>
       {cap}
     </button>
   );

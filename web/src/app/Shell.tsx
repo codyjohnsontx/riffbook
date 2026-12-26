@@ -1,14 +1,20 @@
 import { useState } from 'react';
-import { Link, Outlet } from 'react-router';
+import { Link, Outlet, useMatch } from 'react-router';
 import { Faceplate } from '../look/Faceplate.tsx';
+import { Library } from '../library/Library.tsx';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
 import { LitButton } from '../look/LitButton.tsx';
 import { ServerNotice } from './ServerNotice.tsx';
 import { useSession } from './session.tsx';
 
-/** The layout A frame: the library sidebar on the left and the open tab on the right. */
+/**
+ * The layout A frame: the library sidebar on the left and the open tab on the
+ * right. On a phone they are two screens: the library, and the open tab with a
+ * key that goes back to the library.
+ */
 export function Shell() {
   const { state, signOut } = useSession();
+  const openTabId = useMatch('/tabs/:tabId')?.params.tabId;
   const [signOutFailed, setSignOutFailed] = useState(false);
 
   async function handleSignOut() {
@@ -23,14 +29,12 @@ export function Shell() {
   return (
     <Faceplate className="frame">
       <ServerNotice />
-      <div className="columns">
+      <div className={openTabId === undefined ? 'columns' : 'columns tab-open'}>
         <aside className="sidebar" aria-label="Library">
           <h1 className="brand">
             <Link to="/">Riffbook</Link>
           </h1>
-          <GlassDisplay className="sidebar-body">
-            <p className="quiet">Your tabs will be listed here.</p>
-          </GlassDisplay>
+          <Library openTabId={openTabId} />
           <div className="account">
             {state.status === 'signedIn' && <span className="account-email as-typed">{state.email}</span>}
             <LitButton onClick={handleSignOut}>Sign out</LitButton>
@@ -38,6 +42,9 @@ export function Shell() {
           </div>
         </aside>
         <div className="stage">
+          <nav className="to-library" aria-label="Back">
+            <LitButton to="/">Library</LitButton>
+          </nav>
           <Outlet />
         </div>
       </div>

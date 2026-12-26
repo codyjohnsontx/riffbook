@@ -1,0 +1,264 @@
+/*
+ * Where the library's parts sit: the controls on the faceplate and the list
+ * in its window. Colours and lettering come from ../look/tokens.css.
+ */
+.library {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 0;
+}
+
+/* Search and Import side by side, then the four instrument keys two by two. */
+.library-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--gap-small);
+  align-items: center;
+}
+
+.library-controls .field {
+  width: calc(100% - 2 * var(--field-rim));
+}
+
+.instrument-filter {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-column: 1 / -1;
+  gap: var(--gap-small);
+}
+
+.library-list {
+  flex: 1;
+  min-height: var(--window-min);
+}
+
+/* The rows run to the edges of the window, so the lit row is a full bar. */
+.library-list > .glass-body {
+  padding: 0;
+}
+
+.library-list > .glass-body > p,
+.library-note {
+  padding: var(--glass-pad);
+}
+
+.library-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gap-small);
+}
+
+/* ---- The list. */
+.tab-list,
+.import-outcomes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Room under the last row for the focus ring of its key. */
+.tab-list {
+  padding-bottom: var(--row-key-reach);
+}
+
+.tab-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--row-gap) var(--gap-small);
+  align-items: center;
+  padding: var(--row-pad) var(--glass-pad-side);
+  border-bottom: 1px solid var(--glass-rule);
+}
+
+/* The words of a row are in the narrower face, so that more rows fit in the window. */
+.tab-name,
+.tab-facts {
+  min-width: 0;
+  font-family: var(--font-list);
+  line-height: var(--line-list);
+}
+
+/* Title and artist on one line, the width of the row. A long title is cut first; the artist keeps up to 45% of the line. */
+.tab-name {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: var(--gap-small);
+  align-items: baseline;
+}
+
+.tab-link,
+.tab-artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The whole row opens the tab, not only the words. */
+.tab-link {
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  text-shadow: var(--lamp-glow);
+}
+
+.tab-artist {
+  flex: none;
+  max-width: 45%;
+}
+
+.tab-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.tab-link:hover {
+  text-decoration: underline;
+}
+
+.tab-facts {
+  overflow-wrap: anywhere;
+}
+
+.tab-facts > span {
+  display: block;
+}
+
+.glass .tab-draft {
+  color: var(--lamp);
+}
+
+/*
+ * Beside the two lines of facts, and above the row-wide link, so it can be
+ * pressed. It is higher than those lines, and keeps its height by reaching
+ * into the space above and under them.
+ */
+.tab-row > .soft-key {
+  position: relative;
+  margin-block: calc(-1 * var(--row-gap)) calc(-1 * var(--row-key-reach));
+}
+
+/* The open tab's row is lit like a key that is on. */
+.tab-row.is-open {
+  background: var(--lit);
+  color: var(--lit-legend);
+}
+
+.tab-row.is-open .tab-link {
+  text-shadow: none;
+}
+
+.tab-row.is-open .quiet,
+.tab-row.is-open .tab-draft,
+.tab-row.is-open .soft-key {
+  border-color: currentColor;
+  color: inherit;
+  text-shadow: none;
+}
+
+.tab-row.is-open :focus-visible {
+  outline-color: var(--lit-legend);
+}
+
+/* ---- A row being renamed, or asking before it deletes. */
+.tab-form {
+  display: flex;
+  flex-direction: column;
+  grid-column: 1 / -1;
+  gap: var(--gap-small);
+}
+
+.tab-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-small);
+}
+
+/*
+ * ---- What Import is doing, and how each file went. The report takes at most
+ * this much of the screen, so the list under it stays within reach.
+ */
+.import-report {
+  --report-line: calc(var(--line-legend) * var(--type-legend));
+  flex: none;
+  max-height: 45dvh;
+}
+
+/* A long report scrolls above the Close key, which stays in view. */
+.import-report > .glass-body {
+  padding-block: var(--gap);
+  overflow: hidden;
+}
+
+.import-report > .glass-body,
+.import-outcomes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-small);
+}
+
+.import-progress {
+  overflow-wrap: anywhere;
+}
+
+.import-outcomes {
+  min-height: 0;
+  overflow: auto;
+}
+
+.import-report .soft-key {
+  align-self: flex-start;
+}
+
+.import-outcomes li {
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+/* The two-column layout of ../app/App.css: the list scrolls inside its window. */
+@media (min-width: 641px) and (min-height: 500px) {
+  .library-list {
+    min-height: 0;
+  }
+
+  /*
+   * An open import report shares the column with the list. The list keeps
+   * room for two rows, and a finished report gives way first, down to its
+   * Close key under one result of two lines, which is the least it can hold.
+   */
+  .import-report {
+    max-height: 45%;
+  }
+
+  .import-report:has(.soft-key) {
+    flex-shrink: 1;
+    min-height: calc(2 * var(--gap) + 2 * var(--report-line) + var(--gap-small) + var(--soft-key-height));
+  }
+
+  /* With more results than one it also keeps a line and a half of the next: the cut line shows there is more to scroll to. */
+  .import-report:has(.soft-key):has(li + li) {
+    min-height: calc(2 * var(--gap) + 3.5 * var(--report-line) + 2 * var(--gap-small) + var(--soft-key-height));
+  }
+
+  /* Two rows of a title and two lines of facts, under the line that counts the tabs. */
+  .library:has(> .import-report) > .library-list {
+    min-height: calc(
+      var(--status-height) + 2 * (2 * var(--row-pad) + var(--row-gap) + 3 * var(--line-list) * var(--type-legend) + 1px)
+    );
+  }
+
+  /*
+   * On a screen too low for both, the library scrolls. It reaches a little
+   * past its edges while it does, so the focus rings and the shadows of its
+   * keys are not cut off.
+   */
+  .library:has(> .import-report) {
+    margin: calc(var(--gap) / -2);
+    padding: calc(var(--gap) / 2);
+    overflow-y: auto;
+  }
+}
