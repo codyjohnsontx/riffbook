@@ -16,9 +16,9 @@ export type LessonPage = {
   showTrack(track: TrackInfo | null): void;
   /** Gives the lesson the tab it can play bars of, or null when the tab is gone. */
   setDesk(desk: Desk | null): void;
-  /** The lesson is being read, so the keys of its tab wait. */
+  /** The lesson is being read, so the keys of its tab, except the speed, wait. */
   busy: boolean;
-  /** The bars the lesson is playing now, counted from 1, or null. */
+  /** The bars the lesson has in hand, as LessonState in runner.ts has them. The keys of its tab, except the speed, wait for these too. */
   listening: { from: number; to: number } | null;
 };
 

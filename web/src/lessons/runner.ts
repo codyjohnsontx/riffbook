@@ -22,7 +22,7 @@ export type LessonState = {
   muted: boolean;
   /** Why that sentence is shown as timed text and not read out: it has no recording, or the browser gives no sound. */
   silent: 'missing' | 'blocked' | null;
-  /** The bars the lesson asked for that are being played, counted from 1, or null. */
+  /** The bars the lesson asked for and has not finished with, counted from 1, or null. They stay set while their sounds load and while the lesson is paused in them. */
   listening: { from: number; to: number } | null;
   /** Why bars the lesson asked for were not played, when they were not. */
   notice: string | null;
