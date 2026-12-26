@@ -170,10 +170,11 @@
   --fret-inlay: 7px;
   --fret-strike-size: 1.35;
   --fret-strike: 0.18s;
-  /* The least height of the sheet while the fretboard shares the window, and how much taller a phone's window is then. */
+  /* The least height of the sheet while it is shown. */
   --sheet-least: 120px;
   /* The width of the column beside the neck that holds the shape's field in a wide window. */
   --fretboard-side: 290px;
+  /* How much taller a phone's window is while the fretboard is shown. */
   --fretboard-room: 240px;
   --loop-line: 2px;
   /* The greatest height of the practice tools beside the library, so the tab keeps some of the screen. */
