@@ -73,7 +73,7 @@ alphaTab draws a "alphaTab.net" credit above the first line of a score of more t
 
 | File | Size | Compressed (gzip) |
 | --- | --- | --- |
-| The playing screen (`TabView`), code and styles | 21 kB | 8 kB |
+| The playing screen (`TabView`), code and styles | 22 kB | 9 kB |
 | alphaTab, with the exporters | 1,307 kB | 321 kB |
 | Bravura music font (`.woff2`) | 313 kB | already compressed |
 | Sonivox SoundFont (`.sf2`) | 1,352 kB | 711 kB if the host compresses it |
@@ -93,11 +93,12 @@ The Export key in the open tab's header opens a list of formats. Choosing one ma
 | MIDI | `.mid` | Sound only, one MIDI track for each track of the tab. Strings, frets and tab marks are lost, and repeats are written out. In a tab with more than 15 tracks besides drums, some tracks share a MIDI channel, and with it volume, pan and bends. Tracks with the same instrument share first. |
 
 - The menu says what a format loses, so the MIDI entry carries that note.
+- A part that sounds higher or lower than it is written (alphaTex's `\transpose`) sounds the same in every format. A Guitar Pro file has no place for that setting, so it holds such a part as it sounds: the strings are tuned up or down by that much and every fret stays where it is.
 - The file is named after the tab's title. What a file name cannot hold is taken out or replaced: slashes, colons, line breaks, a name Windows keeps for a device, and anything past 180 bytes. A title with nothing left becomes `tab`.
 - The key opens and closes the list. Tab moves through the formats, Escape closes the list, and so does a press or a move of the keyboard to anywhere else. At phone width the list takes a line of its own under the tab's name.
 - The formats are the `EXPORT_FORMATS` list in `web/src/player/exporters.ts`. MusicXML is not in it yet: its exporter is a separate change, and adding it is one more entry in that list.
 
-`npm test` exports each test file, reads the result again and compares: notes, strings, frets and note lengths for Guitar Pro 7 and alphaTex, read back by alphaTab, and pitches and times for MIDI, read back by a small MIDI reader in the test. Other tests check the channel and instrument each MIDI track plays on.
+`npm test` exports each test file, reads the result again and compares: notes, strings, frets and note lengths for Guitar Pro 7 and alphaTex, read back by alphaTab, and pitches and times for MIDI, read back by a small MIDI reader in the test. One of the test files has transposed parts. Other tests check the channel and instrument each MIDI track plays on, and that bends stay on their notes in a tune that opens with a grace note.
 
 ## License
 

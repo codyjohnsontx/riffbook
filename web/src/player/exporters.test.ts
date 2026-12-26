@@ -9,6 +9,7 @@ import fourToEight from './fixtures/four-to-eight.alphatex?raw';
 import lanternWalk from './fixtures/lantern-walk.alphatex?raw';
 import { longStudy } from './fixtures/long-study.ts';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
+import secondFloor from './fixtures/second-floor.alphatex?raw';
 import type { Score } from './notes.ts';
 
 alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
@@ -17,6 +18,7 @@ const FIXTURES: [name: string, alphaTex: string][] = [
   ['Porch Steps (guitar, bass and a piano part without tab)', porchSteps],
   ['Four to Eight (four to eight strings)', fourToEight],
   ['Long Study (180 bars)', longStudy(180)],
+  ['Second Floor (a guitar and a piano part that sound higher and lower than written)', secondFloor],
   ['Lantern Walk (playing marks, a repeat, a change of time)', lanternWalk],
 ];
 
@@ -67,15 +69,37 @@ function notesOf(score: Score, original: Score = score) {
   return lines;
 }
 
-/** What the notes are played on: each track's name, tuning and capo. */
+/**
+ * What the notes are played on: each track's name, the pitches its open
+ * strings sound at and its capo. A part can sound higher or lower than it is
+ * written (alphaTex's `\transpose`). A Guitar Pro file has no place for that,
+ * so it holds the strings as they sound, and that is what is compared.
+ */
 function instrumentsOf(score: Score, original: Score = score) {
   return score.tracks.map((track, t) =>
     [
       track.name,
       ...track.staves.map((staff, s) =>
-        original.tracks[t].staves[s].tuning.length > 0 ? `tuning ${staff.tuning.join(' ')} capo ${staff.capo}` : 'no strings',
+        original.tracks[t].staves[s].tuning.length > 0
+          ? `strings sound ${staff.tuning.map((pitch) => pitch - staff.transpositionPitch).join(' ')} capo ${staff.capo}`
+          : 'no strings',
       ),
     ].join(' | '),
+  );
+}
+
+/** How each staff is written: its tuning, how far it sounds from that, and the pitch each note is written at. */
+function asWritten(score: Score) {
+  return score.tracks.flatMap((track) =>
+    track.staves.map((staff) => {
+      const pitches: number[] = [];
+      everyBeat(score, (beat) => {
+        if (beat.voice.bar.staff === staff) {
+          pitches.push(...beat.notes.map((note) => note.calculateRealValue(false, true)));
+        }
+      });
+      return `${track.name} | tuning ${staff.tuning.join(' ')} | transposed ${staff.transpositionPitch} | ${pitches.join(' ')}`;
+    }),
   );
 }
 
@@ -148,6 +172,60 @@ describe.each(['gp7', 'alphatex'])('a %s file read again', (id) => {
 
     expect(marksOf(roundTrip(score))).toEqual(marks);
   });
+
+  test('a part that sounds higher or lower than it is written sounds the same', () => {
+    const score = read(secondFloor);
+    const firstPitch = (of: Score, track: number) => of.tracks[track].staves[0].bars[0].voices[0].beats[0].notes[0].realValue;
+
+    // The file has what this test is about. The open sixth string is E2 (40), a capo on the first fret and two semitones up: 43.
+    expect(score.tracks.map((track) => track.staves[0].transpositionPitch)).toEqual([-2, 3, 0]);
+    expect(firstPitch(score, 0)).toBe(43);
+    // Middle C (60), three semitones down.
+    expect(firstPitch(score, 1)).toBe(57);
+
+    const back = roundTrip(score);
+    expect(firstPitch(back, 0)).toBe(43);
+    expect(firstPitch(back, 1)).toBe(57);
+    expect(firstPitch(back, 2)).toBe(firstPitch(score, 2));
+  });
+
+  test('a trill in a transposed part stays on its fret', () => {
+    const trills = (of: Score) => {
+      const frets: string[] = [];
+      everyBeat(of, (beat, place) => {
+        frets.push(...beat.notes.filter((note) => note.isTrill).map((note) => `${place}: fret ${note.fret} to fret ${note.trillFret}`));
+      });
+      return frets;
+    };
+    // A whole note on the sixth string, trilled between frets 3 and 5, in a part that sounds two semitones higher.
+    const score = read('\\tuning (E4 B3 G3 D3 A2 E2) \\transpose 2 . 3.6{tr 5 16}.1');
+
+    expect(score.tracks[0].staves[0].transpositionPitch).toBe(-2);
+    expect(trills(score)).toEqual(['track 1 staff 1 bar 1 voice 1 beat 1: fret 3 to fret 5']);
+    expect(trills(roundTrip(score))).toEqual(trills(score));
+  });
+});
+
+test('an alphaTex file keeps a transposed part as it is written', () => {
+  const score = read(secondFloor);
+  const text = new TextDecoder().decode(format('alphatex').write(score));
+
+  expect(text).toContain('\\transpose 2');
+  expect(text).toContain('\\transpose -3');
+  expect(asWritten(read(text))).toEqual(asWritten(score));
+});
+
+test('a Guitar Pro 7 file has the strings of a transposed part tuned as they sound', () => {
+  const score = read(secondFloor);
+  const back = readScore(format('gp7').write(score), 'gp');
+
+  // Standard tuning, two semitones up. The capo stays a capo.
+  expect(back.tracks[0].staves[0].tuning).toEqual([66, 61, 57, 52, 47, 42]);
+  expect(back.tracks[0].staves[0].capo).toBe(1);
+  expect(back.tracks[0].staves[0].transpositionPitch).toBe(0);
+  // The bass is not transposed and keeps its tuning and its name.
+  expect(back.tracks[2].staves[0].tuning).toEqual(score.tracks[2].staves[0].tuning);
+  expect(back.tracks[2].staves[0].tuningName).toBe(score.tracks[2].staves[0].tuningName);
 });
 
 test('a Guitar Pro 7 file is a zip archive, as Guitar Pro 7 writes them', () => {
@@ -163,13 +241,17 @@ test('an alphaTex file is text that names the tab and its tracks', () => {
   expect(text).toContain('"Keys"');
 });
 
-test('exporting leaves the open tab as it was', () => {
-  const score = read(lanternWalk);
-  const before = [notesOf(score), instrumentsOf(score), marksOf(score)];
+test.each([
+  ['Lantern Walk', lanternWalk],
+  ['Second Floor, which is transposed', secondFloor],
+])('exporting leaves the open tab as it was: %s', (_name, alphaTex) => {
+  const score = read(alphaTex);
+  const all = () => [notesOf(score), instrumentsOf(score), marksOf(score), asWritten(score)];
+  const before = all();
   for (const each of EXPORT_FORMATS) {
     each.write(score);
   }
-  expect([notesOf(score), instrumentsOf(score), marksOf(score)]).toEqual(before);
+  expect(all()).toEqual(before);
 });
 
 // ---- MIDI
@@ -177,15 +259,19 @@ test('exporting leaves the open tab as it was', () => {
 type MidiNote = { tick: number; pitch: number; length: number; channel: number };
 /** `kind` is the event's status without its channel: 0xc0 is a program change, 0xe0 a pitch bend. */
 type ChannelEvent = { tick: number; kind: number; channel: number; first: number; second: number };
-type MidiFile = { format: number; ticksPerQuarter: number; tracks: MidiNote[][]; events: ChannelEvent[][] };
+type MidiFile = { format: number; ticksPerQuarter: number; tracks: MidiNote[][]; events: ChannelEvent[][]; ends: number[] };
 
-/** Reads a standard MIDI file: its header and, for each track, the notes with their start, pitch and length in ticks, and every event on a channel. */
+/**
+ * Reads a standard MIDI file: its header and, for each track, the notes with
+ * their start, pitch and length in ticks, every event on a channel, and the
+ * tick of its end mark. A track must close with that mark, with nothing after it.
+ */
 function readMidi(bytes: Uint8Array): MidiFile {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (at: number) => new TextDecoder().decode(bytes.subarray(at, at + 4));
   expect(tag(0)).toBe('MThd');
   expect(view.getUint32(4)).toBe(6);
-  const file: MidiFile = { format: view.getUint16(8), ticksPerQuarter: view.getUint16(12), tracks: [], events: [] };
+  const file: MidiFile = { format: view.getUint16(8), ticksPerQuarter: view.getUint16(12), tracks: [], events: [], ends: [] };
   const trackCount = view.getUint16(10);
 
   let at = 14;
@@ -199,6 +285,7 @@ function readMidi(bytes: Uint8Array): MidiFile {
     const sounding = new Map<string, MidiNote>();
     let tick = 0;
     let status = 0;
+    let ended: number | null = null;
     const variableLength = () => {
       let value = 0;
       let byte: number;
@@ -209,6 +296,7 @@ function readMidi(bytes: Uint8Array): MidiFile {
       return value;
     };
     while (at < end) {
+      expect(ended, `track ${t + 1} has an event after its end mark`).toBeNull();
       tick += variableLength();
       // A byte under 0x80 here is data: the event repeats the status of the one before.
       if (bytes[at] & 0x80) {
@@ -216,7 +304,9 @@ function readMidi(bytes: Uint8Array): MidiFile {
       }
       if (status === 0xff || status === 0xf0 || status === 0xf7) {
         // A meta event has a type byte first. Both it and a system exclusive event say how long they are.
-        at += status === 0xff ? 1 : 0;
+        if (status === 0xff && bytes[at++] === 0x2f) {
+          ended = tick;
+        }
         const length = variableLength();
         at += length;
       } else {
@@ -242,6 +332,8 @@ function readMidi(bytes: Uint8Array): MidiFile {
     }
     expect(at).toBe(end);
     expect(sounding.size).toBe(0);
+    expect(ended, `track ${t + 1} has no end mark`).not.toBeNull();
+    file.ends.push(ended!);
     file.tracks.push(notes);
     file.events.push(events);
   }
@@ -284,7 +376,8 @@ test('a MIDI file has the pitches at the times they are written at', () => {
   expect(lengths.at(-1)).toBeLessThanOrEqual(1920);
 });
 
-test.each(FIXTURES.slice(0, 3))('the MIDI file of %s has every pitch at its time, one MIDI track for each track', (_name, alphaTex) => {
+// Lantern Walk has a repeat, which a MIDI file has written out. It has its own tests.
+test.each(FIXTURES.slice(0, 4))('the MIDI file of %s has every pitch at its time, one MIDI track for each track', (_name, alphaTex) => {
   const score = read(alphaTex);
   const file = readMidi(format('midi').write(score));
 
@@ -313,6 +406,33 @@ test('a MIDI file has a repeat written out', () => {
   expect(bass).toEqual(expect.arrayContaining(again));
   // Eight bars are written, eleven are heard: 6 bars of 4/4 and 4 of 3/4 before the last one starts.
   expect(parseInt(bass.at(-1)!)).toBe(6 * 3840 + 2 * 2880);
+});
+
+test('a MIDI file of a tune that opens with a grace note has its bends where the bent note is', () => {
+  // A whole note, bent up a tone. In the second tune a grace note comes before it, which moves the whole file later by its length.
+  const plain = midi('5.3{b (0 4)}.1');
+  const graced = midi('3.2.16{gr} 5.3{b (0 4)}.1');
+  const bentNote = (file: MidiFile) => file.tracks[0].find((note) => note.pitch === 60)!;
+  /** Each move of the pitch wheel while the bent note sounds, as ticks after the note's start and the wheel's place. */
+  const bends = (file: MidiFile) => {
+    const { tick, channel, length } = bentNote(file);
+    return file.events[0]
+      .filter((event) => event.kind === 0xe0 && event.channel === channel && event.tick >= tick && event.tick <= tick + length)
+      .map((event) => `${event.tick - tick}:${event.first + (event.second << 7)}`);
+  };
+
+  expect(bentNote(plain).tick).toBe(0);
+  expect(bentNote(graced).tick).toBe(120);
+  // The wheel starts in the middle (8192) when the note starts and has reached its highest by the time the note ends.
+  expect(bends(plain)[0]).toBe('0:8192');
+  expect(bends(plain).length).toBeGreaterThan(4);
+  expect(bends(graced)).toEqual(bends(plain));
+  // Every move of the wheel on the note's channel is while the note sounds: none is left over after it.
+  const wheel = graced.events[0].filter((event) => event.kind === 0xe0 && event.channel === bentNote(graced).channel);
+  expect(wheel).toHaveLength(bends(graced).length);
+  // The track ends where the bar does: a whole note after the grace note.
+  expect(plain.ends).toEqual([3840]);
+  expect(graced.ends).toEqual([3960]);
 });
 
 const DRUMS = 9;
