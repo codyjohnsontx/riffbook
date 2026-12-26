@@ -1,6 +1,6 @@
 import * as alphaTab from '@coderline/alphatab';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { Sheet, SheetEvents } from '../player/engine.ts';
 import type { LessonEntry } from './catalog.ts';
 import { LessonView } from './LessonView.tsx';
@@ -442,4 +442,46 @@ test('closing the lesson stops its voice and lets go of the sound', async () => 
   unmount();
   expect(narrator.cancel).toHaveBeenCalled();
   expect(narrator.close).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  // The window's height, and what is then at its top, under the sentence: all of the fretboard's part, or only its neck.
+  { height: 500, shown: 'the part' },
+  { height: 220, shown: 'the neck' },
+])('when bars play in a window $height px high, $shown of the fretboard is brought under the sentence', async ({ height, shown }) => {
+  // The window starts 80 px down the page and has been scrolled by 300 px. The sentence covers its first 40 px.
+  // The neck starts 35 px under the top of its part and is 170 px high.
+  const places: Record<string, [number, number]> = {
+    'lesson-scroll': [80, height],
+    'lesson-board': [-150, 260],
+    'fretboard-neck': [-115, 170],
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const [top, tall] = places[Object.keys(places).find((name) => this.classList.contains(name)) ?? ''] ?? [0, 0];
+    return new DOMRect(0, top, 600, tall);
+  });
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
+  const scrollTo = vi.fn();
+  Element.prototype.scrollTo = scrollTo;
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(Element.prototype, 'scrollTo');
+  });
+
+  const { narrator, endSentence } = fakeNarrator();
+  await open(narrator);
+  document.querySelector('.lesson-scroll')!.scrollTop = 300;
+  fireEvent.click(key('Start'));
+  await waitFor(() => expect(sentence().textContent).toBe('This is A minor.'));
+  await endSentence();
+  await waitFor(() => expect(createSheet).toHaveBeenCalled());
+  act(() => events.onSound({ status: 'ready' }));
+  scrollTo.mockClear();
+  await endSentence();
+  await waitFor(() => expect(sheet.playBars).toHaveBeenCalled());
+
+  // Scrolling by this much puts it at 120 px, where the sentence ends.
+  const top = shown === 'the part' ? 300 - 150 - 120 : 300 - 115 - 120;
+  expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top }));
 });

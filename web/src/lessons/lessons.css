@@ -247,6 +247,21 @@
   .lesson > .tab-top {
     grid-row: 1;
     grid-column: 2 / -1;
+    flex-wrap: nowrap;
+  }
+
+  /* Small enough to share one row with the voice. */
+  .lesson .tab-title {
+    font-size: var(--type-sentence-small);
+  }
+
+  /* The title line and the rows of the neck are as low as what is in them, so that all the strings fit under the sentence. */
+  .lesson-window > .glass-status {
+    min-height: 0;
+  }
+
+  .lesson-board {
+    --fret-row: var(--fret-dot);
   }
 
   .lesson > .glass {

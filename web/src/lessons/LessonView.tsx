@@ -190,7 +190,12 @@ function OpenLesson({ entry, steps, head, makeNarrator }: OpenLessonProps) {
     if (listening) {
       const board = view.querySelector<HTMLElement>('.lesson-board') ?? all[0];
       if (board) {
-        view.scrollTo?.({ top: board.offsetTop - (caption.current?.offsetHeight ?? 0), behavior });
+        // The board's name stays in view with it only where the whole neck still fits under the sentence.
+        const covered = caption.current?.offsetHeight ?? 0;
+        const from = board.getBoundingClientRect();
+        const neck = board.querySelector('.fretboard-neck')?.getBoundingClientRect();
+        const top = neck && neck.bottom - from.top > view.clientHeight - covered ? neck.top : from.top;
+        view.scrollTo?.({ top: view.scrollTop + top - view.getBoundingClientRect().top - covered, behavior });
       }
     } else if (all.length > cards.current) {
       all[all.length - 1].scrollIntoView?.({ block: 'nearest', behavior });
