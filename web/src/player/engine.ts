@@ -12,6 +12,34 @@ import type { PlayedTimes, Score } from './notes.ts';
 import { DEFAULT_PRACTICE, loopSpan } from './practice.ts';
 import type { Practice } from './practice.ts';
 
+/** How much earlier than written the player is given a change of tempo, in milliseconds. Too short to hear. */
+export const TEMPO_AHEAD_MS = 5;
+
+/** That time in ticks, at the tempo before the change, in beats a minute. */
+function tempoAheadTicks(beatsPerMinute: number, quarterTicks: number) {
+  return Math.ceil((TEMPO_AHEAD_MS * beatsPerMinute * quarterTicks) / 60000);
+}
+
+/**
+ * Puts every change of tempo after the first a moment earlier in what the player is given to play.
+ * alphaTab counts in at the tempo the player last took. Sent to the start of a bar, the player has
+ * not yet taken what lies in the last one or two milliseconds before it, nor the change of tempo
+ * that sits at the start itself, so it would count at the tempo of the bar before.
+ */
+export function moveTempoChangesAhead(file: alphaTab.midi.MidiFile) {
+  for (const track of file.tracks) {
+    const changes = track.events.filter((event) => event instanceof alphaTab.midi.TempoChangeEvent);
+    for (let index = 1; index < changes.length; index++) {
+      const [before, change] = [changes[index - 1], changes[index]];
+      const ticks = tempoAheadTicks(before.beatsPerMinute, file.division);
+      track.events.splice(track.events.indexOf(change), 1);
+      // Never as early as the change before it.
+      change.tick = Math.max(change.tick - ticks, Math.min(change.tick, before.tick + 1));
+      track.addEvent(change);
+    }
+  }
+}
+
 /** The file could not be read as a tab. */
 export class TabFileError extends Error {
   constructor() {
@@ -246,6 +274,8 @@ export function createSheet(
   api.renderer.error.on(answered);
   api.postRenderFinished.on(events.onDrawn);
   api.renderer.error.on(events.onError);
+  // What alphaTab makes of the tab for the player passes through here before the player gets it.
+  api.midiLoad.on(moveTempoChangesAhead);
 
   /** A bar chosen while the player could not be sent anywhere, to go to once it can. */
   let waitingBar: number | null = null;
@@ -551,7 +581,10 @@ export function createSheet(
     }
     current = bar;
     events.onPosition(bar.masterBar.index, position.currentTick - bar.start, position.isSeek);
-    if (position.originalTempo > 0 && position.originalTempo !== tempo) {
+    // The tempo of the bar after a loop reaches the player a moment before the loop's end (see
+    // moveTempoChangesAhead), and the loop never gets to that bar.
+    const leavingLoop = loop !== null && tempo !== null && position.currentTick >= loop.end - tempoAheadTicks(tempo, QUARTER_TICKS);
+    if (position.originalTempo > 0 && position.originalTempo !== tempo && !leavingLoop) {
       tempo = position.originalTempo;
       events.onTempo(tempo);
     }

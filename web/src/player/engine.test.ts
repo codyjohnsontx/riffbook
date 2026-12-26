@@ -34,6 +34,8 @@ const alphaTabApi = vi.hoisted(() => {
     playerStateChanged = emitter<{ state: number; stopped: boolean }>();
     playerPositionChanged = emitter<{ currentTick: number; isSeek: boolean; originalTempo?: number }>();
     midiEventsPlayed = emitter<{ events: unknown[] }>();
+    /** What alphaTab made of the tab for the player, just before the player gets it. */
+    midiLoad = emitter<alphaTab.midi.MidiFile>();
     midiEventsPlayedFilter: number[] = [];
     /** Every speed and every range of ticks the player was given, in order. A range also sends alphaTab's player to its start. */
     speeds: number[] = [];
@@ -831,6 +833,26 @@ test('the end of a loop is not reported as the bar after it, and a pause there s
   expect(alphaTabApi.made.tickPosition).toBe(2 * BAR);
 });
 
+test('the tempo of the bar after a loop, which reaches the player just before the loop ends, is not reported', () => {
+  playerIsReady();
+  changeState(alphaTab.synth.PlayerState.Playing);
+  sheet.setPractice(practice({ loop: { from: 1, to: 2 } }));
+  playerAt(BAR, true, 96);
+  events.onTempo.mockClear();
+
+  // A change of tempo is given to the player 5 milliseconds early: 8 ticks at 96 beats a minute.
+  playerAt(3 * BAR - 9, false, 96);
+  playerAt(3 * BAR - 8, false, 132);
+  playerAt(3 * BAR - 1, false, 132);
+  expect(events.onTempo).not.toHaveBeenCalled();
+  expect(events.onPosition).toHaveBeenLastCalledWith(2, BAR - 1, false);
+
+  // Without a loop the player goes on into that bar, and its tempo is reported.
+  sheet.setPractice(practice({}));
+  playerAt(3 * BAR - 1, false, 132);
+  expect(events.onTempo).toHaveBeenCalledExactlyOnceWith(132);
+});
+
 test('a speed changed while playing leaves the player where it is', () => {
   playerIsReady();
   changeState(alphaTab.synth.PlayerState.Playing);
@@ -945,6 +967,25 @@ test("the tab's tempo where the player is gets reported each time it changes", (
   playerAt(0, true, 96);
   expect(events.onTempo).toHaveBeenLastCalledWith(96);
   expect(events.onTempo).toHaveBeenCalledTimes(3);
+});
+
+test('a change of tempo reaches the player a moment early, so that a count-in at its bar has the new tempo', () => {
+  const file = new alphaTab.midi.MidiFile();
+  const tempos = [
+    [0, 96],
+    [2 * BAR, 132],
+  ].map(([tick, beatsPerMinute]) => Object.assign(new alphaTab.midi.TempoChangeEvent(tick, 0), { beatsPerMinute }));
+  tempos.forEach((tempo) => file.addEvent(tempo));
+  file.addEvent(new alphaTab.midi.NoteOnEvent(0, 2 * BAR, 0, 60, 100));
+
+  alphaTabApi.made.midiLoad.trigger(file);
+
+  // 5 milliseconds at 96 beats a minute is 8 ticks. The first tempo and the notes stay where they are.
+  expect(file.events.map((event) => [event.type, event.tick])).toEqual([
+    [alphaTab.midi.MidiEventType.TempoChange, 0],
+    [alphaTab.midi.MidiEventType.TempoChange, 2 * BAR - 8],
+    [alphaTab.midi.MidiEventType.NoteOn, 2 * BAR],
+  ]);
 });
 
 const click = (beat: number) => new alphaTab.midi.AlphaTabMetronomeEvent(0, beat * 960, beat, 960, 500);
