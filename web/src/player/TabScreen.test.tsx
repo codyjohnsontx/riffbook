@@ -6,7 +6,8 @@ import { RETRY_EVERY_MS } from '../app/api.ts';
 import appStyles from '../app/App.css?raw';
 import { App } from '../app/App.tsx';
 import libraryStyles from '../library/library.css?raw';
-import { rulesAt } from '../test-layout.ts';
+import tokens from '../look/tokens.css?raw';
+import { applyLayout } from '../test-layout.ts';
 import type { Sheet } from './engine.ts';
 import { longStudy } from './fixtures/long-study.ts';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
@@ -503,22 +504,29 @@ test('once a tab is known not to exist, its file is not asked for again', async 
 });
 
 test.each([
-  [390, 844, true],
+  [390, 844],
   // A phone held sideways: the notes and the sheet do not fit a window as low as the screen.
-  [844, 390, true],
-  [932, 430, true],
-  [1024, 600, false],
-  [1440, 900, false],
-])('on a %i by %i screen the window keeps a least height, so the page scrolls: %s', async (width, height, phone) => {
+  [844, 390],
+  [932, 430],
+])('on a %i by %i screen the window is at least 460 pixels high, and the page scrolls', async (width, height) => {
   await openPorchSteps();
+  applyLayout(tokens + appStyles + playerStyles, width, height);
 
-  // jsdom does not work out a size given as a variable, so the rule is looked up as it is written.
-  const window = document.querySelector('.player-window')!;
-  const leastHeight = rulesAt(playerStyles, width, height).some((rule) => {
-    const [selector, sets] = rule.split('{');
-    return window.matches(selector.trim()) && sets.includes('var(--window-tall)');
-  });
-  expect(leastHeight).toBe(phone);
+  expect(getComputedStyle(document.querySelector('.player-window')!).flexBasis).toBe('460px');
+  expect(getComputedStyle(document.querySelector('.frame')!).height).toBe('auto');
+});
+
+test.each([
+  [1024, 600],
+  [1440, 900],
+])('on a %i by %i screen the window has no least height, and the frame fits the screen', async (width, height) => {
+  await openPorchSteps();
+  applyLayout(tokens + appStyles + playerStyles, width, height);
+
+  const window = getComputedStyle(document.querySelector('.player-window')!);
+  expect(window.flexBasis).toBe('0%');
+  expect(window.minHeight).toBe('0px');
+  expect(getComputedStyle(document.querySelector('.frame')!).height).not.toBe('auto');
 });
 
 test('a tab that fails to load can be tried again', async () => {

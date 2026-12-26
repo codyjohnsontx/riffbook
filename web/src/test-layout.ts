@@ -15,7 +15,7 @@ function holds(query: string, width: number, height: number) {
 }
 
 /** The rules of style sheets that hold on a screen of this size. jsdom has no screen, so the media rules that hold are picked here. */
-export function rulesAt(css: string, width: number, height: number) {
+function rulesAt(css: string, width: number, height: number) {
   const style = document.head.appendChild(document.createElement('style'));
   style.textContent = css;
   const rules = Array.from(style.sheet!.cssRules).flatMap((rule) => {
