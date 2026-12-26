@@ -191,19 +191,23 @@ export function momentAt(moments: Moment[], tick: number) {
  * the notes of that beat, and those of the bar's other voices that started
  * earlier and are still held, marked as tied. From the highest string to the
  * lowest, with one note for a string. Empty for a rest, and for a track that
- * has no tab.
+ * has no tab. A beat starts and ends when alphaTab plays it, which with swing
+ * is not where it is written. Until `times` is known, it is where it is written.
  */
-export function notesUnderCursor(beat: model.Beat): NoteMark[] {
+export function notesUnderCursor(beat: model.Beat, times?: PlayedTimes | null): NoteMark[] {
   const staff = frettedStaff(beat.voice.bar.staff.track);
   const bar = staff?.bars[beat.voice.bar.index];
   if (!staff || !bar) {
     return [];
   }
-  const at = beat.playbackStart;
+  const startOf = (each: model.Beat) => times?.getRelativeBeatPlaybackRange(each)?.startTick ?? each.playbackStart;
+  const endOf = (each: model.Beat) =>
+    times?.getRelativeBeatPlaybackRange(each)?.endTick ?? each.playbackStart + each.playbackDuration;
+  const at = startOf(beat);
   const byString = new Map<number, NoteMark>();
   for (const voice of bar.voices) {
     for (const each of voice.beats) {
-      const sounding = each === beat || (each.playbackStart <= at && at < each.playbackStart + each.playbackDuration);
+      const sounding = each === beat || (startOf(each) <= at && at < endOf(each));
       if (!sounding || each.isEmpty) {
         continue;
       }
@@ -212,7 +216,7 @@ export function notesUnderCursor(beat: model.Beat): NoteMark[] {
         // The cursor's own beat comes first where two voices are on one string.
         if (mark && (each === beat || !byString.has(mark.string))) {
           // A note that started before the cursor's beat is not struck now.
-          byString.set(mark.string, each.playbackStart < at ? { ...mark, tied: true } : mark);
+          byString.set(mark.string, startOf(each) < at ? { ...mark, tied: true } : mark);
         }
       }
     }

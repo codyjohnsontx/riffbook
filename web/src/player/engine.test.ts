@@ -247,6 +247,24 @@ test('the notes under the cursor are told in the call in which alphaTab places i
   expect(events.onCursor).toHaveBeenLastCalledWith([]);
 });
 
+test('with swing, the notes under the cursor are those sounding when alphaTab plays its beat', () => {
+  // Swung eighth notes on the lowest string under sixteenth notes on the highest. The second eighth is
+  // written where the third sixteenth starts, and played a sixth of a beat later.
+  open(
+    '\\tf triplet-8th \\voice :8 3.6 5.6 3.6 5.6 3.6 5.6 3.6 5.6 ' +
+      '\\voice :16 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1',
+  );
+  playerIsReady();
+  const handler = alphaTabApi.made.customCursorHandler!;
+  const thirdSixteenth = score.tracks[0].staves[0].bars[0].voices[1].beats[2];
+
+  handler.placeBarCursor(cursorPiece(), boundsOf(thirdSixteenth, 150));
+  expect(events.onCursor).toHaveBeenLastCalledWith([
+    { string: 1, fret: 2, dead: false, tied: false },
+    { string: 6, fret: 3, dead: false, tied: true },
+  ]);
+});
+
 test('a change of track puts the old notes out, and only the new track is told from then on', () => {
   open('\\track "One" 3.3.4 5.3 7.3 8.3 \\track "Two" 1.2.4 3.2 5.2 6.2');
   const handler = alphaTabApi.made.customCursorHandler!;

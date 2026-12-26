@@ -310,7 +310,7 @@ export function createSheet(
         placing.placeBeatCursor(beatCursor, beatBounds, beatBounds.onNotesX);
       }
       if (beatBounds.beat.voice.bar.staff.track.index === shownTrack) {
-        events.onCursor(notesUnderCursor(beatBounds.beat));
+        events.onCursor(notesUnderCursor(beatBounds.beat, api.tickCache));
       }
     },
     placeBeatCursor: (cursor, beatBounds, startBeatX) => placing.placeBeatCursor(cursor, beatBounds, startBeatX),

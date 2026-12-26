@@ -291,6 +291,14 @@ describe('names', () => {
     expect(layout(7, read(SEVEN_STRING, 'A minor pentatonic at fret 5').notes)).toBe('5,8 5,8 5,7 5,7 5,7 5,8 5,8');
   });
 
+  test('a word that every object has something under is an unknown scale like any other', () => {
+    for (const kind of ['constructor', '__proto__']) {
+      const message = `Unknown scale "${kind}". Riffbook knows: major, natural minor, major pentatonic, minor pentatonic, blues.`;
+      expect(scaleShape(GUITAR, 'A', kind, null)).toEqual({ ok: false, message });
+      expect(namedShape(GUITAR, `A ${kind}`)).toEqual({ ok: false, message });
+    }
+  });
+
   test('a name that is not known is answered with a message', () => {
     expect(namedShape(GUITAR, 'A bebop')).toMatchObject({
       ok: false,

@@ -174,6 +174,35 @@ test('a note of another voice that is still sounding is under the cursor too, as
   expect(places(notesUnderCursor(beatAt(score, 0, 0, 0, 0)))).toEqual(['1:0', '6:3']);
 });
 
+test('with swing, a note of another voice is under the cursor from when it is played, not from where it is written', () => {
+  // Swung eighth notes on the lowest string, over sixteenth notes on the highest, which are played as written.
+  // The second eighth is written at tick 480, where the third sixteenth starts, and played from 640.
+  const score = readScore(
+    text(
+      '\\tf triplet-8th \\voice :8 3.6 5.6 3.6 5.6 3.6 5.6 3.6 5.6 ' +
+        '\\voice :16 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1',
+    ),
+    'alphatex',
+  );
+  const generator = new alphaTab.midi.MidiFileGenerator(
+    score,
+    new alphaTab.Settings(),
+    new alphaTab.midi.AlphaSynthMidiFileHandler(new alphaTab.midi.MidiFile()),
+  );
+  generator.generate();
+  const times = generator.tickLookup;
+
+  // On the third sixteenth, at tick 480, the first eighth still sounds.
+  expect(places(notesUnderCursor(beatAt(score, 0, 0, 2, 1), times))).toEqual(['1:2', '6:3 held']);
+  // On the second eighth, from tick 640, the third sixteenth is held until 720.
+  expect(places(notesUnderCursor(beatAt(score, 0, 0, 1, 0), times))).toEqual(['1:2 held', '6:5']);
+  // The fourth sixteenth, at 720, is struck over the second eighth.
+  expect(places(notesUnderCursor(beatAt(score, 0, 0, 3, 1), times))).toEqual(['1:3', '6:5 held']);
+
+  // Until the played times are known, a beat counts as played where it is written.
+  expect(places(notesUnderCursor(beatAt(score, 0, 0, 2, 1)))).toEqual(['1:2', '6:5']);
+});
+
 test('a long file keeps every bar, and a bar past the end has nothing', () => {
   const score = readScore(text(longStudy(180)), 'alphatex');
 

@@ -267,6 +267,16 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
     }
   }
 
+  // In a window too low for every display that is shown, the displays scroll. The fretboard is the
+  // last of them, so the window is scrolled down to it when it is shown. Left where they were, the
+  // displays would look as before and the Fretboard key would seem to do nothing.
+  const displays = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (fretboardShown && displays.current) {
+      displays.current.scrollTop = displays.current.scrollHeight;
+    }
+  }, [fretboardShown]);
+
   return (
     <>
       <div className="tab-top">
@@ -308,7 +318,7 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
           </>
         }
       >
-        <div className="player-displays">
+        <div className="player-displays" ref={displays}>
           {shown.notes && (
             <NotesDisplay
               key={`${trackIndex}-${bar}`}

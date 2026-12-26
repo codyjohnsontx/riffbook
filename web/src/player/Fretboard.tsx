@@ -14,6 +14,12 @@ import './fretboard.css';
 /** The neck is drawn at least this far up, so it reads as a neck even for a tab that stays near the nut. */
 const LEAST_FRETS = 12;
 
+/**
+ * And no further than this, which is more frets than any guitar has. A damaged file can give a note
+ * a fret in the millions, and a neck drawn that far would stop the page.
+ */
+const MOST_FRETS = 36;
+
 /** The frets with one inlay dot, and those with two. */
 const INLAYS = new Set([3, 5, 7, 9, 15, 17, 19, 21]);
 const DOUBLE_INLAYS = new Set([12, 24]);
@@ -45,8 +51,10 @@ function keepInView(neck: HTMLElement, lit: HTMLElement[]) {
   const left = Math.min(...lit.map((each) => each.offsetLeft));
   const right = Math.max(...lit.map((each) => each.offsetLeft + each.offsetWidth));
   if (left - names < neck.scrollLeft || right > neck.scrollLeft + neck.clientWidth) {
-    // A fret of room before the lowest lit place, so the hand's position can be seen.
-    neck.scrollLeft = Math.max(0, left - names - lit[0].offsetWidth);
+    // A fret of room before the lowest lit place, so the hand's position can be seen. Lit places too far
+    // apart for that give up as much of the room as the highest needs, and the lowest is never given up.
+    const withRoom = left - names - lit[0].offsetWidth;
+    neck.scrollLeft = Math.max(0, Math.min(left - names, Math.max(withRoom, right - neck.clientWidth)));
   }
 }
 
@@ -79,7 +87,10 @@ export function Fretboard({ track, cursor }: FretboardProps) {
   const shape = useMemo(() => (asked ? namedShape(tuning, asked) : null), [tuning, asked]);
   const drawn = shape?.ok ? shape : null;
   const flats = drawn?.flats ?? false;
-  const lastFret = Math.max(LEAST_FRETS, track.highestFret, ...(drawn?.notes.map((note) => note.fret) ?? []));
+  const lastFret = Math.min(
+    MOST_FRETS,
+    Math.max(LEAST_FRETS, track.highestFret, ...(drawn?.notes.map((note) => note.fret) ?? [])),
+  );
   const frets = Array.from({ length: lastFret }, (_, i) => i + 1);
 
   useLayoutEffect(() => {

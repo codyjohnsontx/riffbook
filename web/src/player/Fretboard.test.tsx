@@ -4,11 +4,15 @@ import { IDBFactory } from 'fake-indexeddb';
 import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { TabFile } from '../app/api.ts';
+import lookStyles from '../look/look.css?raw';
+import tokens from '../look/tokens.css?raw';
+import { applyLayout } from '../test-layout.ts';
 import { createCursorNotes } from './cursorNotes.ts';
 import { readScore } from './engine.ts';
 import type { Sheet, SheetEvents } from './engine.ts';
 import fourToEight from './fixtures/four-to-eight.alphatex?raw';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
+import fretboardStyles from './fretboard.css?raw';
 import { cursorInWords, Fretboard } from './Fretboard.tsx';
 import { trackInfos } from './notes.ts';
 import type { NoteMark, TrackInfo } from './notes.ts';
@@ -117,6 +121,16 @@ describe('the fretboard display', () => {
     expect(fretNumbers().at(-1)).toBe('17');
   });
 
+  test('the neck stops at fret 36, however high a damaged file says a note is', () => {
+    const { cursor } = show({ ...guitar, highestFret: 400 });
+
+    expect(fretNumbers().at(-1)).toBe('36');
+    expect(neck().querySelectorAll('.fretboard-lit').length).toBe(6 * 37);
+    // A note past the end of the neck has no place to light.
+    cursor.report([note(1, 36), note(2, 400)]);
+    expect(lit()).toEqual(['1:36 E']);
+  });
+
   test('the notes the player reports are lit, lettered with their note, and the ones before go out', () => {
     const { cursor } = show(guitar);
 
@@ -223,6 +237,29 @@ describe('the fretboard display', () => {
     expect(view.scrollLeft).toBe(630);
   });
 
+  test('lit notes too far apart for the fret of room give it up, so the highest of them is in the window', () => {
+    const { cursor } = show(guitar);
+    const view = neck();
+    Object.defineProperties(view, { scrollWidth: { value: 900 }, clientWidth: { value: 300 } });
+    Object.defineProperty(view.querySelector('.fretboard-string')!, 'offsetWidth', { value: 40 });
+    const placeAt = (place: string, offsetLeft: number) =>
+      Object.defineProperties(view.querySelector<HTMLElement>(`[data-place="${place}"]`)!, {
+        offsetLeft: { value: offsetLeft },
+        offsetWidth: { value: 30 },
+      });
+    placeAt('6:5', 300);
+    placeAt('1:10', 520);
+    placeAt('1:12', 600);
+
+    // With a fret of room the window would start at 230 and end at 530, short of the higher note's end at 550.
+    cursor.report([note(1, 10), note(6, 5)]);
+    expect(view.scrollLeft).toBe(250);
+
+    // Notes that cannot both be in the window: the lowest is kept, right after the names of the strings.
+    cursor.report([note(1, 12), note(6, 5)]);
+    expect(view.scrollLeft).toBe(260);
+  });
+
   test('a chord named in the field is drawn on the neck, with its root square and the string it leaves out', () => {
     show(guitar);
     expect(dots()).toEqual([]);
@@ -275,6 +312,45 @@ describe('the fretboard display', () => {
     showShape('Bb major scale');
     expect(lit()).toEqual(['3:3 Bb']);
     expect(cursorWords()).toBe('At the cursor: string 3 fret 3 Bb');
+  });
+
+  test('a lit note is lettered as its note is written, not in the capitals of the page', () => {
+    const { cursor } = show(guitar);
+    applyLayout(tokens + lookStyles + fretboardStyles, 1440, 900);
+    showShape('Bb major scale');
+    cursor.report([note(3, 3)]);
+
+    const place = neck().querySelector<HTMLElement>('.fretboard-lit.on')!;
+    expect(place.dataset.name).toBe('Bb');
+    // The page is lettered in capitals, which would make the flat a second B.
+    expect(getComputedStyle(document.body).textTransform).toBe('uppercase');
+    expect(getComputedStyle(place).textTransform).toBe('none');
+    expect(getComputedStyle(place).letterSpacing).toBe('normal');
+  });
+
+  // The fretboard is as wide as the tab's window, which beside the library is narrower than a phone's screen.
+  test.each([
+    ['a tablet beside the library', 700, 800, 288],
+    ['a small laptop beside the library', 800, 800, 388],
+    ['a phone', 390, 844, 354],
+  ])('on %s the shape field has a row with its name, and its two keys share the row under it', (_, width, height, fretboardWidth) => {
+    show(guitar);
+    applyLayout(tokens + lookStyles + fretboardStyles, width, height, fretboardWidth);
+    const shape = document.querySelector<HTMLElement>('.fretboard-shape')!;
+    const styleOf = (element: Element) => getComputedStyle(element);
+
+    expect(styleOf(shape).flexWrap).toBe('wrap');
+    expect(styleOf(shape).flexBasis).toBe('100%');
+    expect(styleOf(screen.getByRole('textbox', { name: 'Shape' })).flexBasis).toBe('60%');
+    expect(styleOf(screen.getByRole('button', { name: 'Show the shape' })).flexGrow).toBe('1');
+    expect(styleOf(screen.getByRole('button', { name: 'Clear the shape' })).flexGrow).toBe('1');
+  });
+
+  test('where the fretboard is wide enough, the shape field and its keys are one row', () => {
+    show(guitar);
+    applyLayout(tokens + lookStyles + fretboardStyles, 1024, 768, 612);
+
+    expect(getComputedStyle(document.querySelector('.fretboard-shape')!).flexWrap).toBe('nowrap');
   });
 
   test('a name that is not known is answered with a message, and nothing is drawn', () => {
@@ -401,6 +477,22 @@ describe('the fretboard on the playing screen', () => {
     expect(asked().fretboard).toBe(false);
     // The sheet was drawn once and kept through it.
     expect(createSheet).toHaveBeenCalledTimes(1);
+  });
+
+  test('in a window too low for every display, switching the fretboard on scrolls the displays down to it', async () => {
+    await openTab('tab-a');
+    const displays = document.querySelector<HTMLElement>('.player-displays')!;
+    // The notes and the sheet fill the window, and the fretboard comes under them.
+    Object.defineProperty(displays, 'scrollHeight', { get: () => (fretboard() ? 442 : 262) });
+    expect(displays.scrollTop).toBe(0);
+
+    fireEvent.click(key('Fretboard'));
+    expect(displays.scrollTop).toBe(442);
+
+    // Switched off, the displays are left alone.
+    displays.scrollTop = 0;
+    fireEvent.click(key('Fretboard'));
+    expect(displays.scrollTop).toBe(0);
   });
 
   test('whether the fretboard is shown is kept for the tab, as the other practice settings are', async () => {
