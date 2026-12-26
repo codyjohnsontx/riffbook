@@ -257,6 +257,43 @@ test('while the lesson is paused in its bars, the keys of the tab wait until Res
   expect(sheet.pause).toHaveBeenCalledTimes(1);
 });
 
+test('the message that the browser holds the sound back goes away when the lesson plays the tab again', async () => {
+  files[entry.file] = text(`
+Listen to the first bar.
+root = Lesson([score])
+score = Score("am-c-change", [first])
+first = Listen(1, 1)
+Now the second.
+score = Score("am-c-change", [first, second])
+second = Listen(2, 2)
+`);
+  const { narrator, endSentence } = fakeNarrator();
+  await open(narrator);
+  const heldBack = () => screen.queryByText(/The browser is holding the sound back/);
+  fireEvent.click(key('Start'));
+  await waitFor(() => expect(createSheet).toHaveBeenCalled());
+  act(() => events.onSound({ status: 'ready' }));
+  await endSentence();
+  await waitFor(() => expect(sheet.playBars).toHaveBeenCalledTimes(1));
+  act(() => {
+    events.onHeld();
+    sheet.playBars.mock.calls[0][1](false);
+  });
+  expect(heldBack()).not.toBeNull();
+
+  await waitFor(() => expect(sentence().textContent).toBe('Now the second.'));
+  await endSentence();
+  await waitFor(() => expect(sheet.playBars).toHaveBeenCalledTimes(2));
+  expect(heldBack()).toBeNull();
+
+  fireEvent.click(key('Pause'));
+  act(() => events.onHeld());
+  expect(heldBack()).not.toBeNull();
+  fireEvent.click(key('Resume'));
+  expect(sheet.play).toHaveBeenCalledTimes(1);
+  expect(heldBack()).toBeNull();
+});
+
 test('sounds that do not load leave a note and the lesson goes on', async () => {
   const { narrator, endSentence } = fakeNarrator();
   await open(narrator);

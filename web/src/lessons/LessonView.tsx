@@ -271,7 +271,7 @@ function OpenLesson({ entry, steps, head, makeNarrator }: OpenLessonProps) {
         }
       >
         <div className="lesson-scroll" ref={scroller}>
-          <div className="lesson-caption" ref={caption}>
+          <div className={state.phase === 'done' ? 'lesson-caption over' : 'lesson-caption'} ref={caption}>
             {state.sentence ? (
               <p className="lesson-sentence as-typed" aria-live={heard ? 'off' : 'polite'}>
                 {state.sentence}

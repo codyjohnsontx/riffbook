@@ -192,6 +192,7 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
           settle(now.current, waiters);
         }),
       playBars: (range, ended) => {
+        setHeld(false);
         const player = transport.current;
         if (player) {
           player.playBars(range, ended);
@@ -201,7 +202,10 @@ function ShownLevel({ tex, pointers, listens, practice, onPractice }: LevelProps
       },
       stopBars: () => transport.current?.stopBars(),
       pause: () => transport.current?.pause(),
-      play: () => transport.current?.play(),
+      play: () => {
+        setHeld(false);
+        transport.current?.play();
+      },
     };
     showTrack(trackInfos(score)[0] ?? null);
     setDesk(desk);
