@@ -195,7 +195,10 @@ function OpenLesson({ entry, steps, head, makeNarrator }: OpenLessonProps) {
     } else if (all.length > cards.current) {
       all[all.length - 1].scrollIntoView?.({ block: 'nearest', behavior });
     } else if (pointed.length > pointers.current) {
-      pointed[0].closest('.lesson-card')?.scrollIntoView?.({ block: 'nearest', behavior });
+      // The bars pointed at last are the last ones marked on the sheet. Before the sheet is drawn, its part is shown.
+      const marks = view.querySelectorAll<HTMLElement>('.sheet-pointed');
+      const shown = marks[marks.length - 1] ?? pointed[0].closest<HTMLElement>('.lesson-card');
+      shown?.scrollIntoView?.({ block: 'nearest', behavior });
     }
     cards.current = all.length;
     pointers.current = pointed.length;
