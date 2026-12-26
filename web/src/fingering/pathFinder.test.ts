@@ -58,6 +58,10 @@ describe('chords', () => {
     ['E shape barre at 5', [45, 52, 57, 61, 64, 69], '5 7 7 6 5 5'],
     ['E shape barre at 10', [50, 57, 62, 66, 69, 74], '10 12 12 11 10 10'],
     ['A shape barre at 3', [48, 55, 60, 64, 67], 'x 3 5 5 5 3'],
+    ['B minor barre at 2', [47, 54, 59, 62, 66], 'x 2 4 4 3 2'],
+    ['C minor barre at 3', [48, 55, 60, 63, 67], 'x 3 5 5 4 3'],
+    ['F# minor barre at 2', [42, 49, 54, 57, 61, 66], '2 4 4 2 2 2'],
+    ['B flat minor barre at 1', [46, 53, 58, 61, 65], 'x 1 3 3 2 1'],
     ['E9 with a ring finger barre', [40, 52, 56, 62, 66, 71], '0 7 6 7 7 7'],
     ['G9 with a ring finger barre', [43, 48, 52, 58, 62, 67], '3 3 2 3 3 3'],
     ['C9 with a ring finger barre', [48, 52, 58, 62, 67], 'x 3 2 3 3 3'],
@@ -96,6 +100,12 @@ describe('chords', () => {
   test('a chord repeated in another order does not move the hand', () => {
     const fingerings = findFingering([[63, 66, 69, 71], [71, 69, 66, 63]], ukulele);
     expect(fingerings.map((fingering) => shape(fingering, ukulele))).toEqual(['2 3 2 2', '2 3 2 2']);
+  });
+
+  test('a chord after a high note stays high on the neck', () => {
+    const bMinor = [47, 54, 59, 62, 66];
+    const [, ...chords] = findFingering([[81], bMinor, bMinor, bMinor], guitar);
+    expect(chords.map((fingering) => shape(fingering, guitar))).toEqual(Array(3).fill('7 9 9 7 7 x'));
   });
 
   test('positions follow the order of the notes', () => {

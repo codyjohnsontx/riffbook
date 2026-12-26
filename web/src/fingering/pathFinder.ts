@@ -21,7 +21,8 @@ interface Hold {
 
 // Only the ratios matter. They were set by hand until the shapes in pathFinder.test.ts came out as
 // they are usually taught: moving or stretching the hand costs most, crossing strings costs a
-// little, open strings save a finger near the nut, and height on the neck only breaks ties.
+// little, and open strings save a finger near the nut. Height on the neck counts for each note, so
+// a full chord on its own takes its low shape, while a line of single notes can stay in a high position.
 const costs = {
   shift: 1,
   shiftPerFret: 0.5,
@@ -33,7 +34,7 @@ const costs = {
   // High enough that an index finger barre that stops short is only used when nothing else can be held.
   shortBarre: 100,
   openAwayFromNut: 1,
-  handPerFret: 0.02,
+  heightPerNote: 0.02,
 };
 
 /** Frets between the index finger and the highest note. 3 is one finger per fret, 4 a stretch. */
@@ -96,7 +97,7 @@ function holdsFor(positions: readonly Position[], highestFret: number): Hold[] {
       (frets.length > 0 ? (highest - lowest) * costs.spanPerFret : 0) +
       (highest - hand >= maxReach ? costs.stretch : 0) +
       (hand >= awayFromNut ? open * costs.openAwayFromNut : 0) +
-      hand * costs.handPerFret;
+      hand * positions.length * costs.heightPerNote;
     holds.push({ positions, hand, centre, cost });
   }
   return holds;
