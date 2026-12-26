@@ -4,7 +4,8 @@
  * The input is untrusted, so every pass over it is linear, its size is capped, and none of its text is
  * copied into the alphaTex. Anything that is not understood ends up in `issues` with its position.
  *
- * Blocks for different instruments, such as a guitar and a bass, become tracks of one tab.
+ * Guitar and bass blocks become two tracks of one tab. A known limit: a single 5-string block without names, next
+ * to several 6-string blocks, may be a guitar block with a string missing, so it is reported and not read as a bass.
  *
  * Plain-text tabs are ambiguous. The reader reports most of what it guessed, but not every guess, and odd
  * layouts can still be misread without an issue.
@@ -52,7 +53,7 @@ export type TextTabResult =
   | {
       status: 'ok';
       alphaTex: string;
-      /** One for each kind of block, in the order they first appear. */
+      /** A guitar and a bass in the order they first appear, or the one instrument of the tab. */
       tracks: TextTabTrack[];
       /** The tuning of the first track. */
       tuning: string[];
@@ -76,8 +77,6 @@ const maxUnitsPerBar = 32;
 const splitBarBeats = 16;
 /** The most semitones that labels are taken to be below a standard tuning. */
 const maxLowering = 8;
-/** Every track is as long as the whole tab, so their number has to be limited. */
-const maxTracks = 8;
 
 /** Tunings from the top line down. The first one for a string count is used when there are no labels. */
 const knownTunings = [
@@ -122,13 +121,6 @@ interface StringLine {
 }
 
 type System = StringLine[];
-
-/** Blocks for one instrument, in the order of the text. */
-interface Part {
-  systems: System[];
-  /** From the first block with names, or all null. */
-  labels: (Label | null)[];
-}
 
 /** A block whose bars have been read. */
 interface Block {
@@ -224,16 +216,16 @@ export function readTextTab(text: string): TextTabResult {
   }
 
   const issues: TextTabIssue[] = [];
-  const parts = sortIntoParts(findSystems(text, issues), issues);
+  const parts = chooseBlocks(findSystems(text, issues), issues);
   const read = parts
-    .map(({ systems }, part) => ({
-      ...chooseTuning(systems, issues),
+    .map((systems, part) => ({
+      track: chooseTuning(systems, issues),
       blocks: systems.map((system) => ({ topLine: system[0], bars: readSystem(system, part, issues) })),
     }))
     // Frets that could not be read have been reported, and a track needs at least one note.
     .filter(({ blocks }) => blocks.some(({ bars }) => bars.some(({ notes }) => notes.length > 0)));
 
-  const tracks = nameTracks(read);
+  const tracks = read.map(({ track }) => track);
   const writer = new BarWriter(tracks.length, issues);
   const blocks = read.flatMap(({ blocks }, track) => blocks.map((block) => ({ ...block, track })));
   for (const bars of lineUpBlocks(blocks, tracks, issues)) {
@@ -259,14 +251,6 @@ export function readTextTab(text: string): TextTabResult {
     noteCount: writer.noteCount,
     issues,
   };
-}
-
-/** Numbers the tracks that would have the same name. */
-function nameTracks(tracks: TextTabTrack[]): TextTabTrack[] {
-  return tracks.map(({ name, instrument, tuning }, i) => {
-    const before = tracks.slice(0, i).filter((other) => other.name === name).length;
-    return { name: before ? `${name} ${before + 1}` : name, instrument, tuning };
-  });
 }
 
 // Finding the string lines
@@ -514,98 +498,81 @@ function splitRepeats(group: StringLine[]): StringLine[][] {
   return group.length > maxStrings && group.length % 6 === 0 ? chunk(group, 6) : [group];
 }
 
-/** Splits named strings into blocks of 6 for a guitar and 4 for a bass, or gives null if that leaves any over. */
+/** Splits named strings into guitar blocks of 6 and bass blocks of 5 or 4, or gives null if that is not possible. */
 function splitGuitarAndBass(group: StringLine[]): StringLine[][] | null {
-  const blocks: StringLine[][] = [];
-  for (let start = 0; start < group.length; start += blocks[blocks.length - 1].length) {
-    const block = [6, 4]
-      .map((size) => group.slice(start, start + size))
-      .find((lines) => (lines.length === 6 || lines.length === 4) && hasUsualTuning(lines, true));
-    if (!block) return null;
-    blocks.push(block);
-  }
-  return blocks;
-}
-
-/** Whether every string is named and the names are a known tuning, or the first one for the count lowered. */
-function hasUsualTuning(system: System, onlyFirst = false): boolean {
-  const labels = system.map(({ label }) => label);
-  const candidates = knownTunings.filter(({ tuning }) => tuning.length === labels.length);
-  return (
-    labels.every((label) => label) &&
-    (loweredShifts(labels, candidates[0].tuning) !== null ||
-      (!onlyFirst && candidates.some(({ tuning }) => hasNames(labels, tuning))))
-  );
-}
-
-/**
- * Sorts the blocks by instrument. The string count and the names of the strings tell which one a block is for.
- * Blocks that are more likely a damaged block of another instrument, or have no notes, are reported instead.
- */
-function sortIntoParts(systems: System[], issues: TextTabIssue[]): Part[] {
-  const known: Part[] = [];
-  const partOf = systems.map((system) => {
-    const labels = system.map(({ label }) => label);
-    if (labels.every((label) => !label)) return undefined;
-    let part = known.find((other) => other.labels.length === labels.length && isSameInstrument(other.labels, labels));
-    if (!part && known.length < maxTracks) {
-      part = { systems: [], labels };
-      known.push(part);
-    }
-    return part ?? null;
-  });
-
-  // Strings without names go with the closest earlier block that has as many, or else with the first later one.
-  const closest = new Map<number, Part>();
-  for (const part of known) {
-    if (!closest.has(part.labels.length)) closest.set(part.labels.length, part);
-  }
-  const parts = new Set<Part>();
-  systems.forEach((system, i) => {
-    let part = partOf[i];
-    if (part === undefined) {
-      part = closest.get(system.length) ?? { systems: [], labels: system.map(() => null) };
-    }
-    if (!part || (!parts.has(part) && parts.size === maxTracks)) {
-      reportLines(system, issues, `Not read: the tab has blocks for more than ${maxTracks} instruments.`);
-      return;
-    }
-    closest.set(system.length, part);
-    parts.add(part);
-    part.systems.push(system);
-  });
-
-  const all = [...parts];
-  const withNotes = all.filter((part) => part.systems.some((system) => system.some(({ hasNotes }) => hasNotes)));
-  if (withNotes.length === 0) return all.slice(0, 1);
-  return all.filter((part) => {
-    const [first] = part.systems;
-    const main = withNotes.find(
-      ({ systems: others }) => others.length > 1 && Math.abs(others[0].length - first.length) === 1,
+  // The size of the block at each line from which the rest can be split. Going backwards tells 5 strings from 4.
+  const sizes: (number | undefined)[] = [];
+  sizes[group.length] = 0;
+  for (let start = group.length - minStrings; start >= 0; start--) {
+    sizes[start] = [6, 5, 4].find(
+      (size) => sizes[start + size] !== undefined && hasStandardNames(group.slice(start, start + size)),
     );
-    if (main && part.systems.length === 1 && !hasUsualTuning(first)) {
-      reportLines(
-        first,
-        issues,
-        `Not read: this block has ${first.length} strings and the tab has ${main.systems[0].length}.`,
-      );
-      return false;
-    }
-    if (withNotes.includes(part)) return true;
-    for (const system of part.systems) {
-      reportLines(system, issues, `Not read: the blocks with these ${first.length} strings have no notes.`);
-    }
-    return false;
-  });
+  }
+  const blocks: StringLine[][] = [];
+  let start = 0;
+  for (let size = sizes[0]; size; size = sizes[start]) {
+    blocks.push(group.slice(start, start + size));
+    start += size;
+  }
+  return blocks.some(({ length }) => length === 6) && blocks.some(({ length }) => length < 6) ? blocks : null;
 }
 
-/** One or two retuned strings do not make another instrument, but names that differ on half of the strings do. */
-function isSameInstrument(a: (Label | null)[], b: (Label | null)[]): boolean {
-  const different = a.filter((label, i) => {
-    const other = b[i];
-    return label && other && !sameString(label, other);
-  });
-  return different.length * 2 < a.length;
+/** Whether every string is named and the names are the first known tuning for the string count, maybe lowered. */
+function hasStandardNames(system: System): boolean {
+  const labels = system.map(({ label }) => label);
+  return labels.every((label) => label) && findTuning(labels).lowered !== null;
+}
+
+/** Gives the blocks of each track: a guitar and a bass, or else only those with the most common string count. */
+function chooseBlocks(systems: System[], issues: TextTabIssue[]): System[][] {
+  const named = new Map<number, System>();
+  for (const system of systems) {
+    if (!named.has(system.length) && system.some(({ label }) => label)) named.set(system.length, system);
+  }
+  const isBass = (system: System) => {
+    const names = system.some(({ label }) => label) ? system : (named.get(system.length) ?? system);
+    return system.length < 6 && findTuning(names.map(({ label }) => label)).known.name === 'Bass';
+  };
+
+  const guitars = mostCommonKind(systems.filter(({ length }) => length >= 6));
+  const basses = systems.filter(isBass);
+  const fiveStrings = basses.filter(({ length }) => length === 5);
+  const mayBeGuitar =
+    guitars.length > 1 && guitars[0].length === 6 && fiveStrings.length === 1 && !hasStandardNames(fiveStrings[0]);
+  const bass = mostCommonKind(mayBeGuitar ? basses.filter(({ length }) => length !== 5) : basses);
+
+  const isPair = guitars.some(isPlayed) && bass.some(isPlayed);
+  const chosen = (isPair ? [guitars, bass] : [mostCommonKind(systems)]).filter(({ length }) => length > 0);
+  const read = new Set(chosen.flat());
+  for (const system of systems) {
+    if (read.has(system)) continue;
+    reportLines(
+      system,
+      issues,
+      isPair
+        ? `Not read: this block fits neither the guitar with ${guitars[0].length} strings nor the bass with ${bass[0].length}.`
+        : `Not read: this block has ${system.length} strings and the tab has ${chosen[0][0].length}.`,
+    );
+  }
+  return chosen.sort(([a], [b]) => a[0].line - b[0].line);
+}
+
+/** The blocks with the most common string count, leaving out counts without any notes if others have some. */
+function mostCommonKind(systems: System[]): System[] {
+  const played = new Set(systems.filter(isPlayed).map(({ length }) => length));
+  const counts = new Map<number, number>();
+  for (const { length } of systems) {
+    if (played.size === 0 || played.has(length)) counts.set(length, (counts.get(length) ?? 0) + 1);
+  }
+  let strings = 0;
+  for (const [length, count] of counts) {
+    if (count > (counts.get(strings) ?? 0)) strings = length;
+  }
+  return systems.filter(({ length }) => length === strings);
+}
+
+function isPlayed(system: System): boolean {
+  return system.some(({ hasNotes }) => hasNotes);
 }
 
 function reportLines(lines: StringLine[], issues: TextTabIssue[], message: string) {
@@ -645,7 +612,6 @@ function pitchOf(name: string): number {
 function chooseTuning(systems: System[], issues: TextTabIssue[]): TextTabTrack {
   const strings = systems[0].length;
   const labelled = systems.find((system) => system.some(({ label }) => label));
-  const candidates = knownTunings.filter(({ tuning }) => tuning.length === strings);
   const labels = labelled?.map(({ label }) => label) ?? systems[0].map(() => null);
 
   const reportTuning = ([{ line, source, number }]: System, message: string) =>
@@ -680,15 +646,8 @@ function chooseTuning(systems: System[], issues: TextTabIssue[]): TextTabTrack {
     });
   }
 
-  const exact = candidates.find(({ tuning }) => hasNames(labels, tuning));
-  const lowered = exact ? null : loweredShifts(labels, candidates[0].tuning);
-  const { name, instrument, tuning: base } =
-    exact ??
-    (lowered
-      ? candidates[0]
-      : candidates.reduce((best, other) =>
-          distance(labels, other.tuning) < distance(labels, best.tuning) ? other : best,
-        ));
+  const { candidates, exact, lowered, known } = findTuning(labels);
+  const { name, instrument, tuning: base } = known;
   const shifts = lowered ?? nearestShifts(labels, base);
   const tuning = labels.map((label, i) => {
     if (!label) return base[i];
@@ -722,6 +681,21 @@ function chooseTuning(systems: System[], issues: TextTabIssue[]): TextTabTrack {
     }
   }
   return { name, instrument, tuning };
+}
+
+/** The known tuning that fits the names best, and whether it fits exactly or with the strings lowered. */
+function findTuning(labels: (Label | null)[]) {
+  const candidates = knownTunings.filter(({ tuning }) => tuning.length === labels.length);
+  const exact = candidates.find(({ tuning }) => hasNames(labels, tuning));
+  const lowered = loweredShifts(labels, candidates[0].tuning);
+  const known =
+    exact ??
+    (lowered
+      ? candidates[0]
+      : candidates.reduce((best, other) =>
+          distance(labels, other.tuning) < distance(labels, best.tuning) ? other : best,
+        ));
+  return { candidates, exact, lowered: exact && exact !== candidates[0] ? null : lowered, known };
 }
 
 function hasNames(labels: (Label | null)[], tuning: string[]): boolean {
@@ -1156,6 +1130,16 @@ class BarWriter {
 
     const split = [...grids.values()].map((grid) => ({ grid, pieces: this.splitGrid(grid) }));
     const count = split.reduce((most, { pieces }) => Math.max(most, pieces.length), 0);
+    if (split.length > 1 && count > 1) {
+      const { topLine, column } = split[1].grid;
+      this.issues.push({
+        kind: 'bar',
+        line: topLine.line + 1,
+        column: topLine.columnOf(column) + 1,
+        text: '',
+        message: 'The tracks no longer line up here, because this bar was split and is not equally wide in both.',
+      });
+    }
     for (let i = 0; i < count; i++) {
       this.addPieces(split.flatMap(({ grid, pieces }) => (pieces[i] ? [{ grid, ...pieces[i] }] : [])));
     }

@@ -384,16 +384,48 @@ describe('guitar and bass in one tab', () => {
     expect(result.issues).toEqual([]);
   });
 
-  test('tells instruments with as many strings apart by the names', () => {
-    const result = read(tab(block('A E C G', '-1---'), '', bass('-2---'), '', unnamed(bass('-3---')), '', guitar('-4---')));
-    expect(result.tracks.map(({ name }) => name)).toEqual(['Ukulele', 'Bass', 'Guitar']);
-    // The strings without names go with the closest block above.
-    expect(loadTracks(result).Bass.join(' ')).toContain('1:2/1 1:3/1');
+  test.each([
+    ['half a step lower', 'eb Bb Gb Db Ab Eb'],
+    ['open', 'D A G D A D'],
+  ])('reads a guitar block that is tuned %s later as the next bars of one track', (_, names) => {
+    const result = read(tab(guitar('-1---'), '', block(names, '-2---')));
+    expect(result.tracks.map(({ name }) => name)).toEqual(['Guitar']);
+    expect(load(result).bars).toEqual(['1:1', '1:2']);
+    expect(result.issues.length).toBeGreaterThan(0);
+    expect(result.issues.every(({ kind, message }) => kind === 'tuning' && message.includes('differently earlier'))).toBe(true);
   });
 
-  test('numbers tracks with the same name', () => {
-    const result = read(tab(guitar('-1---'), '', block('eb Bb Gb Db Ab Eb', '-2---')));
-    expect(loadTracks(result)).toEqual({ Guitar: ['1:1/1'], 'Guitar 2': ['1:2/1'] });
+  test.each([
+    ['the top four guitar strings', 'e B G D'],
+    ['a ukulele', 'A E C G'],
+    ['a banjo', 'D B G D G'],
+    ['a second guitar with 7 strings', 'e B G D A E B'],
+  ])('reports a block for %s, with and without a bass', (_, names) => {
+    const other = block(names, '-3---');
+    const lines = other.split('\n').map((_, i) => ['block', 8 + i]);
+
+    const alone = read(tab(guitar('-1---'), '', other));
+    expect(alone.tracks.map(({ name }) => name)).toEqual(['Guitar']);
+    expect(load(alone).bars).toEqual(['1:1']);
+    expect(alone.issues.map(({ kind, line }) => [kind, line])).toEqual(lines);
+
+    const withBass = read(tab(guitar('-1---'), '', other, '', bass('-2---')));
+    expect(loadTracks(withBass)).toEqual({ Guitar: ['1:1/1'], Bass: ['1:2/1'] });
+    expect(withBass.issues.map(({ kind, line }) => [kind, line])).toEqual(lines);
+  });
+
+  test('reads a tab for one other instrument', () => {
+    const result = read(tab(block('A E C G', '-1---'), '', block('A E C G', '-2---')));
+    expect(result.tracks.map(({ name }) => name)).toEqual(['Ukulele']);
+    expect(load(result).bars).toEqual(['1:1', '1:2']);
+    expect(result.issues).toEqual([]);
+  });
+
+  test('reads one unnamed guitar block next to several 5-string bass blocks', () => {
+    const low = (bar: string) => block('G D A E B', bar);
+    const result = read(tab(unnamed(guitar('-1---')), '', low('-2---'), '', low('-3---')));
+    expect(loadTracks(result)).toEqual({ Guitar: ['1:1/1', 'r/1'], Bass: ['1:2/1', '1:3/1'] });
+    expect(result.issues.map(({ kind }) => kind)).not.toContain('block');
   });
 
   test('keeps one track when a single string is tuned differently later', () => {
@@ -418,6 +450,20 @@ describe('guitar and bass in one tab', () => {
   ])('splits named blocks that touch, %s', (_, blocks) => {
     const result = read(tab(...blocks));
     expect(loadTracks(result)).toEqual({ Guitar: ['1:1/1', '1:3/1'], Bass: ['1:2/1', '1:4/1'] });
+    expect(result.issues).toEqual([]);
+  });
+
+  test.each([
+    ['guitar first', 'G D A E B', ['Guitar', 'Bass', 'Guitar', 'Bass']],
+    ['bass first', 'G D A E B', ['Bass', 'Guitar', 'Bass', 'Guitar']],
+    ['bass first with a dropped string', 'G D A E A', ['Bass', 'Guitar']],
+    ['one of each', 'G D A E B', ['Guitar', 'Bass']],
+  ])('splits named blocks that touch when the bass has 5 strings, %s', (_, names, order) => {
+    const blocks = order.map((name, i) => (name === 'Bass' ? block(names, `-${i}---`) : guitar(`-${i}---`)));
+    const result = read(tab(...blocks));
+    const barsOf = (name: string) => order.flatMap((other, i) => (other === name ? [`1:${i}/1`] : []));
+    expect(loadTracks(result)).toEqual({ Guitar: barsOf('Guitar'), Bass: barsOf('Bass') });
+    expect(result.tracks.find(({ name }) => name === 'Bass')?.tuning).toHaveLength(5);
     expect(result.issues).toEqual([]);
   });
 
@@ -463,6 +509,17 @@ describe('guitar and bass in one tab', () => {
     expect(Guitar.map((bar) => bar.split(' ').length)).toEqual([16, 16, 8]);
     expect(Bass.map((bar) => bar.replace(/\/.*/, ''))).toEqual(['1:5', 'r', '1:7']);
     expect(result.issues).toMatchObject([{ kind: 'bar', line: 1 }]);
+  });
+
+  test('says so when a split bar is not equally wide in both tracks', () => {
+    const long = `${'-1-2-3-4'.repeat(10)}-`;
+    const result = read(tab(guitar(long), '', bass(`-5${'-'.repeat(37)}-7${'-'.repeat(38)}`)));
+    loadTracks(result);
+    expect(result.issues).toMatchObject([
+      { kind: 'bar', line: 1, column: 3 },
+      { kind: 'bar', line: 8, column: 3 },
+    ]);
+    expect(result.issues[1].message).toContain('no longer line up');
   });
 
   test('keeps techniques inside their own track', () => {
@@ -901,8 +958,8 @@ describe('hostile input', () => {
     ['a deep indent', tab('D---1', 'A---1', 'D---1', `${fill('\t').slice(40)}F#--1`)],
     ['a whole song', fill(`${plain}\n\n`)],
     ['guitar and bass', fill(`${plain}\n\nG|-1-|\nD|---|\nA|---|\nE|---|\n\n`)],
-    ['more instruments than there can be tracks', fill([...'ABCDEFG'].flatMap((a) => [...'ABCDEFG'].map((b) => `${a}|1\n${b}|1\n${b}|1\n${a}|1\n\n`)).join(''))],
-    ['many short bars of many instruments', fill([4, 5, 6, 7, 8].map((n) => `|-1${'|-'.repeat(200)}\n`.repeat(n)).join('\n') + '\n')],
+    ['named guitar and bass blocks that touch', fill('E|1\nB|1\nG|1\nD|1\nA|1\nE|1\nG|1\nD|1\nA|1\nE|1\nB|1\n')],
+    ['many short bars in blocks with different string counts', fill([4, 5, 6, 7, 8].map((n) => `|-1${'|-'.repeat(200)}\n`.repeat(n)).join('\n') + '\n')],
   ])('reads the largest input in linear time: %s', (_, text) => {
     const start = performance.now();
     const result = readTextTab(text);
