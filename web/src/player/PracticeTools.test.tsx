@@ -438,14 +438,20 @@ test('each track has its own Mute and Solo, and a track can be both', async () =
   expect(asked()).toEqual({ ...DEFAULT_PRACTICE, muted: [2], soloed: [2] });
 });
 
-/** A screen of a given size in pixels. It answers max-width and max-height questions, and says when it is turned to another size. */
+/** A screen of a given size in pixels. It answers questions about the least and greatest width and height, and says when it is turned to another size. */
 function screenOf(width: number, height: number) {
   const listeners = new Set<() => void>();
   vi.stubGlobal('matchMedia', (query: string) => ({
     get matches() {
       return query.split(',').some((part) => {
-        const [, side, most] = /max-(width|height): (\d+)px/.exec(part) ?? [];
-        return most !== undefined && (side === 'width' ? width : height) <= Number(most);
+        const limits = Array.from(part.matchAll(/\((min|max)-(width|height): (\d+)px\)/g));
+        return (
+          limits.length > 0 &&
+          limits.every(([, limit, side, px]) => {
+            const size = side === 'width' ? width : height;
+            return limit === 'min' ? size >= Number(px) : size <= Number(px);
+          })
+        );
       });
     },
     addEventListener: (_: string, listener: () => void) => listeners.add(listener),
@@ -458,18 +464,35 @@ function screenOf(width: number, height: number) {
       listeners.forEach((each) => each());
     });
 }
-const tools = () => screen.queryByRole('group', { name: 'Practice tools' });
+
+/**
+ * Opens a tab on a screen of this size, laid out as the style sheets say for it. What the styles put away
+ * is then not found by its role, as a person does not find it. Gives the way to turn the screen to another size.
+ */
+async function openTabOn(width: number, height: number) {
+  const styles = tokens + lookStyles + appStyles + playerStyles + practiceStyles;
+  const turnScreen = screenOf(width, height);
+  await openTab();
+  applyLayout(styles, width, height);
+  return (nextWidth: number, nextHeight: number) => {
+    // The sheet of the size before is the last one put in the page.
+    document.head.querySelector('style:last-of-type')!.remove();
+    applyLayout(styles, nextWidth, nextHeight);
+    turnScreen(nextWidth, nextHeight);
+  };
+}
+
+/** The tools as a person finds them: nothing while they are put away. */
+const tools = () => screen.queryByRole('slider', { name: 'Speed %' })?.closest<HTMLElement>('.practice') ?? null;
 const practiceKey = () => screen.queryByRole('button', { name: 'Practice' });
 
+// Beside the library the tools are shown at once only where the window is wide and high enough for them and the tab.
 test.each([
-  [641, 900],
-  [768, 1024],
-  [1024, 500],
-  [1366, 650],
+  [1101, 801],
+  [1440, 900],
   [1920, 1080],
 ])('on a %i by %i screen the tools are shown, with no Practice key', async (width, height) => {
-  screenOf(width, height);
-  await openTab();
+  await openTabOn(width, height);
 
   expect(tools()).not.toBeNull();
   expect(practiceKey()).toBeNull();
@@ -480,9 +503,19 @@ test.each([
   // A phone held sideways gets the phone layout, so it has the Practice key too.
   [844, 390],
   [932, 499],
+  // Beside the library, in a window that is narrow or low: the tools would take the room of the tab.
+  [641, 800],
+  [700, 900],
+  [768, 1024],
+  [820, 1180],
+  [1100, 1400],
+  [1024, 500],
+  [1024, 768],
+  [1280, 720],
+  [1366, 768],
+  [1920, 800],
 ])('on a %i by %i screen the Practice key shows and hides the tools, which play the tab the same way', async (width, height) => {
-  screenOf(width, height);
-  await openTab();
+  await openTabOn(width, height);
   expect(lit('Practice')).toBe(false);
   expect(tools()).toBeNull();
 
@@ -502,22 +535,69 @@ test.each([
   expect(lit('Auto-scroll')).toBe(false);
 });
 
-test('a tablet turned on its side shows the tools, and turned back puts them away', async () => {
-  const turnTo = screenOf(600, 960);
-  await openTab();
+test('a window made large enough shows the tools, and made small again puts them away', async () => {
+  const sizeTo = await openTabOn(1024, 768);
   expect(tools()).toBeNull();
 
-  turnTo(960, 600);
+  sizeTo(1440, 900);
   expect(tools()).not.toBeNull();
   expect(practiceKey()).toBeNull();
+  sizeTo(1024, 768);
+  expect(tools()).toBeNull();
+  expect(lit('Practice')).toBe(false);
+});
+
+test('tools opened in a small window stay open when it is made larger and small again', async () => {
+  const sizeTo = await openTabOn(1280, 720);
+  fireEvent.click(key('Practice'));
+
+  sizeTo(1440, 900);
+  expect(tools()).not.toBeNull();
+  sizeTo(1280, 720);
+  expect(tools()).not.toBeNull();
+  expect(lit('Practice')).toBe(true);
+});
+
+test('a small tablet has one Practice key whichever way it is held, with the tools put away behind it', async () => {
+  const turnTo = await openTabOn(600, 960);
+  expect(tools()).toBeNull();
+  expect(lit('Practice')).toBe(false);
+
+  // On its side it is wider than a phone, and too low for the tools and the tab.
+  turnTo(960, 600);
+  expect(tools()).toBeNull();
+  expect(lit('Practice')).toBe(false);
+  fireEvent.click(key('Practice'));
+  expect(tools()).not.toBeNull();
+
   turnTo(600, 960);
   expect(tools()).toBeNull();
-  expect(practiceKey()).not.toBeNull();
+  expect(lit('Practice')).toBe(false);
+});
+
+test('the Practice key beside the library keeps the focus when it is pressed', async () => {
+  await openTabOn(768, 1024);
+
+  key('Practice').focus();
+  fireEvent.click(key('Practice'));
+  expect(document.activeElement).toBe(key('Practice'));
+  fireEvent.click(key('Practice'));
+  expect(document.activeElement).toBe(key('Practice'));
+});
+
+test('the Practice key is one of the tools, and a screen reader is told what the group is', async () => {
+  await openTabOn(1024, 768);
+
+  const group = screen.getByRole('group', { name: 'Practice tools' });
+  expect(group.contains(key('Practice'))).toBe(true);
+  fireEvent.click(key('Practice'));
+  expect(group.contains(tools())).toBe(true);
+  // The group has no box, so the key and the tools are laid out among the other keys under the tab.
+  expect(getComputedStyle(group).display).toBe('contents');
 });
 
 test('a phone turned on its side keeps the tools put away behind the Practice key', async () => {
-  const turnTo = screenOf(390, 844);
-  await openTab();
+  const turnTo = await openTabOn(390, 844);
   fireEvent.click(key('Practice'));
   expect(tools()).not.toBeNull();
 
@@ -527,13 +607,6 @@ test('a phone turned on its side keeps the tools put away behind the Practice ke
   fireEvent.click(key('Practice'));
   expect(tools()).toBeNull();
 });
-
-/** Opens a tab on a screen of this size, laid out as the style sheets say for it. */
-async function openTabOn(width: number, height: number) {
-  screenOf(width, height);
-  await openTab();
-  applyLayout(tokens + lookStyles + appStyles + playerStyles + practiceStyles, width, height);
-}
 
 /** A length of the style sheets in pixels, on a screen of this height. It knows px, dvh, min, max, taking away, and the look's own measures. */
 function pixels(length: string, height: number) {
@@ -552,42 +625,79 @@ function pixels(length: string, height: number) {
   return difference(rest);
 }
 const keyHeight = (name: string) => getComputedStyle(key(name)).height;
+/** The room beside the lettering of a key. */
+const keyPad = (name: string) => getComputedStyle(key(name).querySelector('.key-cap')!).paddingLeft;
 
 /**
  * The greatest height of the tools on a screen of this height. The test environment works lengths out
  * for its own window only, so the tools are checked to take the look's measure, which is worked out here.
+ * In a narrow window they give up `less` pixels of it, the height of the Practice key.
  */
-function toolsAtMost(height: number) {
+function toolsAtMost(height: number, less = 0) {
   const measure = getComputedStyle(document.documentElement).getPropertyValue('--tools-tall');
-  expect(parseFloat(getComputedStyle(tools()!).maxHeight)).toBeCloseTo(pixels(measure, innerHeight));
-  return pixels(measure, height);
+  expect(parseFloat(getComputedStyle(tools()!).maxHeight)).toBeCloseTo(pixels(measure, innerHeight) - less);
+  return pixels(measure, height) - less;
 }
 
 // Beside the library the tab's window gets the height the keys leave. Three rows of full-size keys under
 // the transport leave a laptop's window too little for the strings and the sheet.
 test.each([
-  [1366, 650],
-  [1280, 720],
-  [1024, 768],
-])('on a %i by %i screen the keys under the tab are smaller and the tools take under a quarter of the height', async (width, height) => {
+  [1366, 650, 0],
+  [1280, 720, 0],
+  // Narrow as well as low: the Practice key has a row of its own, and the tools give up its height.
+  [1024, 768, 40],
+])('on a %i by %i screen the keys under the tab are smaller and the opened tools take under a quarter of the height', async (width, height, less) => {
   await openTabOn(width, height);
+  fireEvent.click(key('Practice'));
 
-  expect([keyHeight('Restart'), keyHeight('Sheet'), keyHeight('Set loop'), keyHeight('Mute Bass')]).toEqual(Array(4).fill('40px'));
-  expect(toolsAtMost(height)).toBeLessThan(height / 4);
+  expect([keyHeight('Restart'), keyHeight('Sheet'), keyHeight('Practice'), keyHeight('Set loop'), keyHeight('Mute Bass')]).toEqual(
+    Array(5).fill('40px'),
+  );
+  // Narrower too, so that Notes and Sheet share a row in the narrowest window.
+  expect([keyPad('Notes'), keyPad('Sheet'), keyPad('Practice')]).toEqual(Array(3).fill('12px'));
+  expect(toolsAtMost(height, less)).toBeLessThan(height / 4);
 });
 
 test.each([
   // High enough for the tools of a tab with two rows of tracks.
   [1440, 900, 250],
   [1920, 1080, 378],
-  // A tablet held upright: the keys wrap into many rows there, and the tools may not take the window's room.
-  [768, 1024, 264],
-  [820, 1180, 413],
 ])('on a %i by %i screen the keys keep their size, and the tools take at most %i pixels', async (width, height, most) => {
   await openTabOn(width, height);
 
   expect([keyHeight('Restart'), keyHeight('Sheet'), keyHeight('Set loop'), keyHeight('Mute Bass')]).toEqual(Array(4).fill('48px'));
+  expect(keyPad('Notes')).toBe('14px');
   expect(toolsAtMost(height)).toBe(most);
+});
+
+// A tablet held upright: the keys wrap into many rows there, and the tools may not take the window's room.
+test.each([
+  [768, 1024, 216],
+  [820, 1180, 365],
+])('on a %i by %i screen the keys keep their size, and the opened tools take at most %i pixels', async (width, height, most) => {
+  await openTabOn(width, height);
+  fireEvent.click(key('Practice'));
+
+  expect([keyHeight('Restart'), keyHeight('Sheet'), keyHeight('Practice'), keyHeight('Set loop'), keyHeight('Mute Bass')]).toEqual(
+    Array(5).fill('48px'),
+  );
+  expect(keyPad('Notes')).toBe('14px');
+  expect(toolsAtMost(height, 48)).toBe(most);
+  // The tools are taller than their box, so the knob is at its top and not half way down.
+  expect(getComputedStyle(tools()!).alignItems).toBe('flex-start');
+});
+
+// Narrower than a tablet the keys stand one or two to a row, and the tab's window has little left.
+test.each([
+  [641, 800, '40px', 86],
+  [700, 900, '48px', 106],
+  [767, 1024, '48px', 106],
+])('on a %i by %i screen two rows of the opened tools show: keys of %s, at most %i pixels', async (width, height, tall, most) => {
+  await openTabOn(width, height);
+  fireEvent.click(key('Practice'));
+
+  expect(keyHeight('Set loop')).toBe(tall);
+  expect(parseFloat(getComputedStyle(tools()!).maxHeight)).toBe(most);
 });
 
 test.each([
@@ -615,6 +725,7 @@ test('beside the library the sheet keeps a least height, and the notes display g
 
 test('the unseen names in the track keys stay inside the tools, so they cannot make the page longer', async () => {
   await openTabOn(1280, 720);
+  fireEvent.click(key('Practice'));
 
   // An unseen name is placed from the nearest box that is itself placed. Without one, it lies outside the
   // tools when they scroll, below the end of the page.

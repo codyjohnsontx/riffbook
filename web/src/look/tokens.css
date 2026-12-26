@@ -176,6 +176,7 @@
   --tools-tall: min(var(--tools-most), max(var(--tools-least), 100dvh - var(--tools-leave)));
   /* In a low window beside the library the keys under the tab, their gaps, the play key and the knob are smaller. */
   --low-key-height: 40px;
+  --low-key-cap-pad: 12px;
   --low-gap-small: 6px;
   --low-play-key: 58px;
   --low-knob: 38px;

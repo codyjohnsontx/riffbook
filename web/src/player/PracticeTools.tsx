@@ -1,6 +1,7 @@
 // The practice tools under the transport: speed, loop, metronome, count-in,
 // and mute and solo for each track. They only show the settings and ask for
 // changes; the screen keeps them and the player (engine.ts) acts on them.
+import { useState } from 'react';
 import { Knob } from '../look/Knob.tsx';
 import { LitButton } from '../look/LitButton.tsx';
 import type { TrackInfo } from './notes.ts';
@@ -36,7 +37,29 @@ function loopReading(loop: Practice['loop']) {
   return { words: `Loop: bars ${loop.from + 1} to ${loop.to + 1}`, digits: `${loop.from + 1}-${loop.to + 1}` };
 }
 
-export function PracticeTools({
+/**
+ * The tools, with a Practice key of their own. The styles (practice.css) show
+ * the key only beside the library in a window that is narrow or low, a
+ * tablet's or a small laptop's for one: the tools would take the room of the
+ * tab there, so they are put away until the key is lit. In every other
+ * window the key is not shown and the tools always are. On a phone the
+ * screen has its own Practice key, and brings these tools in only while that
+ * one is lit.
+ */
+export function PracticeTools(props: PracticeToolsProps) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className={open ? 'practice-fold open' : 'practice-fold'} role="group" aria-label="Practice tools">
+      <LitButton pressed={open} onClick={() => setOpen(!open)}>
+        Practice
+      </LitButton>
+      <Tools {...props} />
+    </div>
+  );
+}
+
+function Tools({
   practice,
   onChange,
   tracks,
@@ -52,7 +75,7 @@ export function PracticeTools({
   const reading = loopReading(loop);
 
   return (
-    <div className="practice" role="group" aria-label="Practice tools">
+    <div className="practice">
       <Knob
         name="Speed %"
         value={speed}

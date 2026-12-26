@@ -8,8 +8,15 @@
  * ---- The tools: the speed knob with two rows of keys beside it (speed, then
  * loop and clicks), and the tracks under them. They wrap where the plate is
  * narrow.
+ *
+ * The group they are in has no box of its own, so its Practice key and the
+ * tools sit among the keys under the tab as if they were two of them.
  */
-.player-keys > .practice {
+.practice-fold {
+  display: contents;
+}
+
+.practice-fold > .practice {
   display: flex;
   flex: 1 1 100%;
   flex-wrap: wrap;
@@ -77,7 +84,7 @@
  * would lie below its end and make it longer.
  */
 @media (min-width: 641px) and (min-height: 500px) {
-  .player-keys > .practice {
+  .practice-fold > .practice {
     position: relative;
     max-height: var(--tools-tall);
     /* Room for the edges of the keys, which a scrolling box would cut off. */
@@ -95,6 +102,29 @@
 }
 
 /*
+ * Beside the library in a window that is narrow or low, a tablet's or a small
+ * laptop's for one, the tools would take the room of the tab. They are put
+ * away there until their Practice key is lit, as on a phone.
+ */
+@media (min-width: 641px) and (min-height: 500px) and (max-width: 1100px),
+  (min-width: 641px) and (min-height: 500px) and (max-height: 800px) {
+  .practice-fold:not(.open) > .practice {
+    display: none;
+  }
+}
+
+/*
+ * Everywhere else that key is not shown: a wide and high window has room for
+ * the tools and the tab, and on a phone the screen has a Practice key of its
+ * own, which brings the tools in.
+ */
+@media (max-width: 640px), (max-height: 499px), (min-width: 1101px) and (min-height: 801px) {
+  .practice-fold > .key {
+    display: none;
+  }
+}
+
+/*
  * A low window beside the library, a laptop's for one: three rows of keys
  * under the transport would leave the tab's window less than the strings and
  * the sheet need. So every key under the tab is a little smaller there, and
@@ -103,9 +133,34 @@
 @media (min-width: 641px) and (min-height: 500px) and (max-height: 800px) {
   .player-keys {
     --key-height: var(--low-key-height);
+    --key-cap-pad: var(--low-key-cap-pad);
     --gap-small: var(--low-gap-small);
     --play-key: var(--low-play-key);
     --knob: var(--low-knob);
+  }
+}
+
+/*
+ * A narrow window beside the library, a tablet's held upright for one: the
+ * Practice key mostly has a row of its own there, so the open tools give up
+ * a key's height for it and the tab keeps what it had. The tools are much
+ * taller than their box there, so the knob starts at its top, where it is
+ * seen before anything is scrolled.
+ */
+@media (min-width: 641px) and (max-width: 1100px) and (min-height: 500px) {
+  .practice-fold > .practice {
+    align-items: flex-start;
+    max-height: calc(var(--tools-tall) - var(--key-height));
+  }
+}
+
+/*
+ * Narrower than a tablet the keys stand one or two to a row, and the tab has
+ * little left. Of the open tools two rows show and the rest are scrolled to.
+ */
+@media (min-width: 641px) and (max-width: 767px) and (min-height: 500px) {
+  .practice-fold > .practice {
+    max-height: calc(2 * var(--key-height) + var(--gap-small));
   }
 }
 
