@@ -44,6 +44,9 @@ export function readScore(bytes: Uint8Array, format: string | null): Score {
   return score;
 }
 
+/** A first drawing that has not finished after this long counts as failed. */
+export const DRAWING_GIVE_UP_AFTER_MS = 30_000;
+
 export type Rect = { x: number; y: number; width: number; height: number };
 
 /** What the sounds are doing: still on their way, ready to play, or failed to load. */
@@ -162,6 +165,7 @@ export function prefersReducedMotion() {
 /**
  * Starts alphaTab drawing one track of a score into `host`, and gets its
  * player ready to play the whole score. The sounds are fetched straight away.
+ * A first drawing that takes too long is reported through `onError`.
  */
 export function createSheet(
   host: HTMLElement,
@@ -217,6 +221,11 @@ export function createSheet(
   settings.player.scrollMode = alphaTab.ScrollMode.Off;
 
   const api = new alphaTab.AlphaTabApi(host, settings);
+  // alphaTab draws in a worker file and says nothing when that file does not load, so the wait for the first drawing has an end.
+  const givingUp = setTimeout(events.onError, DRAWING_GIVE_UP_AFTER_MS);
+  const answered = () => clearTimeout(givingUp);
+  api.postRenderFinished.on(answered);
+  api.renderer.error.on(answered);
   api.postRenderFinished.on(events.onDrawn);
   api.renderer.error.on(events.onError);
 
@@ -408,6 +417,7 @@ export function createSheet(
     },
     destroy() {
       stopWaitingForSound();
+      answered();
       api.destroy();
     },
   };

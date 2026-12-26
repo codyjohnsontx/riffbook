@@ -46,6 +46,10 @@ export type Moment = {
   notes: NoteMark[];
 };
 
+// alphaTab's marks for a bar that repeats earlier ones, kept as types so nothing of alphaTab is loaded here.
+const NO_SIMILE: model.SimileMark.None = 0;
+const SIMPLE_SIMILE: model.SimileMark.Simple = 1;
+
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
 /**
@@ -55,6 +59,20 @@ const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 
  */
 function frettedStaff(track: model.Track) {
   return track.staves.find((staff) => !staff.isPercussion && staff.showTablature && staff.tuning.length > 0);
+}
+
+/**
+ * The bar whose written notes a bar plays. A bar with a repeat sign has none
+ * of its own: a simple sign plays the bar before, a two-bar sign the bar two
+ * before, and that bar can carry a sign too.
+ */
+function writtenBar(staff: model.Staff, barIndex: number) {
+  let index = barIndex;
+  while (index >= 0 && staff.bars[index].simileMark !== NO_SIMILE) {
+    index -= staff.bars[index].simileMark === SIMPLE_SIMILE ? 1 : 2;
+  }
+  // A sign with nothing before it to repeat leaves the bar as it is written.
+  return index >= 0 ? index : barIndex;
 }
 
 export function trackInfos(score: Score): TrackInfo[] {
@@ -78,11 +96,12 @@ export function trackInfos(score: Score): TrackInfo[] {
 export function barMoments(score: Score, trackIndex: number, barIndex: number, times?: PlayedTimes | null): Moment[] {
   const track = score.tracks[trackIndex];
   const staff = track && frettedStaff(track);
-  const bar = staff?.bars[barIndex];
-  const masterBar = score.masterBars[barIndex];
-  if (!staff || !bar || !masterBar) {
+  if (!staff || !staff.bars[barIndex] || !score.masterBars[barIndex]) {
     return [];
   }
+  const written = writtenBar(staff, barIndex);
+  const bar = staff.bars[written];
+  const masterBar = score.masterBars[written];
 
   const stringCount = staff.tuning.length;
   const byStart = new Map<number, NoteMark[]>();
