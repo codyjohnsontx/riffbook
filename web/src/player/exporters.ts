@@ -144,8 +144,9 @@ function moveWrittenPitches(staff: alphaTab.model.Staff, semitones: number) {
  * it is written, and alphaTab's exporter leaves that out, so the file would
  * sound different from the open tab. The file is made from a copy in which
  * such a part is written as it sounds: its strings are tuned up or down by
- * that much, which keeps every string and fret, and notes written as pitches
- * are moved.
+ * that much, and notes written as pitches are moved. The file sounds the same
+ * and stores the same strings and frets. The numbers on alphaTab's drawn sheet
+ * can differ, because it adds the setting to the frets it draws.
  */
 function writeGuitarPro(openScore: Score) {
   let score = openScore;
@@ -199,7 +200,7 @@ export const EXPORT_FORMATS: ExportFormat[] = [
     extension: 'gp',
     mime: 'application/octet-stream',
     about: 'The tab, for Guitar Pro 7 and later.',
-    loses: 'Some details change: bends and whammy bar moves with more than three points are simplified or left out, and slurs, trill speed, and volume and balance changes during the tune are lost.',
+    loses: 'Some details change: bends and whammy bar moves with more than three points are simplified or left out, a bend grace note becomes a full note and makes the rest of its bar late, and slurs, trill speed, and volume and balance changes during the tune are lost.',
     write: writeGuitarPro,
   },
   {

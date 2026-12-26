@@ -260,6 +260,17 @@ describe('a Guitar Pro 7 file changes or leaves out what the menu says it does',
     expect(whammyOf(exported(score))).toEqual(after);
   });
 
+  test('a bend grace note, which makes the notes after it late', () => {
+    const startsOf = (score: Score) => score.tracks[0].staves[0].bars[0].voices[0].beats.map((beat) => beat.playbackStart);
+    // Two quarter notes (960 ticks each), an eighth (480) as a bend grace note, and a half note.
+    const score = read('3.3.4 3.3.4 2.3.8{gr b} 3.3.2');
+
+    // The grace note takes its time from the half note, which otherwise starts at 1920.
+    expect(startsOf(score)).toEqual([0, 960, 1920, 2160]);
+    // As a full eighth note it lasts all of its 480 ticks.
+    expect(startsOf(exported(score))).toEqual([0, 960, 1920, 2400]);
+  });
+
   test('the speed of a trill', () => {
     const { ThirtySecond, Sixteenth } = alphaTab.model.Duration;
     const speedOf = (score: Score) => firstBeat(score).notes[0].trillSpeed;
