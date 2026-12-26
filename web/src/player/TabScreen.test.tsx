@@ -2,9 +2,12 @@ import * as alphaTab from '@coderline/alphatab';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import { RETRY_EVERY_MS } from '../app/api.ts';
 import appStyles from '../app/App.css?raw';
 import { App } from '../app/App.tsx';
 import libraryStyles from '../library/library.css?raw';
+import tokens from '../look/tokens.css?raw';
+import { applyLayout } from '../test-layout.ts';
 import type { Sheet, SheetEvents } from './engine.ts';
 import { longStudy } from './fixtures/long-study.ts';
 import porchSteps from './fixtures/porch-steps.alphatex?raw';
@@ -80,7 +83,7 @@ async function openPorchSteps() {
   answers[CONTENT] = file(text(porchSteps), 'alphatex');
   openTab();
   await screen.findByRole('heading', { name: 'Porch Steps' });
-  // The sheet is made a moment after the tab is drawn.
+  // The sheet is started a moment after the screen is shown.
   await waitFor(() => expect(createSheet).toHaveBeenCalled());
 }
 
@@ -514,6 +517,50 @@ test('a tab that does not exist says so', async () => {
 
   expect((await screen.findByRole('alert')).textContent).toBe('This tab does not exist. It may have been deleted.');
   expect(createSheet).not.toHaveBeenCalled();
+});
+
+test('once a tab is known not to exist, its file is not asked for again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  answers[TAB] = status(404);
+  // The server is still waking for the file, which the app would go on asking for.
+  answers[CONTENT] = status(503);
+  openTab();
+  expect((await screen.findByRole('alert')).textContent).toBe('This tab does not exist. It may have been deleted.');
+
+  const asked = () => fetchMock.mock.calls.filter(([input]) => input === CONTENT).length;
+  const before = asked();
+  await act(() => vi.advanceTimersByTimeAsync(3 * RETRY_EVERY_MS));
+  expect(asked()).toBe(before);
+  expect(screen.queryByText('Waking the server', { exact: false })).toBeNull();
+});
+
+test.each([
+  [390, 844],
+  // A phone held sideways: the notes and the sheet do not fit a window as low as the screen.
+  [844, 390],
+  [932, 430],
+])('on a %i by %i screen the window is at least 460 pixels high, and the page scrolls', async (width, height) => {
+  await openPorchSteps();
+  applyLayout(tokens + appStyles + playerStyles, width, height);
+
+  expect(getComputedStyle(document.querySelector('.player-window')!).flexBasis).toBe('460px');
+  expect(getComputedStyle(document.querySelector('.frame')!).height).toBe('auto');
+});
+
+test.each([
+  [1024, 600],
+  [1440, 900],
+])('on a %i by %i screen the window has no least height, and the frame fits the screen', async (width, height) => {
+  await openPorchSteps();
+  applyLayout(tokens + appStyles + playerStyles, width, height);
+
+  const window = getComputedStyle(document.querySelector('.player-window')!);
+  expect(window.flexBasis).toBe('0%');
+  expect(window.minHeight).toBe('0px');
+  expect(getComputedStyle(document.querySelector('.frame')!).height).not.toBe('auto');
 });
 
 test('a tab that fails to load can be tried again', async () => {

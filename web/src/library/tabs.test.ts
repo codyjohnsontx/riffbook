@@ -29,13 +29,8 @@ test('last played counts calendar days, not 24 hour spans', () => {
 });
 
 test('a week or more back, last played is a date: the day in this year, the month in an older one', () => {
-  const thisYear = lastPlayed(at(2026, 12, 17), now);
-  expect(thisYear).toMatch(/^Played .*17/);
-  expect(thisYear).not.toContain('2026');
-
-  const older = lastPlayed(at(2025, 3, 12), now);
-  expect(older).toMatch(/^Played .*2025/);
-  expect(older).not.toContain('12');
+  expect(lastPlayed(at(2026, 12, 17), now)).toBe('Played Dec 17');
+  expect(lastPlayed(at(2025, 3, 12), now)).toBe('Played Mar 2025');
 });
 
 test('a time the device clock puts in the future, or one that is not a time, does not break the row', () => {

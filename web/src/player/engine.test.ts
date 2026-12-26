@@ -1,6 +1,13 @@
 import * as alphaTab from '@coderline/alphatab';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createSheet, HELD_AFTER_MS, JUMP_WAIT_MS, readScore, STALLED_AFTER_MS } from './engine.ts';
+import {
+  createSheet,
+  DRAWING_GIVE_UP_AFTER_MS,
+  HELD_AFTER_MS,
+  JUMP_WAIT_MS,
+  readScore,
+  STALLED_AFTER_MS,
+} from './engine.ts';
 import type { Sheet, SheetEvents, SheetLook } from './engine.ts';
 import type { Score } from './notes.ts';
 import { DEFAULT_PRACTICE } from './practice.ts';
@@ -120,6 +127,9 @@ const alphaTabApi = vi.hoisted(() => {
         this.player.output = { context: this.context };
       }
     }
+    drawingFinishes() {
+      this.postRenderFinished.trigger();
+    }
     soundFontLoadFails() {
       this.error.trigger();
       this.player.soundFontLoadFailed.trigger();
@@ -182,6 +192,7 @@ const playerAt = (currentTick: number, isSeek = false, originalTempo?: number) =
   alphaTabApi.made.playerPositionChanged.trigger({ currentTick, isSeek, originalTempo });
 
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.clearAllMocks();
   open('3.3.4 5.3 7.3 8.3 | r.1 | r.1 | r.1 | 3.3.1');
 });
@@ -198,6 +209,26 @@ test('a SoundFont that does not load is not reported as a failed drawing', () =>
 test('a drawing that fails is reported once', () => {
   alphaTabApi.made.drawingFails();
   expect(onError).toHaveBeenCalledTimes(1);
+});
+
+test('a first drawing that never finishes is reported as failed, once', () => {
+  // alphaTab says nothing when its worker file does not load.
+  vi.advanceTimersByTime(DRAWING_GIVE_UP_AFTER_MS - 1);
+  expect(onError).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(onError).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(DRAWING_GIVE_UP_AFTER_MS);
+  expect(onError).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['finished', () => alphaTabApi.made.drawingFinishes(), 0],
+  ['failed', () => alphaTabApi.made.drawingFails(), 1],
+  ['was closed', () => sheet.destroy(), 0],
+])('a drawing that %s in time is not reported again later', (_, happens, reports) => {
+  happens();
+  vi.advanceTimersByTime(DRAWING_GIVE_UP_AFTER_MS);
+  expect(onError).toHaveBeenCalledTimes(reports);
 });
 
 test('the sounds are reported on their way with how much has arrived, then ready', () => {

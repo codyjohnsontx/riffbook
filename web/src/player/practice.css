@@ -70,9 +70,9 @@
  * Wider than a phone the tab's window gets what the keys leave, so the tools
  * are kept from taking it all: they have a greatest height and scroll past
  * it, and of a file with many tracks two rows show and the rest are scrolled
- * to. On a phone the page scrolls instead.
+ * to. On a phone, and on a phone held sideways, the page scrolls instead.
  */
-@media (min-width: 641px) {
+@media (min-width: 641px) and (min-height: 500px) {
   .player-keys > .practice {
     max-height: var(--tools-tall);
     /* Room for the edges of the keys, which a scrolling box would cut off. */
@@ -132,8 +132,8 @@
   pointer-events: none;
 }
 
-/* Phone width: each part of the tools is a row that fills the screen, as the keys above them are. */
-@media (max-width: 640px) {
+/* Phone width, or a phone held sideways: each part of the tools is a row that fills the screen, as the keys above them are. */
+@media (max-width: 640px), (max-height: 499px) {
   .practice .key-group,
   .practice .key-group > .key,
   .practice-rows > .practice-row > .key,

@@ -69,6 +69,8 @@ function OpenTab({ tabId }: { tabId: string }) {
       (error: unknown) => {
         if (!controller.signal.aborted) {
           setState({ status: error instanceof ApiError && error.status === 404 ? 'missing' : 'failed' });
+          // The other request may still be waiting for the server; its answer is of no use now.
+          controller.abort();
         }
       },
     );

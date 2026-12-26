@@ -432,36 +432,50 @@ test('each track has its own Mute and Solo, and a track can be both', async () =
   expect(asked()).toEqual({ ...DEFAULT_PRACTICE, muted: [2], soloed: [2] });
 });
 
-/** A screen of a given width in pixels. It answers max-width questions, and says when it is turned to another width. */
-function screenOfWidth(width: number) {
+/** A screen of a given size in pixels. It answers max-width and max-height questions, and says when it is turned to another size. */
+function screenOf(width: number, height: number) {
   const listeners = new Set<() => void>();
   vi.stubGlobal('matchMedia', (query: string) => ({
     get matches() {
-      const most = /max-width: (\d+)px/.exec(query);
-      return most !== null && width <= Number(most[1]);
+      return query.split(',').some((part) => {
+        const [, side, most] = /max-(width|height): (\d+)px/.exec(part) ?? [];
+        return most !== undefined && (side === 'width' ? width : height) <= Number(most);
+      });
     },
     addEventListener: (_: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }));
-  return (next: number) =>
+  return (nextWidth: number, nextHeight: number) =>
     act(() => {
-      width = next;
+      width = nextWidth;
+      height = nextHeight;
       listeners.forEach((each) => each());
     });
 }
 const tools = () => screen.queryByRole('group', { name: 'Practice tools' });
 const practiceKey = () => screen.queryByRole('button', { name: 'Practice' });
 
-test.each([641, 768, 1024, 1920])('on a screen %i pixels wide the tools are shown, with no Practice key', async (width) => {
-  screenOfWidth(width);
+test.each([
+  [641, 900],
+  [768, 1024],
+  [1024, 500],
+  [1366, 650],
+  [1920, 1080],
+])('on a %i by %i screen the tools are shown, with no Practice key', async (width, height) => {
+  screenOf(width, height);
   await openTab();
 
   expect(tools()).not.toBeNull();
   expect(practiceKey()).toBeNull();
 });
 
-test('at phone width the Practice key shows and hides the tools, which play the tab the same way', async () => {
-  screenOfWidth(640);
+test.each([
+  [640, 900],
+  // A phone held sideways gets the phone layout, so it has the Practice key too.
+  [844, 390],
+  [932, 499],
+])('on a %i by %i screen the Practice key shows and hides the tools, which play the tab the same way', async (width, height) => {
+  screenOf(width, height);
   await openTab();
   expect(lit('Practice')).toBe(false);
   expect(tools()).toBeNull();
@@ -482,17 +496,30 @@ test('at phone width the Practice key shows and hides the tools, which play the 
   expect(lit('Auto-scroll')).toBe(false);
 });
 
-test('a phone turned on its side shows the tools, and turned back puts them away', async () => {
-  const turnTo = screenOfWidth(390);
+test('a tablet turned on its side shows the tools, and turned back puts them away', async () => {
+  const turnTo = screenOf(600, 960);
   await openTab();
   expect(tools()).toBeNull();
 
-  turnTo(844);
+  turnTo(960, 600);
   expect(tools()).not.toBeNull();
   expect(practiceKey()).toBeNull();
-  turnTo(390);
+  turnTo(600, 960);
   expect(tools()).toBeNull();
   expect(practiceKey()).not.toBeNull();
+});
+
+test('a phone turned on its side keeps the tools put away behind the Practice key', async () => {
+  const turnTo = screenOf(390, 844);
+  await openTab();
+  fireEvent.click(key('Practice'));
+  expect(tools()).not.toBeNull();
+
+  turnTo(844, 390);
+  expect(tools()).not.toBeNull();
+  expect(lit('Practice')).toBe(true);
+  fireEvent.click(key('Practice'));
+  expect(tools()).toBeNull();
 });
 
 const changed: Practice = { speed: 70, loop: { from: 2, to: 4 }, metronome: true, countIn: true, muted: [1], soloed: [0] };

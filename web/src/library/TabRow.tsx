@@ -29,9 +29,9 @@ function reasonFor(error: unknown, fallback: string) {
 }
 
 /**
- * One tab in the library list: its title as a link that opens it, the facts
- * about it, and a key that turns the row into a rename form. Delete is
- * in that form and asks before it deletes.
+ * One tab in the library list: its title as a link that opens it with the
+ * artist beside it, the facts about it, and a key that turns the row into a
+ * rename form. Delete is in that form and asks before it deletes.
  */
 export function TabRow({ tab, open, now, onHold, onRelease, onRenamed, onDeleted }: TabRowProps) {
   const [mode, setMode] = useState<'row' | 'rename' | 'confirm'>('row');
@@ -180,9 +180,13 @@ export function TabRow({ tab, open, now, onHold, onRelease, onRenamed, onDeleted
 
   return (
     <li className={open ? 'tab-row is-open' : 'tab-row'}>
-      <Link className="tab-link as-typed" to={`/tabs/${tab.id}`} aria-current={open ? 'page' : undefined}>
-        {tab.title}
-      </Link>
+      {/* The line is cut to fit; pointing at the row shows it whole. */}
+      <p className="tab-name as-typed" title={tab.artist ? `${tab.title} · ${tab.artist}` : tab.title}>
+        <Link className="tab-link" to={`/tabs/${tab.id}`} aria-current={open ? 'page' : undefined}>
+          {tab.title}
+        </Link>
+        {tab.artist && <span className="tab-artist quiet">{tab.artist}</span>}
+      </p>
       <p className="tab-facts quiet as-typed">
         <span>{[tab.instruments, tab.tunings].filter(Boolean).join(' · ')}</span>
         <span>

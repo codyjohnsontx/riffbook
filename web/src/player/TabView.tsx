@@ -34,8 +34,8 @@ type TabViewProps = {
   onPlayed?: () => void;
 };
 
-/** The phone width of the styles. Only there are the practice tools a drawer, opened with the Practice key. */
-const PHONE_WIDTH = '(max-width: 640px)';
+/** The phone layout of the styles: phone width, or a phone held sideways. Only there are the practice tools a drawer, opened with the Practice key. */
+const PHONE_WIDTH = '(max-width: 640px), (max-height: 499px)';
 
 function isPhoneWidth() {
   return typeof matchMedia === 'function' && matchMedia(PHONE_WIDTH).matches;
