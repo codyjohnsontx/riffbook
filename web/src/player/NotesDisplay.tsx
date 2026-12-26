@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { momentInWords } from './notes.ts';
 import type { Moment, TrackInfo } from './notes.ts';
@@ -15,8 +15,27 @@ function stringColour(number: number) {
  * is a row, highest at the top as in tab, and time runs from left to right.
  * A moment takes room by how long it lasts, but never less than its fret
  * numbers need, so numbers do not run together; a crowded bar scrolls sideways.
+ * `now` is the place in `moments` of the one the player is at: a line marks
+ * it, and it is kept in view.
  */
-export function NotesDisplay({ track, moments }: { track: TrackInfo; moments: Moment[] }) {
+export function NotesDisplay({ track, moments, now }: { track: TrackInfo; moments: Moment[]; now: number }) {
+  const grid = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLSpanElement>(null);
+
+  // In a crowded bar the moment being played can be off to the side.
+  useEffect(() => {
+    const view = grid.current;
+    const mark = line.current;
+    if (!view || !mark) {
+      return;
+    }
+    const names = view.querySelector<HTMLElement>('.notes-string')?.offsetWidth ?? 0;
+    const left = mark.offsetLeft - names;
+    if (left < view.scrollLeft || mark.offsetLeft > view.scrollLeft + view.clientWidth - names) {
+      view.scrollLeft = Math.max(0, left);
+    }
+  }, [now]);
+
   if (track.strings.length === 0) {
     return (
       <section className="notes" aria-label="Notes">
@@ -31,7 +50,12 @@ export function NotesDisplay({ track, moments }: { track: TrackInfo; moments: Mo
   return (
     <section className="notes" aria-label="Notes" style={{ '--strings': track.strings.length } as CSSProperties}>
       {/* The drawing is for the eye. A screen reader gets the same notes as the list below. */}
-      <div className="notes-grid" aria-hidden="true" style={{ gridTemplateColumns: `max-content ${columns}` }}>
+      <div
+        className="notes-grid"
+        aria-hidden="true"
+        ref={grid}
+        style={{ gridTemplateColumns: `max-content ${columns}` }}
+      >
         {track.strings.map((string) => (
           <Fragment key={string.number}>
             <span className="notes-string" style={{ gridRow: string.number, ...stringColour(string.number) }}>
@@ -40,6 +64,9 @@ export function NotesDisplay({ track, moments }: { track: TrackInfo; moments: Mo
             <span className="notes-line" style={{ gridRow: string.number, ...stringColour(string.number) }} />
           </Fragment>
         ))}
+        {now >= 0 && now < moments.length && (
+          <span className="notes-now" ref={line} style={{ gridRow: `1 / span ${track.strings.length}`, gridColumn: now + 2 }} />
+        )}
         {moments.flatMap((moment, column) =>
           moment.notes.map((note, i) => (
             <span

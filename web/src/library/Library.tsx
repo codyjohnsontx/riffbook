@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiError, ServerUnreachableError } from '../app/api.ts';
@@ -41,14 +41,17 @@ function count(shown: number, all: number) {
  * The library: search, the instrument filter and Import on the faceplate, and
  * the list of tabs in the window under them. `openTabId` is the tab open on
  * the right, whose row is lit; `onOpenTabRenamed` runs when that tab gets
- * another title here.
+ * another title here. `played` says when tabs were played since the list was
+ * loaded, by id, so their rows say so without loading the list again.
  */
 export function Library({
   openTabId,
   onOpenTabRenamed,
+  played = {},
 }: {
   openTabId?: string;
   onOpenTabRenamed: (tab: Tab) => void;
+  played?: Record<string, string>;
 }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -98,7 +101,13 @@ export function Library({
     }
   }, [openTabId, navigate]);
 
-  const tabs = load.status === 'ready' ? load.tabs : [];
+  const tabs = useMemo(
+    () =>
+      (load.status === 'ready' ? load.tabs : []).map((tab) =>
+        played[tab.id] ? { ...tab, lastPlayedAtUtc: played[tab.id] } : tab,
+      ),
+    [load, played],
+  );
   const matches = findTabs(tabs, search, instrument);
   const found = held.length === 0 ? matches : tabs.filter((tab) => matches.includes(tab) || held.includes(tab.id));
 

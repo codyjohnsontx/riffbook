@@ -24,11 +24,28 @@ function text(value: unknown) {
   return typeof value === 'string' ? value : null;
 }
 
+/** What the frame around the open tab shares with it. */
+export type TabScreenContext = {
+  /** The open tab as the library last renamed it, or null. */
+  renamed: Tab | null;
+  /** Tells the library that a tab was played just now, so its row says so. */
+  onPlayed: (tabId: string) => void;
+};
+
 function OpenTab({ tabId }: { tabId: string }) {
   const [state, setState] = useState<State>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const renamed = useOutletContext<Tab | null>();
+  const { renamed, onPlayed } = useOutletContext<TabScreenContext>();
   const [renamedBefore] = useState(renamed);
+
+  // Saved once for each time the tab is opened, when it is first heard. A failure
+  // is not shown: nothing the person is doing depends on it.
+  function savePlayed() {
+    api(`/api/tabs/${encodeURIComponent(tabId)}/last-played`, { method: 'POST' }).then(
+      () => onPlayed(tabId),
+      () => {},
+    );
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -71,6 +88,7 @@ function OpenTab({ tabId }: { tabId: string }) {
           instruments={text(tab.instruments)}
           tunings={text(tab.tunings)}
           file={file}
+          onPlayed={savePlayed}
         />
       </main>
     );

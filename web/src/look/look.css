@@ -200,6 +200,44 @@ a.key:hover .key-cap {
   color: var(--lit-legend);
 }
 
+/* ---- Play key: the round key that starts and stops playing. */
+.play-key {
+  flex: none;
+  width: var(--play-key);
+  height: var(--play-key);
+  padding: var(--play-key-pad);
+  border: 0;
+  border-radius: 50%;
+  background: var(--play-ring);
+  box-shadow: var(--play-ring-edge);
+  cursor: pointer;
+}
+
+.play-key-cap {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--play-cap);
+  box-shadow: var(--play-cap-edge);
+  color: var(--lamp);
+}
+
+.play-key svg {
+  width: var(--play-sign);
+  height: var(--play-sign);
+  fill: currentColor;
+}
+
+.play-key.playing .play-key-cap {
+  box-shadow: var(--play-cap-lit);
+}
+
+.play-key.playing svg {
+  filter: var(--play-sign-glow);
+}
+
 /* ---- Selector: a small window that shows one choice from a list, with its name beside it. */
 .selector {
   display: inline-flex;
