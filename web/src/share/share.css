@@ -41,6 +41,10 @@
   width: min(100%, var(--dialog-plate));
 }
 
+.share-plate > .server-notice:empty {
+  margin-top: calc(-1 * var(--gap));
+}
+
 .share-name {
   margin: 0;
   font-size: var(--type-brand);

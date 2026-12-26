@@ -1,6 +1,6 @@
 // Sharing one tab by link: the owner's two requests, and the one request the
-// shared tab page makes, which the dialog also uses to see whether a link has
-// ended. No React here.
+// shared tab page makes, which the dialog also uses to see whether a link
+// works. No React here.
 //
 // A link's token is all it takes to read the tab, so it goes into the request
 // paths below and into the link, and nowhere else: not into an error and not
@@ -52,15 +52,15 @@ export async function stopSharing(tabId: string): Promise<void> {
 }
 
 /**
- * Whether a link has stopped working, by asking for the tab it shows. False
- * when it still works, and when the API could not say.
+ * Whether a link works, by asking for the tab it shows. Unknown when the API
+ * could not say.
  */
-export async function linkEnded(token: string): Promise<boolean> {
+export async function linkState(token: string): Promise<'works' | 'ended' | 'unknown'> {
   try {
-    await api(`/api/shared/${encodeURIComponent(token)}`);
-    return false;
+    const answer = await api(`/api/shared/${encodeURIComponent(token)}`);
+    return isSharedReply(answer) ? 'works' : 'unknown';
   } catch (error) {
-    return error instanceof ApiError && error.status === 404;
+    return error instanceof ApiError && error.status === 404 ? 'ended' : 'unknown';
   }
 }
 

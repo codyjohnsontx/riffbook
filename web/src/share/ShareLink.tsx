@@ -4,13 +4,13 @@ import { ServerNotice } from '../app/ServerNotice.tsx';
 import { Faceplate } from '../look/Faceplate.tsx';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
 import { LitButton } from '../look/LitButton.tsx';
-import { linkEnded, shareAddress, shareTab, stopSharing } from './share.ts';
+import { linkState, shareAddress, shareTab, stopSharing } from './share.ts';
 import './share.css';
 
 type Link =
   | { status: 'making' }
   | { status: 'failed'; reason: string }
-  | { status: 'ready'; token: string }
+  | { status: 'ready'; token: string; unsure: boolean }
   | { status: 'stopped' };
 
 /** What the dialog says about the last key pressed: that it worked, or why it did not. */
@@ -70,7 +70,7 @@ function ShareDialog({ tabId, onClose }: { tabId: string; onClose: () => void })
       (token) => {
         if (!controller.signal.aborted) {
           focusNext.current = 'copy';
-          setLink({ status: 'ready', token });
+          setLink({ status: 'ready', token, unsure: false });
         }
       },
       (error: unknown) => {
@@ -132,12 +132,17 @@ function ShareDialog({ tabId, onClose }: { tabId: string; onClose: () => void })
     try {
       await stopSharing(tabId);
     } catch (error) {
-      // The API answers 404 for a tab that is gone, which took its link with it, and that is what Stop sharing wants.
-      // It answers the same for a tab of another account, whose link it leaves alone, so the link is asked for.
-      const stopped = error instanceof ApiError && error.status === 404 && (await linkEnded(token));
-      if (!stopped) {
+      // An error status does not say what became of the link. A 404, for one, is the answer for a tab that is gone, which
+      // took its link with it, and for a tab of another account, whose link is left alone. So the link is asked for.
+      const state = error instanceof ApiError ? await linkState(token) : 'unknown';
+      if (state !== 'ended') {
+        const unsure = state === 'unknown';
         focusNext.current = 'stop';
-        setNote({ problem: true, text: 'Riffbook could not stop sharing. The link still works. Try again.' });
+        setLink({ status: 'ready', token, unsure });
+        setNote({
+          problem: true,
+          text: `Riffbook could not stop sharing. The link ${unsure ? 'may still work' : 'still works'}. Try again.`,
+        });
         setStopping(false);
         return;
       }
@@ -189,9 +194,9 @@ function ShareDialog({ tabId, onClose }: { tabId: string; onClose: () => void })
             {note && <p role={note.problem ? 'alert' : 'status'}>{note.text}</p>}
           </div>
         </GlassDisplay>
-        {link.status === 'making' && <ServerNotice />}
+        {(link.status === 'making' || stopping) && <ServerNotice />}
         <div className="share-keys">
-          {link.status === 'ready' && (
+          {link.status === 'ready' && !link.unsure && (
             <LitButton ref={copyKey} disabled={stopping} onClick={() => void copy(shareAddress(link.token))}>
               Copy link
             </LitButton>

@@ -167,7 +167,7 @@ test('Stop sharing ends the link, takes it off the dialog and leaves only Close'
 
   fireEvent.click(key('Stop sharing'));
 
-  expect((await screen.findByRole('status')).textContent).toBe('Sharing has stopped. The link no longer works.');
+  expect(await screen.findByText('Sharing has stopped. The link no longer works.')).toBeDefined();
   expect(requests()).toEqual([`POST ${SHARE}`, `DELETE ${SHARE}`]);
   const [, init] = fetchMock.mock.calls[1];
   expect(new Headers(init?.headers).get('X-Riffbook')).toBe('1');
@@ -201,6 +201,7 @@ test('while Stop sharing is on its way the keys wait, and Escape does not close 
 
 test('a failed Stop sharing says the link still works, keeps it and can be tried again', async () => {
   answers[`DELETE ${SHARE}`] = status(500);
+  answers[`GET ${SHARED}`] = shared;
   await openDialog();
 
   fireEvent.click(key('Stop sharing'));
@@ -216,18 +217,65 @@ test('a failed Stop sharing says the link still works, keeps it and can be tried
 
   answers[`DELETE ${SHARE}`] = status(204);
   fireEvent.click(key('Stop sharing'));
-  expect((await screen.findByRole('status')).textContent).toBe('Sharing has stopped. The link no longer works.');
+  expect(await screen.findByText('Sharing has stopped. The link no longer works.')).toBeDefined();
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-test('Stop sharing with no connection is a failure too', async () => {
-  answers[`DELETE ${SHARE}`] = () => Promise.reject(new TypeError('Failed to fetch'));
+/** Presses Stop sharing where its outcome cannot be known, and checks what the dialog then says and offers. */
+async function stopWithUnknownOutcome() {
   await openDialog();
-
   fireEvent.click(key('Stop sharing'));
 
-  expect((await screen.findByRole('alert')).textContent).toMatch(/^Riffbook could not stop sharing\./);
-  expect(screen.getByText(ADDRESS)).toBeDefined();
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'Riffbook could not stop sharing. The link may still work. Try again.',
+  );
+  expect(screen.queryByText(/^Sharing has stopped/)).toBeNull();
+  expect(keyNames()).toEqual(['Stop sharing', 'Close']);
+  expect(key('Stop sharing').disabled).toBe(false);
+  expect(document.activeElement).toBe(key('Stop sharing'));
+}
+
+test('when Stop sharing gets no answer, the dialog says the link may still work and does not offer to copy it', async () => {
+  answers[`DELETE ${SHARE}`] = () => Promise.reject(new TypeError('Failed to fetch'));
+  await stopWithUnknownOutcome();
+
+  answers[`DELETE ${SHARE}`] = status(204);
+  fireEvent.click(key('Stop sharing'));
+  expect(await screen.findByText('Sharing has stopped. The link no longer works.')).toBeDefined();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('a gateway that answers for the API leaves the outcome of Stop sharing unknown', async () => {
+  answers[`DELETE ${SHARE}`] = status(504);
+  await stopWithUnknownOutcome();
+});
+
+test('Copy link comes back once the API confirms that the link still works', async () => {
+  answers[`DELETE ${SHARE}`] = () => Promise.reject(new TypeError('Failed to fetch'));
+  await stopWithUnknownOutcome();
+
+  answers[`DELETE ${SHARE}`] = status(500);
+  answers[`GET ${SHARED}`] = shared;
+  fireEvent.click(key('Stop sharing'));
+
+  expect(await screen.findByText('Riffbook could not stop sharing. The link still works. Try again.')).toBeDefined();
+  expect(keyNames()).toEqual(['Copy link', 'Stop sharing', 'Close']);
+});
+
+test('a slow Stop sharing says the server is waking', async () => {
+  await openDialog();
+  vi.useFakeTimers();
+  let answer!: (response: Response) => void;
+  answers[`DELETE ${SHARE}`] = () => new Promise((resolve) => (answer = resolve));
+  fireEvent.click(key('Stop sharing'));
+  expect(screen.queryByText(/^Waking the server/)).toBeNull();
+
+  await act(() => vi.advanceTimersByTimeAsync(SLOW_AFTER_MS));
+  expect(screen.getByText('Waking the server. This can take about a minute.')).toBeDefined();
+
+  await act(async () => answer(new Response(null, { status: 204 })));
+  expect(screen.getByText('Sharing has stopped. The link no longer works.')).toBeDefined();
+  expect(screen.queryByText(/^Waking the server/)).toBeNull();
 });
 
 test('Stop sharing on a tab that has been deleted counts as stopped, once the link is seen to be gone', async () => {
@@ -237,7 +285,7 @@ test('Stop sharing on a tab that has been deleted counts as stopped, once the li
 
   fireEvent.click(key('Stop sharing'));
 
-  expect((await screen.findByRole('status')).textContent).toBe('Sharing has stopped. The link no longer works.');
+  expect(await screen.findByText('Sharing has stopped. The link no longer works.')).toBeDefined();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(requests()).toEqual([`POST ${SHARE}`, `DELETE ${SHARE}`, `GET ${SHARED}`]);
 });
@@ -260,16 +308,16 @@ test('when the API does not know the tab but the link still works, the dialog sa
   expect(requests()).toEqual([`POST ${SHARE}`, `DELETE ${SHARE}`, `GET ${SHARED}`]);
 });
 
-test('when the API does not know the tab and the link cannot be checked, the dialog does not say sharing stopped', async () => {
+test('when the API does not know the tab and the link cannot be checked, the dialog says it may still work', async () => {
   answers[`DELETE ${SHARE}`] = problem(404, 'This tab does not exist.');
   answers[`GET ${SHARED}`] = status(500);
-  await openDialog();
+  await stopWithUnknownOutcome();
+});
 
-  fireEvent.click(key('Stop sharing'));
-
-  expect((await screen.findByRole('alert')).textContent).toMatch(/^Riffbook could not stop sharing\./);
-  expect(screen.queryByText(/^Sharing has stopped/)).toBeNull();
-  expect(screen.getByText(ADDRESS)).toBeDefined();
+test('when Stop sharing fails and the link cannot be checked, the dialog says it may still work', async () => {
+  answers[`DELETE ${SHARE}`] = status(500);
+  answers[`GET ${SHARED}`] = status(500);
+  await stopWithUnknownOutcome();
 });
 
 /** A clipboard that takes its time: the copy ends when the test says how. */
@@ -286,6 +334,7 @@ function slowClipboard() {
 test('a copy that ends after Stop sharing failed leaves the warning that the link still works', async () => {
   const copy = slowClipboard();
   answers[`DELETE ${SHARE}`] = status(500);
+  answers[`GET ${SHARED}`] = shared;
   await openDialog();
 
   fireEvent.click(key('Copy link'));
@@ -301,6 +350,7 @@ test('a copy that ends after Stop sharing failed leaves the warning that the lin
 test('a copy that is refused after Stop sharing failed leaves that warning too', async () => {
   const copy = slowClipboard();
   answers[`DELETE ${SHARE}`] = status(500);
+  answers[`GET ${SHARED}`] = shared;
   await openDialog();
 
   fireEvent.click(key('Copy link'));
@@ -408,6 +458,7 @@ test('an answer without a link counts as a failure', async () => {
 test('the link never reaches the console, whatever goes wrong', async () => {
   writeText.mockRejectedValue(new DOMException('Write permission denied.', 'NotAllowedError'));
   answers[`DELETE ${SHARE}`] = status(500);
+  answers[`GET ${SHARED}`] = shared;
   await openDialog();
   fireEvent.click(key('Copy link'));
   await screen.findByText(/^Riffbook could not copy the link\./);
