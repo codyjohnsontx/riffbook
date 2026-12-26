@@ -4,7 +4,7 @@ import { ServerNotice } from '../app/ServerNotice.tsx';
 import { Faceplate } from '../look/Faceplate.tsx';
 import { GlassDisplay } from '../look/GlassDisplay.tsx';
 import { LitButton } from '../look/LitButton.tsx';
-import { shareAddress, shareTab, stopSharing } from './share.ts';
+import { linkEnded, shareAddress, shareTab, stopSharing } from './share.ts';
 import './share.css';
 
 type Link =
@@ -42,6 +42,8 @@ function ShareDialog({ tabId, onClose }: { tabId: string; onClose: () => void })
   const closeKey = useRef<HTMLButtonElement>(null);
   /** The key the keyboard goes to next, once it is on the screen and can be pressed. */
   const focusNext = useRef<KeyName | null>(null);
+  /** Counts the copies and the presses of Stop sharing, so a copy that ends late knows it is no longer the news. */
+  const latest = useRef(0);
 
   // A modal dialog: the screen behind it cannot be reached until it closes.
   useLayoutEffect(() => {
@@ -101,10 +103,20 @@ function ShareDialog({ tabId, onClose }: { tabId: string; onClose: () => void })
   }
 
   async function copy(text: string) {
+    latest.current += 1;
+    const mine = latest.current;
+    // A browser can take a while over a copy. If Copy link or Stop sharing was pressed since, what the dialog says belongs to that press.
+    const overtaken = () => latest.current !== mine;
     try {
       await navigator.clipboard.writeText(text);
+      if (overtaken()) {
+        return;
+      }
       setNote({ problem: false, text: 'Link copied.' });
     } catch {
+      if (overtaken()) {
+        return;
+      }
       // The browser has no clipboard for this page, or refused. The link is selected instead, ready to copy by hand.
       if (address.current) {
         getSelection()?.selectAllChildren(address.current);
@@ -113,14 +125,17 @@ function ShareDialog({ tabId, onClose }: { tabId: string; onClose: () => void })
     }
   }
 
-  async function stop() {
+  async function stop(token: string) {
+    latest.current += 1;
     setStopping(true);
     setNote(null);
     try {
       await stopSharing(tabId);
     } catch (error) {
-      // A tab that is gone took its link with it, which is what Stop sharing wants.
-      if (!(error instanceof ApiError && error.status === 404)) {
+      // The API answers 404 for a tab that is gone, which took its link with it, and that is what Stop sharing wants.
+      // It answers the same for a tab of another account, whose link it leaves alone, so the link is asked for.
+      const stopped = error instanceof ApiError && error.status === 404 && (await linkEnded(token));
+      if (!stopped) {
         focusNext.current = 'stop';
         setNote({ problem: true, text: 'Riffbook could not stop sharing. The link still works. Try again.' });
         setStopping(false);
@@ -182,7 +197,7 @@ function ShareDialog({ tabId, onClose }: { tabId: string; onClose: () => void })
             </LitButton>
           )}
           {link.status === 'ready' && (
-            <LitButton ref={stopKey} disabled={stopping} onClick={() => void stop()}>
+            <LitButton ref={stopKey} disabled={stopping} onClick={() => void stop(link.token)}>
               {stopping ? 'Stopping' : 'Stop sharing'}
             </LitButton>
           )}

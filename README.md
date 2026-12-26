@@ -100,6 +100,7 @@ The open tab has a Share link key beside its name. It opens a dialog that asks t
 - Opening the dialog is what shares the tab. A tab has one link at a time, so the dialog shows the same link each time until Stop sharing.
 - Copy link puts the link on the clipboard. If the browser refuses, the dialog says so and selects the link, ready to copy by hand.
 - Stop sharing sends `DELETE /api/tabs/{id}/share` and the link stops working for good. If that fails, the dialog says the link still works. Sharing again makes a new link.
+- The API answers 404 to Stop sharing for a tab that was deleted, and also for a tab of another account, whose link it leaves alone. So after a 404 the dialog asks for the link with `GET /api/shared/{token}` and says sharing has stopped only when the link is gone too.
 - Close and Escape close the dialog and put the focus back on the Share link key. Both wait while Stop sharing is under way, so its outcome is not missed.
 
 `/s/{token}` is the shared tab page, for anyone who has the link, signed in or not. It asks the API for `GET /api/shared/{token}` and nothing else: not who is signed in, not the library, and playing there does not save last played. The page shows the tab's title, the same window and transport as the playing screen, and a Sign in key. A link that is unknown or was stopped shows "This link no longer works". A slow first answer shows "Waking the server", as in the rest of the app.

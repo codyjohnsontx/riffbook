@@ -4,10 +4,15 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import page from '../../index.html?raw';
 import { GIVE_UP_AFTER_MS, RETRY_EVERY_MS, SLOW_AFTER_MS } from '../app/api.ts';
+import appStyles from '../app/App.css?raw';
 import { App } from '../app/App.tsx';
+import tokens from '../look/tokens.css?raw';
 import { readScore } from '../player/engine.ts';
 import type { Sheet, SheetEvents } from '../player/engine.ts';
 import porchSteps from '../player/fixtures/porch-steps.alphatex?raw';
+import playerStyles from '../player/player.css?raw';
+import { applyLayout } from '../test-layout.ts';
+import shareStyles from './share.css?raw';
 
 alphaTab.Logger.logLevel = alphaTab.LogLevel.None;
 
@@ -170,6 +175,28 @@ test('the keys play the shared tab, and playing it saves nothing', async () => {
 
   // Last played belongs to the owner's library. Nothing was sent after the tab was loaded.
   expect(requests()).toEqual([`GET ${SHARED}`]);
+});
+
+test.each([
+  [390, 844],
+  // A phone held sideways: the notes and the sheet do not fit a window as low as the screen.
+  [844, 390],
+  [932, 430],
+])('on a %i by %i screen the shared tab’s window is at least 460 pixels high, and the page scrolls', async (width, height) => {
+  await openPorchSteps();
+  applyLayout(tokens + appStyles + playerStyles + shareStyles, width, height);
+
+  expect(getComputedStyle(document.querySelector('.player-window')!).flexBasis).toBe('460px');
+  expect(getComputedStyle(document.querySelector('.frame')!).height).toBe('auto');
+});
+
+test('on a 1440 by 900 screen the shared tab fits the screen, in the three rows the open tab has in the app', async () => {
+  await openPorchSteps();
+  applyLayout(tokens + appStyles + playerStyles + shareStyles, 1440, 900);
+
+  expect(getComputedStyle(document.querySelector('.frame')!).height).not.toBe('auto');
+  expect(getComputedStyle(document.querySelector('.shared-stage')!).display).toBe('grid');
+  expect(getComputedStyle(document.querySelector('.player-window')!).minHeight).toBe('0px');
 });
 
 test('a Guitar Pro file arrives whole through the base64 of the answer', async () => {

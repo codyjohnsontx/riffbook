@@ -10,6 +10,8 @@ const SHARE = `/api/tabs/${TAB_ID}/share`;
 const TOKEN = 'q3Vx_0aZb-7Jm2LkT9sRwA';
 const NEXT_TOKEN = 'Zk81-hQ_4nXc0PpV6tYdEg';
 const ADDRESS = `${location.origin}/s/${TOKEN}`;
+// What the shared tab page asks for. The dialog asks it only to learn whether the link still works.
+const SHARED = `/api/shared/${TOKEN}`;
 const ABOUT = 'Anyone with this link can view and play this one tab. They cannot see the rest of your library.';
 
 // The API is mocked at fetch. Each test says how it answers, by method and path.
@@ -20,6 +22,11 @@ const fetchMock = vi.fn<typeof fetch>(async (input, init) => answers[`${init?.me
 const link = (token: string): Answer => () =>
   new Response(JSON.stringify({ token }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const status = (code: number): Answer => () => new Response(null, { status: code });
+const shared: Answer = () =>
+  new Response(JSON.stringify({ title: 'Porch Steps', format: 'alphatex', content: 'XHRpdGxlICJQb3JjaCBTdGVwcyI=' }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
 const problem = (code: number, detail: string): Answer => () =>
   new Response(JSON.stringify({ status: code, detail }), {
     status: code,
@@ -223,14 +230,113 @@ test('Stop sharing with no connection is a failure too', async () => {
   expect(screen.getByText(ADDRESS)).toBeDefined();
 });
 
-test('Stop sharing on a tab that has been deleted counts as stopped', async () => {
+test('Stop sharing on a tab that has been deleted counts as stopped, once the link is seen to be gone', async () => {
   answers[`DELETE ${SHARE}`] = problem(404, 'This tab does not exist.');
+  answers[`GET ${SHARED}`] = problem(404, 'This link no longer works.');
   await openDialog();
 
   fireEvent.click(key('Stop sharing'));
 
   expect((await screen.findByRole('status')).textContent).toBe('Sharing has stopped. The link no longer works.');
   expect(screen.queryByRole('alert')).toBeNull();
+  expect(requests()).toEqual([`POST ${SHARE}`, `DELETE ${SHARE}`, `GET ${SHARED}`]);
+});
+
+test('when the API does not know the tab but the link still works, the dialog says sharing did not stop', async () => {
+  // The API answers the same for a tab of another account, signed in to in another browser tab, and leaves its link alone.
+  answers[`DELETE ${SHARE}`] = problem(404, 'This tab does not exist.');
+  answers[`GET ${SHARED}`] = shared;
+  await openDialog();
+
+  fireEvent.click(key('Stop sharing'));
+
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    'Riffbook could not stop sharing. The link still works. Try again.',
+  );
+  expect(screen.queryByText(/^Sharing has stopped/)).toBeNull();
+  expect(screen.getByText(ADDRESS)).toBeDefined();
+  expect(keyNames()).toEqual(['Copy link', 'Stop sharing', 'Close']);
+  expect(document.activeElement).toBe(key('Stop sharing'));
+  expect(requests()).toEqual([`POST ${SHARE}`, `DELETE ${SHARE}`, `GET ${SHARED}`]);
+});
+
+test('when the API does not know the tab and the link cannot be checked, the dialog does not say sharing stopped', async () => {
+  answers[`DELETE ${SHARE}`] = problem(404, 'This tab does not exist.');
+  answers[`GET ${SHARED}`] = status(500);
+  await openDialog();
+
+  fireEvent.click(key('Stop sharing'));
+
+  expect((await screen.findByRole('alert')).textContent).toMatch(/^Riffbook could not stop sharing\./);
+  expect(screen.queryByText(/^Sharing has stopped/)).toBeNull();
+  expect(screen.getByText(ADDRESS)).toBeDefined();
+});
+
+/** A clipboard that takes its time: the copy ends when the test says how. */
+function slowClipboard() {
+  let end!: { works: () => void; fails: () => void };
+  writeText.mockReturnValue(
+    new Promise<void>((resolve, reject) => {
+      end = { works: resolve, fails: () => reject(new DOMException('Write permission denied.', 'NotAllowedError')) };
+    }),
+  );
+  return end;
+}
+
+test('a copy that ends after Stop sharing failed leaves the warning that the link still works', async () => {
+  const copy = slowClipboard();
+  answers[`DELETE ${SHARE}`] = status(500);
+  await openDialog();
+
+  fireEvent.click(key('Copy link'));
+  fireEvent.click(key('Stop sharing'));
+  const warning = 'Riffbook could not stop sharing. The link still works. Try again.';
+  expect((await screen.findByRole('alert')).textContent).toBe(warning);
+
+  await act(async () => copy.works());
+  expect(screen.getByRole('alert').textContent).toBe(warning);
+  expect(screen.queryByText('Link copied.')).toBeNull();
+});
+
+test('a copy that is refused after Stop sharing failed leaves that warning too', async () => {
+  const copy = slowClipboard();
+  answers[`DELETE ${SHARE}`] = status(500);
+  await openDialog();
+
+  fireEvent.click(key('Copy link'));
+  fireEvent.click(key('Stop sharing'));
+  const warning = 'Riffbook could not stop sharing. The link still works. Try again.';
+  expect((await screen.findByRole('alert')).textContent).toBe(warning);
+
+  await act(async () => copy.fails());
+  expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([warning]);
+});
+
+test('a copy that ends after sharing stopped does not say the link was copied', async () => {
+  const copy = slowClipboard();
+  await openDialog();
+
+  fireEvent.click(key('Copy link'));
+  fireEvent.click(key('Stop sharing'));
+  await screen.findByText('Sharing has stopped. The link no longer works.');
+
+  await act(async () => copy.works());
+  expect(screen.getAllByRole('status').map((status) => status.textContent)).toEqual([
+    'Sharing has stopped. The link no longer works.',
+  ]);
+});
+
+test('of two copies, only the later one is reported', async () => {
+  const first = slowClipboard();
+  await openDialog();
+  fireEvent.click(key('Copy link'));
+  writeText.mockResolvedValue();
+  fireEvent.click(key('Copy link'));
+  expect((await screen.findByRole('status')).textContent).toBe('Link copied.');
+
+  await act(async () => first.fails());
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('status').textContent).toBe('Link copied.');
 });
 
 test('sharing again after Stop sharing shows the new link', async () => {

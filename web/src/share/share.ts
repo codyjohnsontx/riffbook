@@ -1,10 +1,11 @@
 // Sharing one tab by link: the owner's two requests, and the one request the
-// shared tab page makes. No React here.
+// shared tab page makes, which the dialog also uses to see whether a link has
+// ended. No React here.
 //
 // A link's token is all it takes to read the tab, so it goes into the request
 // paths below and into the link, and nowhere else: not into an error and not
 // into the console.
-import { api } from '../app/api.ts';
+import { api, ApiError } from '../app/api.ts';
 import type { TabFile } from '../app/api.ts';
 
 /** What GET /api/shared/{token} answers: the title, the format's name and the file in base64. */
@@ -48,6 +49,19 @@ export async function shareTab(tabId: string, signal?: AbortSignal): Promise<str
 /** Ends the tab's share link for good. Sharing again makes a new one. */
 export async function stopSharing(tabId: string): Promise<void> {
   await api(`/api/tabs/${encodeURIComponent(tabId)}/share`, { method: 'DELETE' });
+}
+
+/**
+ * Whether a link has stopped working, by asking for the tab it shows. False
+ * when it still works, and when the API could not say.
+ */
+export async function linkEnded(token: string): Promise<boolean> {
+  try {
+    await api(`/api/shared/${encodeURIComponent(token)}`);
+    return false;
+  } catch (error) {
+    return error instanceof ApiError && error.status === 404;
+  }
 }
 
 /** The address that opens the shared tab page for a token. */
