@@ -201,7 +201,7 @@
 }
 
 /*
- * Phone width: the lesson is a screen of its own, as high as the screen, so
+ * Phone width, or a low screen: the lesson is a screen of its own, as high as the screen, so
  * the sentence and the keys that read the lesson stay on it while the parts
  * scroll in the window between them.
  */
