@@ -88,7 +88,7 @@ The Export key in the open tab's header opens a list of formats. Choosing one ma
 
 | Format | File | What the file holds |
 | --- | --- | --- |
-| Guitar Pro 7 | `.gp` | The tab, for Guitar Pro 7 and later. Bends and whammy bar moves with more than four points are lost, and so are changes of volume and balance during the tune. |
+| Guitar Pro 7 | `.gp` | The tab, for Guitar Pro 7 and later. Some details change: bends and whammy bar moves with more than three points are simplified or left out, and slurs, trill speed, and volume and balance changes during the tune are lost. This is what was measured with alphaTab 1.9.0. |
 | alphaTex | `.alphatex` | The whole tab, as text. |
 | MIDI | `.mid` | Sound only, one MIDI track for each track of the tab. Strings, frets and tab marks are lost, and repeats are written out. In a tab with more than 15 tracks besides drums, some tracks share a MIDI channel, and with it volume, pan and bends. Tracks with the same instrument share first. |
 
@@ -98,7 +98,7 @@ The Export key in the open tab's header opens a list of formats. Choosing one ma
 - The key opens and closes the list. Tab moves through the formats, Escape closes the list, and so does a press or a move of the keyboard to anywhere else. At phone width the list takes a line of its own under the tab's name.
 - The formats are the `EXPORT_FORMATS` list in `web/src/player/exporters.ts`. MusicXML is not in it yet: its exporter is a separate change, and adding it is one more entry in that list.
 
-`npm test` exports each test file, reads the result again and compares: notes, strings, frets and note lengths for Guitar Pro 7 and alphaTex, read back by alphaTab, and pitches and times for MIDI, read back by a small MIDI reader in the test. One of the test files has transposed parts. Other tests check the channel and instrument each MIDI track plays on, that bends stay on their notes in a tune that opens with a grace note, that a trill in a transposed part has both its pitches, and that Guitar Pro 7 leaves out what the menu says it loses.
+`npm test` exports each test file, reads the result again and compares: notes, strings, frets and note lengths for Guitar Pro 7 and alphaTex, read back by alphaTab, and pitches and times for MIDI, read back by a small MIDI reader in the test. One of the test files has transposed parts. Other tests check the channel and instrument each MIDI track plays on, that bends stay on their notes in a tune that opens with a grace note, that a trill in a transposed part has both its pitches, and that Guitar Pro 7 changes or leaves out what the menu says it does.
 
 ## License
 

@@ -228,13 +228,16 @@ test('a Guitar Pro 7 file has the strings of a transposed part tuned as they sou
   expect(back.tracks[2].staves[0].tuningName).toBe(score.tracks[2].staves[0].tuningName);
 });
 
-// The menu says these are lost. When a later alphaTab keeps one, its test fails and the menu's note has to change.
-describe('a Guitar Pro 7 file leaves out what the menu says it loses', () => {
+// The menu says these change or are lost. When a later alphaTab keeps one, its test fails and the menu's note has to change.
+describe('a Guitar Pro 7 file changes or leaves out what the menu says it does', () => {
   const firstBeat = (score: Score) => score.tracks[0].staves[0].bars[0].voices[0].beats[0];
   const exported = (score: Score) => readScore(format('gp7').write(score), 'gp');
 
   test.each([
     ['(0 4)', [0, 4], [0, 4]],
+    // alphaTab reads a bend and release with its highest point held.
+    ['(0 4 0)', [0, 4, 4, 0], [0, 4, 4, 0]],
+    ['(0 4 0 4)', [0, 4, 0, 4], [0, 4]],
     ['(0 4 0 4 0)', [0, 4, 0, 4, 0], undefined],
   ])('a bend of %s', (points, before, after) => {
     const bendOf = (score: Score) => firstBeat(score).notes[0].bendPoints?.map((point) => point.value);
@@ -246,6 +249,8 @@ describe('a Guitar Pro 7 file leaves out what the menu says it loses', () => {
 
   test.each([
     ['(0 -4)', [0, -4], [0, -4]],
+    ['(0 -4 0)', [0, -4, 0], [0, -4, 0]],
+    ['(0 -4 -8 0)', [0, -4, -8, 0], [0, -4, -4, 0]],
     ['(0 -4 0 -4 0)', [0, -4, 0, -4, 0], undefined],
   ])('a whammy bar move of %s', (points, before, after) => {
     const whammyOf = (score: Score) => firstBeat(score).whammyBarPoints?.map((point) => point.value);
@@ -253,6 +258,24 @@ describe('a Guitar Pro 7 file leaves out what the menu says it loses', () => {
 
     expect(whammyOf(score)).toEqual(before);
     expect(whammyOf(exported(score))).toEqual(after);
+  });
+
+  test('the speed of a trill', () => {
+    const { ThirtySecond, Sixteenth } = alphaTab.model.Duration;
+    const speedOf = (score: Score) => firstBeat(score).notes[0].trillSpeed;
+    const score = read('3.6{tr 5 32}.1');
+
+    expect(speedOf(score)).toBe(ThirtySecond);
+    expect(firstBeat(exported(score)).notes[0].isTrill).toBe(true);
+    expect(speedOf(exported(score))).toBe(Sixteenth);
+  });
+
+  test('a slur', () => {
+    const slurredTo = (score: Score) => firstBeat(score).notes[0].slurDestination?.fret;
+    const score = read('5.3{slur s1}.2 7.3{slur s1}.2');
+
+    expect(slurredTo(score)).toBe(7);
+    expect(slurredTo(exported(score))).toBeUndefined();
   });
 
   test('changes of volume and balance', () => {

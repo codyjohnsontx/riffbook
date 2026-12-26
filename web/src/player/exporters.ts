@@ -199,7 +199,7 @@ export const EXPORT_FORMATS: ExportFormat[] = [
     extension: 'gp',
     mime: 'application/octet-stream',
     about: 'The tab, for Guitar Pro 7 and later.',
-    loses: 'Loses bends and whammy bar moves with more than four points, and changes of volume and balance during the tune.',
+    loses: 'Some details change: bends and whammy bar moves with more than three points are simplified or left out, and slurs, trill speed, and volume and balance changes during the tune are lost.',
     write: writeGuitarPro,
   },
   {
