@@ -1,6 +1,7 @@
 // The practice settings of one tab: how fast it plays, which bars are looped,
-// the metronome and count-in, and which tracks are muted or soloed. Nothing
-// here uses alphaTab or React, so it is tested on its own.
+// the metronome and count-in, which tracks are muted or soloed, and whether
+// the fretboard display is shown. Nothing here uses alphaTab or React, so it
+// is tested on its own.
 
 /** The slowest and fastest speed, in percent of the tab's own tempo, and how far one step of the knob goes. */
 export const SPEED_MIN = 25;
@@ -19,6 +20,8 @@ export type Practice = {
   /** The tracks that are muted and soloed, by their place in the file, lowest first. */
   muted: number[];
   soloed: number[];
+  /** Whether the fretboard display is shown. */
+  fretboard: boolean;
 };
 
 export const DEFAULT_PRACTICE: Practice = {
@@ -28,6 +31,7 @@ export const DEFAULT_PRACTICE: Practice = {
   countIn: false,
   muted: [],
   soloed: [],
+  fretboard: false,
 };
 
 /** The speed moved by `by` percent, kept between the slowest and the fastest. */
@@ -96,6 +100,7 @@ export function fitPractice(stored: unknown, trackCount: number, barCount: numbe
     countIn: kept.countIn === true,
     muted: fitTracks(kept.muted, trackCount),
     soloed: fitTracks(kept.soloed, trackCount),
+    fretboard: typeof kept.fretboard === 'boolean' ? kept.fretboard : DEFAULT_PRACTICE.fretboard,
   };
 }
 

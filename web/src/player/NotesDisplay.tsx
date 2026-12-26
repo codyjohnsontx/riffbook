@@ -2,13 +2,7 @@ import { Fragment, useEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { momentInWords } from './notes.ts';
 import type { Moment, TrackInfo } from './notes.ts';
-
-/** How many string colours the look has. A string past the last one starts again at the first. */
-const STRING_COLOURS = 8;
-
-function stringColour(number: number) {
-  return { '--string': `var(--string-${((number - 1) % STRING_COLOURS) + 1})` } as CSSProperties;
-}
+import { stringColour } from './strings.ts';
 
 /**
  * The notes display: one bar of one track as strings and frets. Each string

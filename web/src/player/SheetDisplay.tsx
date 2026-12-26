@@ -4,8 +4,7 @@ import { createSheet, prefersReducedMotion } from './engine.ts';
 import type { Rect, Sheet, SheetEvents, SheetLook } from './engine.ts';
 import type { Score } from './notes.ts';
 import type { Loop, Practice } from './practice.ts';
-
-const STRING_COLOURS = 8;
+import { STRING_COLOURS } from './strings.ts';
 
 // The sheet is drawn by alphaTab, which takes colours and sizes as values, so
 // they are read from the look's tokens where the sheet sits.
@@ -28,7 +27,10 @@ function readLook(element: HTMLElement): SheetLook {
 export type Transport = Pick<Sheet, 'play' | 'pause' | 'seekBar' | 'restart' | 'loadSound'>;
 
 /** What the player reports while the sheet is on the screen. */
-export type PlayerEvents = Pick<SheetEvents, 'onSound' | 'onPlaying' | 'onPosition' | 'onTimes' | 'onHeld' | 'onTempo' | 'onCountIn'>;
+export type PlayerEvents = Pick<
+  SheetEvents,
+  'onSound' | 'onPlaying' | 'onPosition' | 'onTimes' | 'onHeld' | 'onTempo' | 'onCountIn' | 'onCursor'
+>;
 
 /** Where the bars of a loop were drawn: one place for each line of the sheet the loop is on. */
 function loopMarks(sheet: Sheet, loop: Loop) {
@@ -137,6 +139,7 @@ export function SheetDisplay({
       onHeld: () => made.sheet && latest.current.onHeld(),
       onTempo: (bpm) => made.sheet && latest.current.onTempo(bpm),
       onCountIn: (beat) => made.sheet && latest.current.onCountIn(beat),
+      onCursor: (notes) => made.sheet && latest.current.onCursor(notes),
     });
     player.current = made.sheet;
     return () => {
@@ -169,6 +172,19 @@ export function SheetDisplay({
     [drawing, loopFrom, loopTo],
   );
 
+  // How high the sheet is. Another display switched on beside it takes some of its height, and the
+  // marked bar is then looked for again.
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    const view = scroller.current;
+    if (!view || typeof ResizeObserver !== 'function') {
+      return;
+    }
+    const watching = new ResizeObserver(() => setHeight(view.clientHeight));
+    watching.observe(view);
+    return () => watching.disconnect();
+  }, []);
+
   useEffect(() => {
     const view = scroller.current;
     if (!view || markTop === undefined || markHeight === undefined || hidden) {
@@ -180,10 +196,12 @@ export function SheetDisplay({
     shownChoice.current = choices;
     const top = host.current!.offsetTop + markTop;
     if (top < view.scrollTop || top + markHeight > view.scrollTop + view.clientHeight) {
-      const room = Math.max(0, (view.clientHeight - markHeight) / 4);
-      view.scrollTo({ top: Math.max(0, top - room), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+      const room = (view.clientHeight - markHeight) / 4;
+      // A bar taller than the sheet is shown from its foot up, which is where its tab is.
+      const to = room >= 0 ? top - room : top + markHeight - view.clientHeight;
+      view.scrollTo({ top: Math.max(0, to), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     }
-  }, [bar, markTop, markHeight, hidden, autoScroll, choices]);
+  }, [bar, markTop, markHeight, hidden, autoScroll, choices, height]);
 
   function pick(event: MouseEvent) {
     const box = host.current!.getBoundingClientRect();

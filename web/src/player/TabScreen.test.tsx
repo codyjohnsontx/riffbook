@@ -166,7 +166,7 @@ test('opening a tab loads it from the API and shows its name, its first bar and 
   expect(trackIndex).toBe(0);
 });
 
-test('the keys under the window are the transport and the two displays, then the practice tools', async () => {
+test('the keys under the window are the transport and the three displays, then the practice tools', async () => {
   await openPorchSteps();
 
   const tabScreen = within(screen.getByRole('main'));
@@ -180,6 +180,12 @@ test('the keys under the window are the transport and the two displays, then the
     'Next bar',
     'Notes',
     'Sheet',
+    'Fretboard',
+  ]);
+  expect(names(within(tabScreen.getByRole('group', { name: 'Displays' })).getAllByRole('button'))).toEqual([
+    'Notes',
+    'Sheet',
+    'Fretboard',
   ]);
   expect(names(within(tabScreen.getByRole('group', { name: 'Transport' })).getAllByRole('button'))).toEqual([
     'Play',
@@ -792,6 +798,56 @@ test('a bar chosen while playing starts at its first notes, and the player plays
   expect(sheet.pause).not.toHaveBeenCalled();
   expect(key('Pause')).toBeDefined();
   expect(screen.getByRole('region', { name: 'Notes' }).querySelector<HTMLElement>('.notes-now')!.style.gridColumnStart).toBe('2');
+});
+
+test('a sheet that gets lower brings the chosen bar back into view, and shows the foot of a bar too tall for it', async () => {
+  // The browser tells this when the sheet changes size, as it does when another display is shown beside it.
+  const sizeChanged: (() => void)[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private readonly changed: () => void;
+      constructor(changed: () => void) {
+        this.changed = changed;
+      }
+      observe() {
+        sizeChanged.push(this.changed);
+      }
+      disconnect() {}
+    },
+  );
+  await openPorchSteps();
+  const view = screen.getByRole('region', { name: 'Sheet' });
+  await waitFor(() => expect(view.querySelector('.sheet-mark')).not.toBeNull());
+  let height = 200;
+  Object.defineProperty(view, 'clientHeight', { get: () => height });
+  const lowerTo = (now: number) => {
+    height = now;
+    act(() => sizeChanged.forEach((changed) => changed()));
+  };
+  const scrollTo = vi.mocked(Element.prototype.scrollTo);
+
+  // The stand-in sheet has four bars to a line, 80 high, so bar 5 is from 80 to 160: in view.
+  fireEvent.click(view.querySelector('.sheet-page')!, { clientX: 50, clientY: 100 });
+  expect(screen.getByText('Bar 5 of 8')).toBeDefined();
+  scrollTo.mockClear();
+
+  // 120 high, the sheet ends above the foot of the bar. The bar fits, so it is shown whole, with a little room over it.
+  lowerTo(120);
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ top: 70 }));
+  view.scrollTop = 70;
+  scrollTo.mockClear();
+
+  // 60 high, the bar does not fit. Its foot, where the tab is, is put at the foot of the sheet.
+  lowerTo(60);
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ top: 100 }));
+  view.scrollTop = 100;
+  scrollTo.mockClear();
+
+  // With auto-scroll off the sheet is left where it is.
+  fireEvent.click(key('Auto-scroll'));
+  lowerTo(40);
+  expect(scrollTo).not.toHaveBeenCalled();
 });
 
 test('with auto-scroll off the sheet moves only for a bar chosen by hand', async () => {

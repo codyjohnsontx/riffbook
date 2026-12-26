@@ -55,8 +55,8 @@
   --count-in-glow: 0 0 24px rgba(255, 233, 184, 0.7);
 
   /*
-   * One colour for each string, counted from the highest. Fret numbers take the
-   * colour of their string in both displays. Seven and eight are for
+   * One colour for each string, counted from the highest. Fret numbers and the
+   * lit notes of the fretboard take the colour of their string. Seven and eight are for
    * extended-range instruments; an instrument with more starts again at one.
    * Those two are paler and duller than the rest so that they stay apart from
    * each other and from the other six with red-green or blue-yellow colour
@@ -162,8 +162,27 @@
   --note-pad: 10px;
   --note-gap: 0.3em;
   --now-line: 2px;
+  /*
+   * The fretboard display: the height of one string's row, the least width of a fret, and the dot
+   * of a note with the room beside its letters, its rim when lit and its glow. Then the nut, the
+   * inlay dots, and how large and how long the strike of a lit note is.
+   */
+  --fret-row: 24px;
+  --fret-cell: 38px;
+  --fret-dot: 22px;
+  --fret-dot-pad: 4px;
+  --fret-lit-rim: 2px;
+  --fret-glow: 10px;
+  --fret-nut: 4px;
+  --fret-inlay: 7px;
+  --fret-strike-size: 1.35;
+  --fret-strike: 0.18s;
   /* The least height of the sheet while it is shown. */
   --sheet-least: 120px;
+  /* The width of the column beside the neck that holds the shape's field in a wide window. */
+  --fretboard-side: 290px;
+  /* How much taller a phone's window is while the fretboard is shown. */
+  --fretboard-room: 240px;
   --loop-line: 2px;
   /*
    * The greatest height of the practice tools beside the library, so the tab keeps some of the screen:

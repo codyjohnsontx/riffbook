@@ -8,7 +8,8 @@
 import * as alphaTab from '@coderline/alphatab';
 import musicFontUrl from '@coderline/alphatab/font/Bravura.woff2?url';
 import soundFontUrl from '@coderline/alphatab/soundfont/sonivox.sf2?url';
-import type { PlayedTimes, Score } from './notes.ts';
+import { notesUnderCursor } from './notes.ts';
+import type { NoteMark, PlayedTimes, Score } from './notes.ts';
 import { DEFAULT_PRACTICE, loopSpan } from './practice.ts';
 import type { Practice } from './practice.ts';
 
@@ -106,6 +107,12 @@ export type SheetEvents = {
   onTempo: (bpm: number) => void;
   /** A beat of the count-in before playing starts, counted from 1, then null once the count is over. */
   onCountIn: (beat: number | null) => void;
+  /**
+   * The notes of the shown track under the cursor, from the highest string down. It is called inside
+   * the call in which alphaTab places its cursor, each time the cursor goes to a beat, playing or not.
+   * A change of track gives no notes until the cursor is placed on the new track.
+   */
+  onCursor: (notes: NoteMark[]) => void;
 };
 
 /** How long the browser gets to start the sound after Play before the screen says it is held back. */
@@ -276,6 +283,40 @@ export function createSheet(
   api.renderer.error.on(events.onError);
   // What alphaTab makes of the tab for the player passes through here before the player gets it.
   api.midiLoad.on(moveTempoChangesAhead);
+
+  // alphaTab asks this to place its cursor each time the cursor goes to another beat, while playing and
+  // when the player is sent somewhere. The cursor is placed as alphaTab's own handler places it, and in
+  // the same call the screen is told the notes under it. So whatever lights those notes changes in the
+  // frame the cursor does, with nothing drawn in between.
+  const glides = settings.player.enableAnimatedBeatCursor;
+  const placing = glides ? new alphaTab.ToNextBeatAnimatingCursorHandler() : new alphaTab.NonAnimatingCursorHandler();
+  let beatCursor: alphaTab.platform.IContainer | null = null;
+  let shownTrack = trackIndex;
+  api.customCursorHandler = {
+    onAttach(cursors) {
+      beatCursor = cursors.beatCursor;
+      placing.onAttach(cursors);
+    },
+    onDetach(cursors) {
+      beatCursor = null;
+      placing.onDetach(cursors);
+    },
+    // The first thing alphaTab asks for when the cursor goes to a beat.
+    placeBarCursor(barCursor, beatBounds) {
+      placing.placeBarCursor(barCursor, beatBounds);
+      // A cursor that glides is arriving at the beat now. One that does not is moved by alphaTab a
+      // frame after this while playing, so it is moved here, where the notes are told.
+      if (!glides && beatCursor) {
+        placing.placeBeatCursor(beatCursor, beatBounds, beatBounds.onNotesX);
+      }
+      if (beatBounds.beat.voice.bar.staff.track.index === shownTrack) {
+        events.onCursor(notesUnderCursor(beatBounds.beat, api.tickCache));
+      }
+    },
+    placeBeatCursor: (cursor, beatBounds, startBeatX) => placing.placeBeatCursor(cursor, beatBounds, startBeatX),
+    transitionBeatCursor: (cursor, beatBounds, startBeatX, nextBeatX, duration, cursorMode) =>
+      placing.transitionBeatCursor(cursor, beatBounds, startBeatX, nextBeatX, duration, cursorMode),
+  };
 
   /** A bar chosen while the player could not be sent anywhere, to go to once it can. */
   let waitingBar: number | null = null;
@@ -596,6 +637,8 @@ export function createSheet(
 
   return {
     showTrack(index) {
+      shownTrack = index;
+      events.onCursor([]);
       api.renderTracks([score.tracks[index]]);
     },
     play() {

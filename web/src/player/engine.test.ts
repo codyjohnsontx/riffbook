@@ -52,6 +52,8 @@ const alphaTabApi = vi.hoisted(() => {
       midiLoadFailed: emitter(),
       output: { context: this.context },
     };
+    /** What the engine gave alphaTab to place its cursor with. */
+    customCursorHandler: alphaTab.ICursorHandler | undefined;
     tickCache: alphaTab.midi.MidiTickLookup | null = null;
     /** How far before tick 0 the tune starts: the length of a grace note it opens with. */
     midiTickShift = 0;
@@ -129,6 +131,7 @@ const alphaTabApi = vi.hoisted(() => {
         this.player.output = { context: this.context };
       }
     }
+    renderTracks() {}
     drawingFinishes() {
       this.postRenderFinished.trigger();
     }
@@ -166,6 +169,7 @@ const events = {
   onHeld: vi.fn<SheetEvents['onHeld']>(),
   onTempo: vi.fn<SheetEvents['onTempo']>(),
   onCountIn: vi.fn<SheetEvents['onCountIn']>(),
+  onCursor: vi.fn<SheetEvents['onCursor']>(),
 };
 const onError = events.onError;
 let score: Score;
@@ -201,6 +205,117 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+/** One of alphaTab's cursors, standing still, that records where it was put. */
+function cursorPiece() {
+  return { setBounds: vi.fn(), transitionToX: vi.fn() } as unknown as alphaTab.platform.IContainer & {
+    setBounds: ReturnType<typeof vi.fn>;
+    transitionToX: ReturnType<typeof vi.fn>;
+  };
+}
+
+/** Where alphaTab drew a beat, as far as placing a cursor on it reads. */
+function boundsOf(beat: alphaTab.model.Beat, x: number) {
+  return {
+    beat,
+    onNotesX: x,
+    barBounds: { masterBarBounds: { visualBounds: { x: 0, y: 20, w: 400, h: 90 } } },
+  } as unknown as alphaTab.rendering.BeatBounds;
+}
+
+const firstBarBeat = (index: number) => score.tracks[0].staves[0].bars[0].voices[0].beats[index];
+
+test('the notes under the cursor are told in the call in which alphaTab places its cursor', () => {
+  const handler = alphaTabApi.made.customCursorHandler!;
+  const barCursor = cursorPiece();
+  const beatCursor = cursorPiece();
+  handler.onAttach({ barCursor, beatCursor } as unknown as alphaTab.platform.Cursors);
+  expect(events.onCursor).not.toHaveBeenCalled();
+
+  // The third beat of the first bar: fret 7 on the third string.
+  handler.placeBarCursor(barCursor, boundsOf(firstBarBeat(2), 150));
+  expect(barCursor.setBounds).toHaveBeenCalledExactlyOnceWith(0, 20, 400, 90);
+  expect(events.onCursor).toHaveBeenCalledExactlyOnceWith([{ string: 3, fret: 7, dead: false, tied: false }]);
+  // The cursor is in its place before the notes are told.
+  expect(barCursor.setBounds.mock.invocationCallOrder[0]).toBeLessThan(events.onCursor.mock.invocationCallOrder[0]);
+  // A cursor that glides is left to alphaTab, which sets it moving a frame later.
+  expect(beatCursor.setBounds).not.toHaveBeenCalled();
+
+  // A rest has nothing under it.
+  handler.placeBarCursor(barCursor, boundsOf(score.tracks[0].staves[0].bars[1].voices[0].beats[0], 420));
+  expect(events.onCursor).toHaveBeenLastCalledWith([]);
+});
+
+test('with swing, the notes under the cursor are those sounding when alphaTab plays its beat', () => {
+  // Swung eighth notes on the lowest string under sixteenth notes on the highest. The second eighth is
+  // written where the third sixteenth starts, and played a sixth of a beat later.
+  open(
+    '\\tf triplet-8th \\voice :8 3.6 5.6 3.6 5.6 3.6 5.6 3.6 5.6 ' +
+      '\\voice :16 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1 0.1 1.1 2.1 3.1',
+  );
+  playerIsReady();
+  const handler = alphaTabApi.made.customCursorHandler!;
+  const thirdSixteenth = score.tracks[0].staves[0].bars[0].voices[1].beats[2];
+
+  handler.placeBarCursor(cursorPiece(), boundsOf(thirdSixteenth, 150));
+  expect(events.onCursor).toHaveBeenLastCalledWith([
+    { string: 1, fret: 2, dead: false, tied: false },
+    { string: 6, fret: 3, dead: false, tied: true },
+  ]);
+});
+
+test('a change of track puts the old notes out, and only the new track is told from then on', () => {
+  open('\\track "One" 3.3.4 5.3 7.3 8.3 \\track "Two" 1.2.4 3.2 5.2 6.2');
+  const handler = alphaTabApi.made.customCursorHandler!;
+  const barCursor = cursorPiece();
+  const beatOf = (track: number) => score.tracks[track].staves[0].bars[0].voices[0].beats[1];
+  handler.placeBarCursor(barCursor, boundsOf(beatOf(0), 110));
+  expect(events.onCursor).toHaveBeenLastCalledWith([{ string: 3, fret: 5, dead: false, tied: false }]);
+
+  sheet.showTrack(1);
+  expect(events.onCursor).toHaveBeenLastCalledWith([]);
+
+  // While the new track is being drawn alphaTab still places the cursor on the old drawing.
+  handler.placeBarCursor(barCursor, boundsOf(beatOf(0), 110));
+  expect(events.onCursor).toHaveBeenLastCalledWith([]);
+
+  handler.placeBarCursor(barCursor, boundsOf(beatOf(1), 110));
+  expect(events.onCursor).toHaveBeenLastCalledWith([{ string: 2, fret: 3, dead: false, tied: false }]);
+});
+
+test('the beat cursor is still moved the way alphaTab moves it', () => {
+  const handler = alphaTabApi.made.customCursorHandler!;
+  const beatCursor = cursorPiece();
+
+  handler.placeBeatCursor(beatCursor, boundsOf(firstBarBeat(0), 60), 60);
+  expect(beatCursor.setBounds).toHaveBeenLastCalledWith(60, 20, 1, 90);
+  const toEndOfBeat = alphaTab.midi.MidiTickLookupFindBeatResultCursorMode.ToEndOfBeat;
+  handler.transitionBeatCursor(beatCursor, boundsOf(firstBarBeat(0), 60), 60, 100, 500, toEndOfBeat);
+  expect(beatCursor.transitionToX).toHaveBeenLastCalledWith(500, 100);
+  // Neither tells the notes: that is done once for each beat, when the cursor is placed.
+  expect(events.onCursor).not.toHaveBeenCalled();
+});
+
+test('with reduced motion the beat cursor is moved in the same call as the notes are told, not a frame later', () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('prefers-reduced-motion') }));
+  open('3.3.4 5.3 7.3 8.3 | r.1');
+  vi.unstubAllGlobals();
+  const handler = alphaTabApi.made.customCursorHandler!;
+  const barCursor = cursorPiece();
+  const beatCursor = cursorPiece();
+  handler.onAttach({ barCursor, beatCursor } as unknown as alphaTab.platform.Cursors);
+
+  handler.placeBarCursor(barCursor, boundsOf(firstBarBeat(1), 110));
+  expect(beatCursor.setBounds).toHaveBeenCalledExactlyOnceWith(110, 20, 1, 90);
+  expect(beatCursor.setBounds.mock.invocationCallOrder[0]).toBeLessThan(events.onCursor.mock.invocationCallOrder[0]);
+  expect(events.onCursor).toHaveBeenCalledExactlyOnceWith([{ string: 3, fret: 5, dead: false, tied: false }]);
+
+  // Once alphaTab has taken its cursors away there is none to move, and the notes are still told.
+  handler.onDetach({ barCursor, beatCursor } as unknown as alphaTab.platform.Cursors);
+  handler.placeBarCursor(barCursor, boundsOf(firstBarBeat(2), 150));
+  expect(beatCursor.setBounds).toHaveBeenCalledTimes(1);
+  expect(events.onCursor).toHaveBeenLastCalledWith([{ string: 3, fret: 7, dead: false, tied: false }]);
 });
 
 test('a SoundFont that does not load is not reported as a failed drawing', () => {

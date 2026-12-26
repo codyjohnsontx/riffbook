@@ -8,8 +8,10 @@ import { LitButton } from '../look/LitButton.tsx';
 import { PlayKey } from '../look/PlayKey.tsx';
 import { Selector } from '../look/Selector.tsx';
 import { SoftKey } from '../look/SoftKey.tsx';
+import { createCursorNotes } from './cursorNotes.ts';
 import { readScore } from './engine.ts';
 import type { Sound } from './engine.ts';
+import { Fretboard } from './Fretboard.tsx';
 import { barMoments, momentAt, trackInfos } from './notes.ts';
 import type { PlayedTimes, Score } from './notes.ts';
 import { NotesDisplay } from './NotesDisplay.tsx';
@@ -113,6 +115,8 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
   /** How many times a bar was chosen by hand. */
   const [choices, setChoices] = useState(0);
   const transport = useRef<Transport>(null);
+  /** The notes under the player's cursor. The fretboard display lights them without this screen being drawn again. */
+  const [cursor] = useState(createCursorNotes);
   /** Whether the player last said it was playing. Its reports can arrive faster than the screen is drawn. */
   const playingNow = useRef(false);
   const heard = useRef(false);
@@ -247,13 +251,31 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
     return () => window.removeEventListener('keydown', listener);
   }, []);
 
-  // Each key switches its own display. The last one lit stays lit.
-  function toggle(display: 'notes' | 'sheet') {
-    const next = { ...shown, [display]: !shown[display] };
-    if (next.notes || next.sheet) {
-      setShown(next);
+  // Each key switches its own display. The last one lit stays lit. Whether the fretboard is shown is
+  // a practice setting, kept for the tab; the other two start lit each time a tab is opened.
+  const fretboardShown = practice.fretboard;
+  function toggle(display: 'notes' | 'sheet' | 'fretboard') {
+    const next = { ...shown, fretboard: fretboardShown };
+    next[display] = !next[display];
+    if (!next.notes && !next.sheet && !next.fretboard) {
+      return;
+    }
+    if (display === 'fretboard') {
+      changePractice((was) => ({ ...was, fretboard: next.fretboard }));
+    } else {
+      setShown({ notes: next.notes, sheet: next.sheet });
     }
   }
+
+  // In a window too low for every display that is shown, the displays scroll. The fretboard is the
+  // last of them, so the window is scrolled down to it when it is shown. Left where they were, the
+  // displays would look as before and the Fretboard key would seem to do nothing.
+  const displays = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (fretboardShown && displays.current) {
+      displays.current.scrollTop = displays.current.scrollHeight;
+    }
+  }, [fretboardShown]);
 
   return (
     <>
@@ -296,38 +318,42 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
           </>
         }
       >
-        {shown.notes && (
-          <NotesDisplay
-            key={`${trackIndex}-${bar}`}
-            track={tracks[trackIndex]}
-            moments={moments}
-            now={momentAt(moments, place.tick)}
+        <div className="player-displays" ref={displays}>
+          {shown.notes && (
+            <NotesDisplay
+              key={`${trackIndex}-${bar}`}
+              track={tracks[trackIndex]}
+              moments={moments}
+              now={momentAt(moments, place.tick)}
+            />
+          )}
+          <SheetDisplay
+            ref={transport}
+            score={score}
+            trackIndex={trackIndex}
+            bar={bar}
+            autoScroll={autoScroll}
+            choices={choices}
+            onPickBar={pickBar}
+            practice={played}
+            loop={choosing && choosing.first !== null ? { from: choosing.first, to: choosing.first } : loop}
+            events={{
+              onSound: setSound,
+              onPlaying(now) {
+                playingNow.current = now;
+                setPlaying(now);
+              },
+              onPosition: follow,
+              onTimes: setTimes,
+              onHeld: () => setHeld(true),
+              onTempo: setTempo,
+              onCountIn: setCountIn,
+              onCursor: cursor.report,
+            }}
+            hidden={!shown.sheet}
           />
-        )}
-        <SheetDisplay
-          ref={transport}
-          score={score}
-          trackIndex={trackIndex}
-          bar={bar}
-          autoScroll={autoScroll}
-          choices={choices}
-          onPickBar={pickBar}
-          practice={played}
-          loop={choosing && choosing.first !== null ? { from: choosing.first, to: choosing.first } : loop}
-          events={{
-            onSound: setSound,
-            onPlaying(now) {
-              playingNow.current = now;
-              setPlaying(now);
-            },
-            onPosition: follow,
-            onTimes: setTimes,
-            onHeld: () => setHeld(true),
-            onTempo: setTempo,
-            onCountIn: setCountIn,
-          }}
-          hidden={!shown.sheet}
-        />
+          {fretboardShown && <Fretboard track={tracks[trackIndex]} cursor={cursor} />}
+        </div>
         {countIn !== null && <CountIn beat={countIn} />}
       </GlassDisplay>
       <div className="player-keys">
@@ -353,6 +379,9 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
           <LitButton pressed={shown.sheet} onClick={() => toggle('sheet')}>
             Sheet
           </LitButton>
+          <LitButton pressed={fretboardShown} onClick={() => toggle('fretboard')}>
+            Fretboard
+          </LitButton>
         </div>
         {(!phone || drawerOpen) && (
           <PracticeTools
@@ -372,7 +401,7 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
   );
 }
 
-/** The open tab: its name, the notes and sheet displays and the keys that play it, or a message when the file cannot be read. */
+/** The open tab: its name, the notes, sheet and fretboard displays and the keys that play it, or a message when the file cannot be read. */
 export function TabView({ title, artist, instruments, tunings, file, tabId, onPlayed }: TabViewProps) {
   const score = useMemo(() => {
     try {

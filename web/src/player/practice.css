@@ -146,11 +146,16 @@
   display: grid;
   place-items: center;
   background: var(--count-in-veil);
+  container-type: size;
+  pointer-events: none;
+}
+
+/* In a low window the digit is smaller, so that all of it shows. */
+.count-in > span {
   font-family: var(--font-seg7);
-  font-size: var(--type-count-in);
+  font-size: min(var(--type-count-in), 100cqh - 2 * var(--gap));
   line-height: 1;
   text-shadow: var(--count-in-glow);
-  pointer-events: none;
 }
 
 /* Phone width, or a phone held sideways: each part of the tools is a row that fills the screen, as the keys above them are. */

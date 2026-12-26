@@ -622,7 +622,15 @@ test('the unseen names in the track keys stay inside the tools, so they cannot m
   expect(getComputedStyle(screen.getByRole('list', { name: 'Tracks' })).position).toBe('relative');
 });
 
-const changed: Practice = { speed: 70, loop: { from: 2, to: 4 }, metronome: true, countIn: true, muted: [1], soloed: [0] };
+const changed: Practice = {
+  speed: 70,
+  loop: { from: 2, to: 4 },
+  metronome: true,
+  countIn: true,
+  muted: [1],
+  soloed: [0],
+  fretboard: false,
+};
 
 /** Changes every setting by hand, to what `changed` says. */
 function changeEverything() {
