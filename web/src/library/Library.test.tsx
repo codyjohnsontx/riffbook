@@ -600,7 +600,7 @@ test('deleting the open tab closes it', async () => {
   press('Delete');
 
   expect(await screen.findByText('1 tab')).toBeDefined();
-  // The tab is closed a moment after its row is gone.
+  // The router closes the tab in a render of its own, after the one that takes the row away.
   await waitFor(() => expect(screen.getByRole('main').textContent).toBe('No tab open.'));
 });
 
