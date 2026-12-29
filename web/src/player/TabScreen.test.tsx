@@ -930,7 +930,7 @@ test('Space plays or pauses on the Speed knob', async () => {
   expect(sheet.play).toHaveBeenCalledTimes(1);
 });
 
-test('while a tab is renamed Space types in the title and plays or pauses on the keys, and the delete question keeps Space', async () => {
+test('while a tab is renamed or deleted Space types in the title, and plays or pauses on the keys without pressing them', async () => {
   answers['/api/tabs'] = json([porchTab]);
   await openPorchSteps();
   soundsReady();
@@ -947,16 +947,15 @@ test('while a tab is renamed Space types in the title and plays or pauses on the
 
   fireEvent.click(key('Delete'));
   const question = screen.getByRole('alertdialog');
-  for (const part of [
-    within(question).getByRole('button', { name: 'Delete' }),
-    within(question).getByRole('button', { name: 'Keep' }),
-    within(question).getByText('This cannot be undone.'),
-  ]) {
-    expect(fireEvent.keyDown(part, { key: ' ' })).toBe(true);
-    expect(fireEvent.keyUp(part, { key: ' ' })).toBe(true);
+  for (const name of ['Delete', 'Keep']) {
+    const button = within(question).getByRole('button', { name });
+    // Taken from the browser, which would press the key.
+    expect(fireEvent.keyDown(button, { key: ' ' })).toBe(false);
+    expect(fireEvent.keyUp(button, { key: ' ' })).toBe(false);
+    // Enter is left to the browser, and presses it.
+    expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true);
   }
-  expect(sheet.play).toHaveBeenCalledTimes(1);
-  expect(sheet.pause).not.toHaveBeenCalled();
+  expect(sheet.play).toHaveBeenCalledTimes(3);
 });
 
 test('Space does nothing until the sounds are ready, and nothing once the tab is closed', async () => {

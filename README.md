@@ -68,7 +68,7 @@ A file with more than one track gets a track selector. A track the file has no t
 **The transport** is the row of keys under the window. alphaTab's synthesizer plays every track of the file with the Sonivox SoundFont.
 
 - The round key plays and pauses. So does Space, except while typing. On a key or a knob that has the focus, Space plays or pauses and does not press the key; Enter presses it.
-- Space keeps its usual job in a text field, a selector, a checkbox and editable text, and in a dialog, such as the question before a tab is deleted, where it presses the key that has the focus. Until the sounds are ready, and when the file cannot be read, Space presses the key that has the focus as it does on any page.
+- Space keeps its usual job in a text field, a selector, a checkbox and editable text. Until the sounds are ready, and when the file cannot be read, Space presses the key that has the focus as it does on any page.
 - Restart goes back to the first bar. Prev bar and Next bar step through the bars, and a click on a bar of the sheet goes to it. While playing, the tab plays on from the new bar. With a loop set, all of these stay inside the loop, except while the ends of a new one are being chosen.
 - The window's title line counts the bars ("Bar 3 of 16"). While playing, the notes display, the mark on the sheet and the counter follow the player. A lit line shows the beat: alphaTab's own cursor in the sheet, and a line before the notes of the moment in the notes display.
 - Auto-scroll, a key among the practice tools, keeps the bar being played in view in the sheet. Switched off, the sheet stays where it was scrolled to until a bar is chosen by hand.
