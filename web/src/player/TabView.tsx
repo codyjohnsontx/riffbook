@@ -34,13 +34,30 @@ type TabViewProps = {
   onPlayed?: () => void;
 };
 
-/** Space is left alone where it already does something: it types in a field and presses a key that has the focus. */
+/** Where Space keeps its own job, and so does not play or pause: fields, sliders, selectors and checkboxes, and the keys of a form, a dialog or a menu. */
+const KEEPS_SPACE = [
+  'input, textarea, select',
+  '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]',
+  '[role="textbox"], [role="slider"], [role="checkbox"]',
+  'form, dialog, [role="dialog"], [role="alertdialog"], [role="menu"]',
+].join(', ');
+
+/**
+ * Space is left alone where it types or sets something. In a form, a dialog, a menu or a list that a key has opened,
+ * and on the key of an open list, it presses the key that has the focus. On any other key Space plays or pauses, and Enter presses the key.
+ */
 function usesSpace(target: EventTarget | null) {
-  return (
-    target instanceof Element &&
-    target.closest(
-      'input, textarea, select, button, summary, [contenteditable=""], [contenteditable="true"], [role="button"], [role="textbox"]',
-    ) !== null
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  if (target.closest(KEEPS_SPACE) !== null) {
+    return true;
+  }
+  // A list that a key has opened is named by that key while it is open. Space on that key closes the list.
+  return [...document.querySelectorAll('[aria-expanded="true"][aria-controls]')].some(
+    (opener) =>
+      opener.contains(target) ||
+      (opener.getAttribute('aria-controls') ?? '').split(/\s+/).some((id) => document.getElementById(id)?.contains(target)),
   );
 }
 
@@ -212,21 +229,40 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
     }
   }
 
+  /** Whether the Space that is down was taken as Play or Pause. */
+  const spaceTaken = useRef(false);
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
-    if (event.key !== ' ' || modified || event.defaultPrevented || !ready || usesSpace(event.target)) {
+    if (event.key !== ' ') {
       return;
     }
-    // Otherwise Space also scrolls the page.
+    const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+    const free = !modified && !event.defaultPrevented && ready && !usesSpace(event.target);
+    // A held key goes on as it began.
+    spaceTaken.current = event.repeat ? spaceTaken.current && free : free;
+    if (!spaceTaken.current) {
+      return;
+    }
+    // Otherwise Space also scrolls the page, or presses the key that has the focus.
     event.preventDefault();
     if (!event.repeat) {
       playOrPause();
     }
   });
   useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener('keydown', listener);
-    return () => window.removeEventListener('keydown', listener);
+    const onDown = (event: KeyboardEvent) => onKeyDown(event);
+    const onUp = (event: KeyboardEvent) => {
+      if (event.key === ' ' && spaceTaken.current) {
+        spaceTaken.current = false;
+        // Some browsers press the key that has the focus when Space is let go, whatever became of the key down.
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+    };
   }, []);
 
   // Each key switches its own display. The last one lit stays lit.
