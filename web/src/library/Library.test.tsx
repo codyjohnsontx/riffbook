@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { GIVE_UP_AFTER_MS, SLOW_AFTER_MS } from '../app/api.ts';
@@ -600,7 +600,8 @@ test('deleting the open tab closes it', async () => {
   press('Delete');
 
   expect(await screen.findByText('1 tab')).toBeDefined();
-  expect(screen.getByRole('main').textContent).toBe('No tab open.');
+  // The router closes the tab in a render of its own, after the one that takes the row away.
+  await waitFor(() => expect(screen.getByRole('main').textContent).toBe('No tab open.'));
 });
 
 test('Back after the open tab is deleted does not open it again', async () => {
