@@ -34,10 +34,11 @@ type TabViewProps = {
   onPlayed?: () => void;
 };
 
-/** Where Space keeps its own job, and so does not play or pause: fields other than a slider. */
+/** Where Space keeps its own job, and so does not play or pause: fields other than a slider, and dialogs. */
 const KEEPS_SPACE = [
   'input:not([type="range"]), textarea, select',
   '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]',
+  'dialog, [role="dialog"], [role="alertdialog"]',
 ].join(', ');
 
 function usesSpace(target: EventTarget | null) {
