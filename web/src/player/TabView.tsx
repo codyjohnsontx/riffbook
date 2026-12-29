@@ -34,31 +34,15 @@ type TabViewProps = {
   onPlayed?: () => void;
 };
 
-/** Where Space keeps its own job, and so does not play or pause: fields, sliders, selectors and checkboxes, and the keys of a form, a dialog or a menu. */
+/** Where Space keeps its own job, and so does not play or pause: fields other than a slider, and dialogs. */
 const KEEPS_SPACE = [
-  'input, textarea, select',
-  '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]',
-  '[role="textbox"], [role="slider"], [role="checkbox"]',
-  'form, dialog, [role="dialog"], [role="alertdialog"], [role="menu"]',
+  'input:not([type="range"]), textarea, select',
+  '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]',
+  'dialog, [role="dialog"], [role="alertdialog"]',
 ].join(', ');
 
-/**
- * Space is left alone where it types or sets something. In a form, a dialog, a menu or a list that a key has opened,
- * and on the key of an open list, it presses the key that has the focus. On any other key Space plays or pauses, and Enter presses the key.
- */
 function usesSpace(target: EventTarget | null) {
-  if (!(target instanceof Element)) {
-    return false;
-  }
-  if (target.closest(KEEPS_SPACE) !== null) {
-    return true;
-  }
-  // A list that a key has opened is named by that key while it is open. Space on that key closes the list.
-  return [...document.querySelectorAll('[aria-expanded="true"][aria-controls]')].some(
-    (opener) =>
-      opener.contains(target) ||
-      (opener.getAttribute('aria-controls') ?? '').split(/\s+/).some((id) => document.getElementById(id)?.contains(target)),
-  );
+  return target instanceof Element && target.closest(KEEPS_SPACE) !== null;
 }
 
 /** What the window says about the sounds, when there is something to say. */

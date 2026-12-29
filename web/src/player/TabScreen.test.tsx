@@ -897,7 +897,7 @@ test('Space on a key that has the focus plays or pauses once and does not press 
   expect(sheet.pause).toHaveBeenCalledTimes(1);
 });
 
-test('Space is left alone while typing, on a slider or a selector, and with a modifier', async () => {
+test('Space is left alone while typing, on a selector, and with a modifier', async () => {
   answers['/api/tabs'] = json([porchTab]);
   await openPorchSteps();
   soundsReady();
@@ -906,7 +906,6 @@ test('Space is left alone while typing, on a slider or a selector, and with a mo
   for (const field of [
     screen.getByRole('searchbox'),
     screen.getByRole('combobox', { name: 'Track' }),
-    screen.getByRole('slider', { name: 'Speed %' }),
   ]) {
     expect(fireEvent.keyDown(field, { key: ' ' })).toBe(true);
     expect(fireEvent.keyUp(field, { key: ' ' })).toBe(true);
@@ -921,51 +920,43 @@ test('Space is left alone while typing, on a slider or a selector, and with a mo
   expect(sheet.play).toHaveBeenCalledTimes(1);
 });
 
-test('Space presses the key that has the focus in a form and in a dialog', async () => {
+test('Space plays or pauses on the Speed knob', async () => {
+  await openPorchSteps();
+  soundsReady();
+  const speed = screen.getByRole('slider', { name: 'Speed %' });
+
+  expect(fireEvent.keyDown(speed, { key: ' ' })).toBe(false);
+  expect(fireEvent.keyUp(speed, { key: ' ' })).toBe(false);
+  expect(sheet.play).toHaveBeenCalledTimes(1);
+});
+
+test('while a tab is renamed Space types in the title and plays or pauses on the keys, and the delete question keeps Space', async () => {
   answers['/api/tabs'] = json([porchTab]);
   await openPorchSteps();
   soundsReady();
 
-  // The form that renames a tab, and the question it asks before a tab is deleted.
   fireEvent.click(await screen.findByRole('button', { name: 'Rename or delete Porch Steps' }));
-  expect(fireEvent.keyDown(key('Save'), { key: ' ' })).toBe(true);
-  expect(fireEvent.keyUp(key('Save'), { key: ' ' })).toBe(true);
+  const title = screen.getByRole('textbox', { name: 'Title' });
+  expect(fireEvent.keyDown(title, { key: ' ' })).toBe(true);
+  expect(fireEvent.keyUp(title, { key: ' ' })).toBe(true);
+  expect(sheet.play).not.toHaveBeenCalled();
+
+  expect(fireEvent.keyDown(key('Save'), { key: ' ' })).toBe(false);
+  expect(fireEvent.keyUp(key('Save'), { key: ' ' })).toBe(false);
+  expect(sheet.play).toHaveBeenCalledTimes(1);
+
   fireEvent.click(key('Delete'));
   const question = screen.getByRole('alertdialog');
-  expect(fireEvent.keyDown(within(question).getByRole('button', { name: 'Keep' }), { key: ' ' })).toBe(true);
-  expect(fireEvent.keyDown(within(question).getByText('This cannot be undone.'), { key: ' ' })).toBe(true);
-  expect(sheet.play).not.toHaveBeenCalled();
-});
-
-test('Space presses the key that has the focus in a menu and in a list that a key has opened', async () => {
-  await openPorchSteps();
-  soundsReady();
-  const made = document.createElement('div');
-  made.innerHTML = `
-    <div role="menu"><button role="menuitem">In a menu</button></div>
-    <button aria-expanded="false" aria-controls="formats">Opener</button>
-    <div id="formats"><button>In the list</button></div>`;
-  document.body.append(made);
-  onTestFinished(() => made.remove());
-
-  expect(fireEvent.keyDown(screen.getByRole('menuitem', { name: 'In a menu' }), { key: ' ' })).toBe(true);
-  expect(sheet.play).not.toHaveBeenCalled();
-
-  // While the list is closed its keys are like any other, and so is the key that opens it.
-  expect(fireEvent.keyDown(key('In the list'), { key: ' ' })).toBe(false);
+  for (const part of [
+    within(question).getByRole('button', { name: 'Delete' }),
+    within(question).getByRole('button', { name: 'Keep' }),
+    within(question).getByText('This cannot be undone.'),
+  ]) {
+    expect(fireEvent.keyDown(part, { key: ' ' })).toBe(true);
+    expect(fireEvent.keyUp(part, { key: ' ' })).toBe(true);
+  }
   expect(sheet.play).toHaveBeenCalledTimes(1);
-  fireEvent.keyUp(key('In the list'), { key: ' ' });
-  expect(fireEvent.keyDown(key('Opener'), { key: ' ' })).toBe(false);
-  expect(sheet.play).toHaveBeenCalledTimes(2);
-  fireEvent.keyUp(key('Opener'), { key: ' ' });
-
-  // While it is open, Space presses its keys, and on the key that opened it Space closes it.
-  key('Opener').setAttribute('aria-expanded', 'true');
-  expect(fireEvent.keyDown(key('In the list'), { key: ' ' })).toBe(true);
-  expect(fireEvent.keyUp(key('In the list'), { key: ' ' })).toBe(true);
-  expect(fireEvent.keyDown(key('Opener'), { key: ' ' })).toBe(true);
-  expect(fireEvent.keyUp(key('Opener'), { key: ' ' })).toBe(true);
-  expect(sheet.play).toHaveBeenCalledTimes(2);
+  expect(sheet.pause).not.toHaveBeenCalled();
 });
 
 test('Space does nothing until the sounds are ready, and nothing once the tab is closed', async () => {
