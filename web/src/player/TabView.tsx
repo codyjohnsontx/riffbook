@@ -34,14 +34,15 @@ type TabViewProps = {
   onPlayed?: () => void;
 };
 
-/** Space is left alone where it already does something: it types in a field and presses a key that has the focus. */
+/** Where Space keeps its own job, and so does not play or pause: fields other than a slider, and dialogs. */
+const KEEPS_SPACE = [
+  'input:not([type="range"]), textarea, select',
+  '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]',
+  'dialog, [role="dialog"], [role="alertdialog"]',
+].join(', ');
+
 function usesSpace(target: EventTarget | null) {
-  return (
-    target instanceof Element &&
-    target.closest(
-      'input, textarea, select, button, summary, [contenteditable=""], [contenteditable="true"], [role="button"], [role="textbox"]',
-    ) !== null
-  );
+  return target instanceof Element && target.closest(KEEPS_SPACE) !== null;
 }
 
 /** What the window says about the sounds, when there is something to say. */
@@ -212,21 +213,40 @@ function Player({ score, tags, head, tabId, onPlayed }: PlayerProps) {
     }
   }
 
+  /** Whether the Space that is down was taken as Play or Pause. */
+  const spaceTaken = useRef(false);
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
-    if (event.key !== ' ' || modified || event.defaultPrevented || !ready || usesSpace(event.target)) {
+    if (event.key !== ' ') {
       return;
     }
-    // Otherwise Space also scrolls the page.
+    const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
+    const free = !modified && !event.defaultPrevented && ready && !usesSpace(event.target);
+    // A held key goes on as it began.
+    spaceTaken.current = event.repeat ? spaceTaken.current && free : free;
+    if (!spaceTaken.current) {
+      return;
+    }
+    // Otherwise Space also scrolls the page, or presses the key that has the focus.
     event.preventDefault();
     if (!event.repeat) {
       playOrPause();
     }
   });
   useEffect(() => {
-    const listener = (event: KeyboardEvent) => onKeyDown(event);
-    window.addEventListener('keydown', listener);
-    return () => window.removeEventListener('keydown', listener);
+    const onDown = (event: KeyboardEvent) => onKeyDown(event);
+    const onUp = (event: KeyboardEvent) => {
+      if (event.key === ' ' && spaceTaken.current) {
+        spaceTaken.current = false;
+        // Some browsers press the key that has the focus when Space is let go, whatever became of the key down.
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+    };
   }, []);
 
   // Each key switches its own display. The last one lit stays lit.
