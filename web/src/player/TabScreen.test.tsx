@@ -707,6 +707,8 @@ test('in a tune with swing the line waits for the note to be played, not for whe
   answers[CONTENT] = file(text(swing), 'alphatex');
   openTab();
   await screen.findByRole('heading', { name: 'Swing Study' });
+  // The sheet is started a moment after the screen is shown.
+  await waitFor(() => expect(createSheet).toHaveBeenCalled());
   soundsReady();
   const column = () => screen.getByRole('region', { name: 'Notes' }).querySelector<HTMLElement>('.notes-now')!.style.gridColumnStart;
 
@@ -977,6 +979,7 @@ test('last played is saved once for each time the tab is opened, when it is firs
   fireEvent.click(screen.getByRole('link', { name: 'Riffbook' }));
   fireEvent.click(screen.getByRole('link', { name: 'Porch Steps' }));
   await screen.findByRole('heading', { name: 'Porch Steps' });
+  await waitFor(() => expect(createSheet).toHaveBeenCalledTimes(2));
   soundsReady();
   playerPlays(0, 0);
   expect(posts()).toEqual([LAST_PLAYED, LAST_PLAYED]);
