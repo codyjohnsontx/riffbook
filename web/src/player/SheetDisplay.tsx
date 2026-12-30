@@ -69,7 +69,10 @@ type SheetDisplayProps = {
   /** The bars to draw as a loop. While a loop is being chosen this is its first end. */
   loop: Loop | null;
   events: PlayerEvents;
-  /** Gives the keys of the screen the player. Before the sheet is made, and after it is gone, they do nothing. */
+  /**
+   * Gives the keys of the screen the player. Before the sheet is made a bar that is chosen is kept for its
+   * player, and the other keys do nothing. After the sheet is gone they all do nothing.
+   */
   ref?: Ref<Transport>;
   /** Kept drawn but out of sight, so switching it back on is instant. */
   hidden: boolean;
@@ -94,6 +97,8 @@ export function SheetDisplay({
   const shownTrack = useRef(trackIndex);
   const shownChoice = useRef(choices);
   const player = useRef<Sheet | null>(null);
+  // The keys are on the screen a moment before the sheet is made. A bar chosen in that moment waits here.
+  const chosenEarly = useRef<number | null>(null);
   // The sheet outlives many renders, so it reports to whatever the screen passed last.
   const latest = useRef(events);
   useLayoutEffect(() => {
@@ -105,8 +110,14 @@ export function SheetDisplay({
     () => ({
       play: () => player.current?.play(),
       pause: () => player.current?.pause(),
-      seekBar: (barIndex) => player.current?.seekBar(barIndex),
-      restart: () => player.current?.restart(),
+      seekBar(barIndex) {
+        chosenEarly.current = player.current ? null : barIndex;
+        player.current?.seekBar(barIndex);
+      },
+      restart() {
+        chosenEarly.current = null;
+        player.current?.restart();
+      },
       loadSound: () => player.current?.loadSound(),
     }),
     [],
@@ -142,6 +153,11 @@ export function SheetDisplay({
       onCursor: (notes) => made.sheet && latest.current.onCursor(notes),
     });
     player.current = made.sheet;
+    // The new player cannot be sent anywhere yet. It keeps the bar until it can, like one chosen while the
+    // sounds load. The bar stays here until another is chosen: in development React makes the sheet twice.
+    if (chosenEarly.current !== null) {
+      made.sheet.seekBar(chosenEarly.current);
+    }
     return () => {
       player.current = null;
       made.sheet?.destroy();
